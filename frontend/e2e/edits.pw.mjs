@@ -127,3 +127,42 @@ test("renaming preserves API metadata, conditions and a fractional grace period"
     expect(updated[field], field).toEqual(job[field]);
   }
 });
+
+test("renaming in YAML mode preserves an exact integer beyond browser precision", async ({ panel, page, server }) => {
+  // Use raw JSON on both sides. Parsing the identifier with JS would
+  // round it before either the fixture or this assertion could catch it.
+  const call = async (operation, data) => {
+    const response = await page.request.post(
+      server.current.url + "/api/services/deferred_actions/" + operation + "?return_response",
+      {
+        headers: {
+          Authorization: "Bearer " + server.current.tokens.admin,
+          "Content-Type": "application/json",
+        },
+        data,
+      },
+    );
+    expect(response.status()).toBe(200);
+    return response.text();
+  };
+  const raw = await call("create", JSON.stringify({
+    name: "Long identifier",
+    delay: "01:00:00",
+    sequence: [{ action: "probe.record", data: { external_id: "EXACT" } }],
+  }).replace('"EXACT"', "9007199254740993"));
+  expect(raw).toContain("9007199254740993");
+  const { id, revision } = JSON.parse(raw).service_response.job;
+  const row = panel.locator("article.job").filter({ hasText: "Long identifier" });
+  await row.getByTitle("More actions").click();
+  await row.getByRole("button", { name: "Edit", exact: true }).click();
+  const editor = panel.locator(".editor-dialog");
+  await expect(editor.getByText("Some large numbers", { exact: false })).toBeVisible();
+  await editor.locator(".action-editor .editor-mode-toggle").click();
+  await expect(editor.locator("[name=yaml]")).toBeVisible();
+  await editor.locator("input[name=name]").fill("Same identifier");
+  await editor.locator("button.primary").click();
+  await expect(editor).toHaveCount(0);
+  const updated = await call("get", JSON.stringify({ job_id: id }));
+  expect(updated).toContain("9007199254740993");
+  expect(JSON.parse(updated).service_response.job).toMatchObject({ name: "Same identifier", revision: revision + 1 });
+});

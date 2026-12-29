@@ -3,6 +3,7 @@ import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { createJob, listJobs, operateJob, runFor, subscribeJobs, updateJob } from "./api";
 import {
+  assertSendable,
   fromYaml,
   presentError,
   toYaml,
@@ -78,6 +79,7 @@ export class DeferredActionsPanel extends LitElement {
   @state() private queueError?: ReturnType<typeof presentError>;
   @state() private backgroundError?: ReturnType<typeof presentError>;
   private draftId = 0;
+  private originalYaml?: { action: string; condition: string; imprecise: boolean };
   @state() private operations = new Set<string>();
   @state() private quarantined = 0;
   @state() private storageHealthy = true;
@@ -454,6 +456,15 @@ export class DeferredActionsPanel extends LitElement {
     this.visualConditions = structuredClone(job?.conditions ?? []);
     this.conditionMode = this.nativeReady === false ? "yaml" : "visual";
     this.conditionsYaml = job?.conditions.length ? toYaml(job.conditions) : "";
+    this.originalYaml = undefined;
+    if (job) {
+      this.originalYaml = { action: this.actionYaml, condition: this.conditionsYaml, imprecise: false };
+      try {
+        assertSendable([job.sequence, job.conditions]);
+      } catch {
+        this.originalYaml.imprecise = true;
+      }
+    }
     this.runForTarget = {};
     this.runForStart = this.hass.services?.light?.turn_on ? "light.turn_on" : "switch.turn_on";
     this.runForEnd = RUN_FOR_INVERSES[this.runForStart] ?? "";
@@ -833,6 +844,11 @@ export class DeferredActionsPanel extends LitElement {
           >${this.renderError()}
         </header>
         <div class="editor-body" ?inert=${this.saving}>
+          ${this.originalYaml?.imprecise
+            ? html`<p role="status">Some large numbers may appear rounded in this browser.
+                Unchanged actions and conditions keep their exact stored values.
+                Use an HA action to edit these numbers.</p>`
+            : nothing}
           ${this.nativeReady === false
             ? html`<p role="status">
                 Home Assistant’s editors are unavailable. Use YAML or select targets below.
@@ -1369,10 +1385,10 @@ export class DeferredActionsPanel extends LitElement {
         if (this.draftId === draftId) this.editor = undefined;
         return;
       }
-      const sequence = this.editor?.mode === "visual" ? this.visualActions : fromYaml(this.actionYaml);
+      const sequence = this.editor?.mode === "visual" ? this.visualActions : this.readDraftYaml(this.actionYaml);
       if (!sequence.length) throw new UserFacingError("Add at least one action.");
       const conditions =
-        this.conditionMode === "visual" ? this.visualConditions : fromYaml(this.conditionsYaml, true);
+        this.conditionMode === "visual" ? this.visualConditions : this.readDraftYaml(this.conditionsYaml, true);
       const grace = String(form.get("overdue_grace_minutes") ?? "");
       const originalGrace = job?.overdue_grace ? String(job.effective_overdue_grace_minutes) : "";
       const cutoff =
@@ -1453,7 +1469,7 @@ export class DeferredActionsPanel extends LitElement {
         this.actionYaml = toYaml(this.visualActions);
         this.editor = { ...this.editor, mode: "yaml" };
       } else {
-        this.visualActions = fromYaml(this.actionYaml);
+        this.visualActions = this.readDraftYaml(this.actionYaml);
         this.editor = { ...this.editor, mode: "visual" };
       }
     } catch (error) {
@@ -1467,7 +1483,7 @@ export class DeferredActionsPanel extends LitElement {
         this.conditionsYaml = toYaml(this.visualConditions);
         this.conditionMode = "yaml";
       } else {
-        this.visualConditions = fromYaml(this.conditionsYaml, true);
+        this.visualConditions = this.readDraftYaml(this.conditionsYaml, true);
         this.conditionMode = "visual";
       }
     } catch (error) {
@@ -1517,9 +1533,19 @@ export class DeferredActionsPanel extends LitElement {
     });
   }
 
+  private readDraftYaml(value: string, conditions = false): EditorList {
+    const job = this.editor?.job;
+    // A JS number might already be rounded by the WebSocket parser. Leave
+    // untouched fields out of updates, even when only YAML is available.
+    if (job && value === this.originalYaml?.[conditions ? "condition" : "action"]) {
+      return structuredClone(conditions ? job.conditions : job.sequence);
+    }
+    return fromYaml(value, conditions);
+  }
+
   private previewYamlList(value: string, conditions = false): Record<string, unknown>[] | undefined {
     try {
-      return fromYaml(value, conditions);
+      return this.readDraftYaml(value, conditions);
     } catch {
       return undefined;
     }

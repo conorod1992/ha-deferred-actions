@@ -111,7 +111,7 @@ From there you can:
 - duplicate it;
 - cancel it.
 
-Advanced Home Assistant sequences can also be entered as YAML where needed.
+Advanced Home Assistant sequences can also be entered as YAML where needed. Quote long numeric identifiers as strings when the service accepts text. Browsers cannot represent every integer above 9,007,199,254,740,991 exactly. You can rename or reschedule a job without rewriting its unchanged actions or conditions. Use a Home Assistant action to change a field that requires an exact large integer.
 
 ---
 

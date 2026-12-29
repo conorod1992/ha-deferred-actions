@@ -137,3 +137,40 @@ it.each(["reschedule", "duplicate", "snooze", "extend"])(
     }
   },
 );
+
+it.each(["action", "condition"])("can rename a saved job with a large %s integer in YAML mode", async (kind) => {
+  const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
+  vi.stubGlobal("FormData", class {
+    get(name: string) { return name === "name" ? "New title" : ""; }
+  });
+  try {
+    const callWS = vi.fn(async () => ({}));
+    panel.hass = { config: { time_zone: "UTC" }, callWS };
+    const external = Number("9007199254740993");
+    const job = {
+      id: "original", revision: 3, name: "Original", tags: [], execute_at: "2031-02-01T10:00:00Z",
+      sequence: [{ action: "probe.record", data: { id: kind === "action" ? external : "ok" } }],
+      conditions: kind === "condition" ? [{ condition: "numeric_state", entity_id: "sensor.meter", above: external }] : [],
+      condition_failure: "skip",
+    };
+    panel.nativeReady = false;
+    (panel.openEditor as (value: unknown) => void)(job);
+    const submit = () => (panel.saveEditor as (event: unknown) => Promise<void>)({
+      preventDefault: () => undefined, currentTarget: {},
+    });
+    const field = kind === "action" ? "actionYaml" : "conditionsYaml";
+    const original = panel[field];
+    panel[field] = original + "\n# Editing a field still uses precision checks";
+    await submit();
+    expect(callWS).not.toHaveBeenCalled();
+    expect(panel.error).toContain("precision");
+    panel[field] = original;
+    await submit();
+    expect(callWS).toHaveBeenCalledWith({
+      type: "deferred_actions/update", data: { job_id: "original", expected_revision: 3, name: "New title" },
+    });
+    expect(panel.editor).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
