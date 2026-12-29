@@ -348,6 +348,9 @@ export class DeferredActionsPanel extends LitElement {
   }
 
   private recalculate(): void {
+    if (this.tagFilter && !this.jobs.some((job) => job.tags.includes(this.tagFilter))) {
+      this.tagFilter = "";
+    }
     const pending = this.jobs
       .filter((job) => job.status === "pending")
       .sort(compareJobs);
@@ -1863,8 +1866,8 @@ export class DeferredActionsPanel extends LitElement {
               this.tagFilter = (event.currentTarget as HTMLSelectElement).value;
             }}
           >
-            <option value="">All tags</option>
-            ${tags.map((tag) => html`<option value=${tag}>${tag}</option>`)}
+            <option value="" .selected=${!this.tagFilter}>All tags</option>
+            ${tags.map((tag) => html`<option value=${tag} .selected=${tag === this.tagFilter}>${tag}</option>`)}
           </select>
         </section>
         <main>

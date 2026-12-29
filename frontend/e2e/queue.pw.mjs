@@ -57,6 +57,27 @@ test("History puts the most recently finished job first and has no overdue text"
   await expect(panel.locator(".dialog.wide")).not.toContainText("overdue by");
 });
 
+test("removing the last use of a tag cannot leave a hidden queue filter", async ({ panel, page }) => {
+  const name = "Filter should reset";
+  const { job } = await command(page, "create", {
+    name,
+    tags: ["only-filter-tag"],
+    delay: "02:00:00",
+    sequence: [{ action: "probe.record" }],
+  });
+  const row = panel.locator("article.job").filter({ hasText: name });
+  const select = panel.locator('select[aria-label="Filter by tag"]');
+  await select.selectOption("only-filter-tag");
+  await expect(row).toBeVisible();
+  await command(page, "update", { job_id: job.id, tags: ["first-in-list", "only-filter-tag"] });
+  await expect(select.locator('option[value="first-in-list"]')).toHaveCount(1);
+  await expect(select).toHaveValue("only-filter-tag");
+  await command(page, "update", { job_id: job.id, tags: [] });
+  await expect(select.locator('option[value="only-filter-tag"]')).toHaveCount(0);
+  await expect(select).toHaveValue("");
+  await expect(row).toBeVisible();
+});
+
 test(
   "open tab recovers the missed snapshot and live events after HA restarts",
   { tag: "@offline" },

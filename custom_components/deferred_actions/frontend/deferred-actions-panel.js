@@ -2736,6 +2736,7 @@ let D = class extends Re {
     this.recalculate();
   }
   recalculate() {
+    this.tagFilter && !this.jobs.some((i) => i.tags.includes(this.tagFilter)) && (this.tagFilter = "");
     const t = this.jobs.filter((i) => i.status === "pending").sort(Bt);
     this.summary = {
       pending: t.length,
@@ -3900,8 +3901,8 @@ let D = class extends Re {
       this.tagFilter = l.currentTarget.value;
     }}
           >
-            <option value="">All tags</option>
-            ${a.map((l) => k`<option value=${l}>${l}</option>`)}
+            <option value="" .selected=${!this.tagFilter}>All tags</option>
+            ${a.map((l) => k`<option value=${l} .selected=${l === this.tagFilter}>${l}</option>`)}
           </select>
         </section>
         <main>
