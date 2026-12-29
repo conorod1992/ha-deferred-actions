@@ -164,7 +164,8 @@ async def test_unload_cancels_owned_in_flight_execution(manager) -> None:
 
     assert cancelled.is_set()
     assert not manager.available
-    assert manager.jobs[job["id"]].status == JobStatus.EXECUTING
+    assert manager.jobs[job["id"]].status == JobStatus.FAILED
+    assert "interrupted" in manager.jobs[job["id"]].last_error
 
 
 async def test_owned_work_cannot_register_after_unload(manager) -> None:

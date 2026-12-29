@@ -138,6 +138,10 @@ execute_now:
   name: Execute now
   description: Immediately claim and execute one eligible job.
   fields: {job_id: {required: true, selector: {text: {}}}}
+stop:
+  name: Stop running job
+  description: Stop the remaining steps of a running job. Earlier effects will remain.
+  fields: {job_id: {required: true, selector: {text: {}}}}
 duplicate:
   name: Duplicate
   description: Copy a job to a new ID and execution time.

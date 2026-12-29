@@ -121,6 +121,9 @@ class DeferredActionsManager:
         self._cancel_next: Callable[[], None] | None = None
         self._listeners: set[Callable[[dict[str, Any]], None]] = set()
         self._execution_tasks: set[asyncio.Task[Any]] = set()
+        self._running: dict[str, asyncio.Task] = {}
+        self._stop_requests: set[asyncio.Task] = set()
+        self._shutdown = False
         self._create_reservations: dict[str, str] = {}
         self._unloaded = False
         self._loaded = False
@@ -183,6 +186,14 @@ class DeferredActionsManager:
         }
         self._async_reschedule_locked()
 
+    async def async_shutdown(self) -> None:
+        """Interrupt work before HA switches Store to deferred shutdown writes."""
+        self._shutdown = True
+        if not await self.async_unload():
+            _LOGGER.warning(
+                "Deferred Actions could not finish shutdown. Recovery will check pending claims"
+            )
+
     async def async_unload(self, *, flush: bool = True) -> bool:
         """Stop callbacks and flush storage."""
         async with self._lock:
@@ -195,7 +206,8 @@ class DeferredActionsManager:
             self._readiness.clear()
             tasks = tuple(self._execution_tasks)
         for task in tasks:
-            task.cancel()
+            if not task.cancelling():
+                task.cancel()
         if tasks:
             _, pending = await asyncio.wait(tasks, timeout=10)
             if pending:
@@ -204,7 +216,7 @@ class DeferredActionsManager:
                     len(pending),
                 )
                 async with self._lock:
-                    self._unloaded = False
+                    self._unloaded = self._shutdown
                     self._async_reschedule_locked()
                 return False
         async with self._lock:
@@ -218,7 +230,7 @@ class DeferredActionsManager:
                 try:
                     await self._save_and_schedule_locked(retry=True)
                 except (StorageError, OSError):
-                    self._unloaded = False
+                    self._unloaded = self._shutdown
                     self._async_reschedule_locked()
                     return False
             self._listeners.clear()
@@ -299,6 +311,13 @@ class DeferredActionsManager:
             raise StorageError("Deferred Actions is waiting for storage to recover")
         try:
             await self._storage.async_save(self.jobs)
+        except asyncio.CancelledError:
+            # An executor write can outlive cancellation. Reconcile the caller's
+            # rollback before allowing another claim or side effect.
+            self._retry_delay = 1
+            self._retry_at = self.hass.loop.time() + 1
+            self._async_reschedule_locked()
+            raise
         except (StorageError, OSError):
             if self.hass.state is not CoreState.stopping:
                 if not self._retry_delay:
@@ -500,18 +519,54 @@ class DeferredActionsManager:
                 await self._durable_save_with_rollback_locked(snapshots)
             self._interrupted.clear()
             self._async_reschedule_locked()
+            tasks = [self._start_locked(job) for job in due]
             for event, job in events:
                 self._notify(event, job)
-        await asyncio.gather(
-            *(self._async_execute_tracked(job) for job in due), return_exceptions=True
+        results = await asyncio.gather(
+            *(asyncio.shield(task) for task in tasks), return_exceptions=True
         )
+        for result in results:
+            if isinstance(result, Exception) and not isinstance(result, (StorageError, OSError)):
+                _LOGGER.error("Deferred execution failed outside the script", exc_info=result)
 
-    async def _async_execute_tracked(self, job: DeferredJob) -> dict[str, Any]:
-        """Run an execution in a task owned and cancellable by this manager."""
-        return await self.async_run_owned(
-            lambda: self._async_finish_execution(job),
+    def _start_locked(self, job: DeferredJob) -> asyncio.Task:
+        """Own the script before exposing the durable claim to another caller."""
+        task = self.hass.async_create_background_task(
+            self._async_finish_execution(job, job.revision),
             f"Deferred action execution: {job.id}",
+            eager_start=True,
         )
+        self._running[job.id] = task
+        self._execution_tasks.add(task)
+
+        @callback
+        def finished(done: asyncio.Task) -> None:
+            self._execution_tasks.discard(done)
+            self._stop_requests.discard(done)
+            if self._running.get(job.id) is done:
+                del self._running[job.id]
+
+        task.add_done_callback(finished)
+        return task
+
+    async def async_stop(self, job_id: str) -> dict[str, Any]:
+        """Stop remaining steps. Effects already dispatched cannot be undone."""
+        async with self._lock:
+            job = self.resolve(job_id=job_id)
+            task = self._running.get(job.id)
+            if job.status != JobStatus.EXECUTING or task is None:
+                raise InvalidStatusError("Only a running job can be stopped")
+            if not task.cancelling():
+                self._stop_requests.add(task)
+                task.cancel()
+        _, pending = await asyncio.wait({task}, timeout=10)
+        if pending:
+            raise InvalidStatusError("Stop was requested but execution has not ended")
+        if not task.cancelled():
+            return task.result()
+        if job.status == JobStatus.EXECUTING:
+            raise InvalidStatusError("Execution has not finished stopping")
+        return self._public(job)
 
     async def async_run_owned(
         self, work: Awaitable[Any] | Callable[[], Awaitable[Any]], name: str
@@ -536,14 +591,28 @@ class DeferredActionsManager:
             task.add_done_callback(self._execution_tasks.discard)
         return await task
 
-    async def _async_finish_execution(self, job: DeferredJob) -> dict[str, Any]:
-        if self._unloaded:
-            return self._public(job)
+    async def _async_finish_execution(self, job: DeferredJob, revision: int) -> dict[str, Any]:
+        interrupted = False
         try:
+            # Start eagerly inside the try, but release the queue lock before
+            # calling user code. Even an immediate Stop must reach finalization.
+            await asyncio.sleep(0)
             await async_check_execution(self.hass, job, self.options)
             conditions_pass = await async_conditions_pass(self.hass, job)
             if conditions_pass:
                 warning = await async_execute_job(self.hass, job)
+        except asyncio.CancelledError:
+            if asyncio.current_task() in self._stop_requests:
+                status = JobStatus.CANCELLED
+                last_error = None
+                terminal_reason = "Stopped by request. Earlier actions may already have run"
+                event = "job_cancelled"
+            else:
+                interrupted = True
+                status = JobStatus.FAILED
+                last_error = "Execution interrupted during shutdown, reload or caller cancellation"
+                terminal_reason = None
+                event = "job_failed"
         except ScriptAborted as err:
             status = JobStatus.SKIPPED
             last_error = None
@@ -578,11 +647,36 @@ class DeferredActionsManager:
                 last_error = None
                 terminal_reason = warning if isinstance(warning, str) else None
                 event = "job_completed"
+        final = self.hass.async_create_task(
+            self._finalize(job, revision, status, last_error, terminal_reason, event),
+            f"Finalize deferred action {job.id}",
+        )
+        try:
+            result = await asyncio.shield(final)
+        except asyncio.CancelledError:
+            await final
+            raise
+        if interrupted:
+            raise asyncio.CancelledError
+        return result
+
+    async def _finalize(
+        self,
+        job: DeferredJob,
+        revision: int,
+        status: JobStatus,
+        last_error: str | None,
+        terminal_reason: str | None,
+        event: str,
+    ) -> dict[str, Any]:
+        """Finalize exactly the revision we claimed, even on integration unload."""
         async with self._lock:
-            if self._unloaded:
-                return self._public(job)
             current = self.jobs.get(job.id)
-            if current is None or current.status != JobStatus.EXECUTING:
+            if (
+                current is None
+                or current.revision != revision
+                or current.status != JobStatus.EXECUTING
+            ):
                 return self._public(job)
             current.status = status
             current.last_error = last_error
@@ -1381,6 +1475,8 @@ class DeferredActionsManager:
     ) -> dict[str, Any]:
         async with self._lock:
             job = self.resolve(job_id=job_id)
+            if self._unloaded:
+                raise ManagerUnavailableError("Deferred Actions is unloading")
             if job.status not in {
                 JobStatus.PENDING,
                 JobStatus.PAUSED,
@@ -1404,8 +1500,9 @@ class DeferredActionsManager:
             job.modified_at = now
             job.revision += 1
             await self._durable_save_with_rollback_locked({job.id: snapshot})
+            task = self._start_locked(job)
             self._notify("job_started", job)
-        return await self._async_execute_tracked(job)
+        return await task
 
     async def async_delete(self, job_id: str) -> dict[str, Any]:
         async with self._lock:

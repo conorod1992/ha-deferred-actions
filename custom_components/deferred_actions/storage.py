@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 from collections import Counter
+from contextlib import suppress
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -141,9 +143,16 @@ class DeferredActionsStorage:
             raise StorageError("Home Assistant is stopping")
         snapshot = self._data(jobs)
         generation = snapshot["generation"] = uuid4().hex
+        write = self._hass.async_create_task(
+            self._store.async_save(snapshot), "Write deferred queue"
+        )
         try:
-            await self._store.async_save(snapshot)
+            await asyncio.shield(write)
             written = await self._hass.async_add_executor_job(_read_queue, Path(self._store.path))
+        except asyncio.CancelledError:
+            with suppress(Exception):
+                await write
+            raise
         except Exception as err:
             raise StorageError("Could not save the Deferred Actions queue") from err
         if written.get("generation") != generation:

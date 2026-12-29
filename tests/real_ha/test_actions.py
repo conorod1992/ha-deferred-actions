@@ -1,12 +1,13 @@
 """Go through HA's service registry, including optional and absent responses."""
 
+import asyncio
 from copy import deepcopy
 from datetime import timedelta
 
 import pytest
 import voluptuous as vol
 import yaml
-from homeassistant.core import Context
+from homeassistant.core import Context, callback
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.setup import async_setup_component
 
@@ -91,6 +92,26 @@ async def test_registered_actions(hass, entry, recorded, hass_admin_user, respon
     manager.update_options({"history_enabled": False})
     await call("cleanup_history")
     assert not manager.jobs
+    await call(
+        "create",
+        name="Stop me",
+        sequence=[{"delay": {"hours": 1}}, {"action": "probe.record"}],
+        delay={"minutes": 10},
+    )
+    running = next(iter(manager.jobs.values()))
+    started = asyncio.Event()
+
+    @callback
+    def mark_started(event):
+        started.set()
+
+    hass.bus.async_listen_once(f"{DOMAIN}_job_started", mark_started)
+    task = asyncio.create_task(call("execute_now", job_id=running.id))
+    async with asyncio.timeout(5):
+        await started.wait()
+        await call("stop", job_id=running.id)
+        await task
+    assert running.status == "cancelled" and len(recorded) == 2
     assert invoked == set(SERVICE_NAMES)
 
 

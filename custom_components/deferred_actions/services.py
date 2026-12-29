@@ -33,6 +33,7 @@ SERVICE_NAMES = (
     "pause",
     "resume",
     "execute_now",
+    "stop",
     "duplicate",
     "cancel_all",
     "delete_history",
@@ -205,6 +206,7 @@ SERVICE_SCHEMAS = {
         extra=vol.PREVENT_EXTRA,
     ),
     "execute_now": _JOB_ID_ONLY,
+    "stop": _JOB_ID_ONLY,
     "duplicate": vol.Schema(
         {
             vol.Required("job_id"): str,

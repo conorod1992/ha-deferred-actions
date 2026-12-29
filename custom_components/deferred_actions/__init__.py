@@ -10,7 +10,7 @@ from typing import Any
 from homeassistant.components import frontend
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HassJob, HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.start import async_at_started
@@ -62,6 +62,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DeferredActionsConfigEnt
 
     try:
         await manager.async_initialize()
+        unsubscribers.append(hass.async_add_shutdown_job(HassJob(manager.async_shutdown)))
         await async_register_services(hass)
         async_register_websocket_commands(hass)
         unsubscribers.append(

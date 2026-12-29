@@ -23,6 +23,7 @@ COMMANDS = (
     "pause",
     "resume",
     "execute_now",
+    "stop",
     "duplicate",
 )
 
