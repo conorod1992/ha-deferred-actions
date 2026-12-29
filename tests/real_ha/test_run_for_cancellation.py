@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from custom_components.deferred_actions.const import DOMAIN
 from custom_components.deferred_actions.models import utc_now
@@ -176,3 +176,55 @@ async def test_cancel_during_journal_write_removes_undispatched_intent(
     # A restart right now must not turn off the device we never reached.
     assert await DeferredActionsStorage(hass).async_load() == before
     assert not manager._retry_delay
+
+
+async def test_cancelled_arm_holds_key_until_recovery_finishes(hass, entry, monkeypatch):
+    manager = entry.runtime_data.manager
+    hass.states.async_set("switch.heater", "off")
+    writing = asyncio.Event()
+    release = asyncio.Event()
+    original = manager._storage._store.async_save
+    conflicts = []
+
+    async def hold_arm(snapshot):
+        if any(job["status"] == "pending" for job in snapshot["jobs"]):
+            writing.set()
+            await release.wait()
+        await original(snapshot)
+
+    async def change(call):
+        if call.service == "turn_off":
+            try:
+                await hass.services.async_call(
+                    DOMAIN,
+                    "create",
+                    {
+                        "name": "Race",
+                        "job_key": "heat",
+                        "conflict_mode": "keep_all",
+                        "delay": "00:05:00",
+                        "sequence": {"event": "unexpected"},
+                    },
+                    blocking=True,
+                )
+            except ServiceValidationError:
+                conflicts.append(True)
+        hass.states.async_set("switch.heater", "on" if call.service == "turn_on" else "off")
+
+    monkeypatch.setattr(manager._storage._store, "async_save", hold_arm)
+    for service in ("turn_on", "turn_off"):
+        hass.services.async_register("switch", service, change)
+    pending = asyncio.create_task(run(hass))
+    async with asyncio.timeout(5):
+        try:
+            await writing.wait()
+            pending.cancel()
+            await asyncio.sleep(0)
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+    assert conflicts == [True]
+    assert not manager._create_reservations and not manager.jobs
+    assert hass.states.is_state("switch.heater", "off")
+    assert (await run(hass))["job"]["status"] == "pending"

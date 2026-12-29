@@ -1230,6 +1230,9 @@ class DeferredActionsManager:
             finally:
                 if (
                     prepared.reservation_token is not None
+                    # A failed arm restores the intent. Keep its exclusive
+                    # key until run_for finishes compensation and cleanup.
+                    and candidate.id not in self._start_intents
                     and candidate.job_key is not None
                     and self._create_reservations.get(candidate.job_key)
                     == prepared.reservation_token
