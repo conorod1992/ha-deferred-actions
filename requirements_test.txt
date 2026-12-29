@@ -1,0 +1,6 @@
+# pytest-homeassistant-custom-component pins HA Core 2026.10.4.
+# Keep these optional dependencies in sync with its component manifests.
+pytest-homeassistant-custom-component==0.13.375
+habluetooth==7.1.2
+home-assistant-frontend==20260930.5
+ruff==0.16.8

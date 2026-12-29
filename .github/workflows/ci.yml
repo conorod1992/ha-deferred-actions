@@ -13,7 +13,7 @@ jobs:
         with: {python-version: "3.14", cache: pip}
       - name: Verify synchronized release metadata
         run: python scripts/set_release_version.py --check
-      - run: pip install ruff pytest pytest-homeassistant-custom-component
+      - run: pip install -r requirements_test.txt
       - run: ruff format --check .
       - run: ruff check .
       - run: pytest
