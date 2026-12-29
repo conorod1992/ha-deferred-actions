@@ -321,10 +321,12 @@ async def async_run_for(
     )
 
     async def start_and_arm() -> dict[str, Any]:
-        start_script = Script(manager.hass, start_runtime, "Deferred Actions run-for start", DOMAIN)
         await manager.async_record_start(prepared, recovery)
         try:
-            await async_run_script(start_script, context=context)
+            start_script = Script(
+                manager.hass, start_runtime, "Deferred Actions run-for start", DOMAIN
+            )
+            await async_run_script(manager.hass, start_script, context=context)
             prepared.job.execute_at = manager._calculate_time(None, duration)
             return await manager.async_commit_create(prepared)
         except BaseException:
@@ -338,7 +340,7 @@ async def async_run_for(
                         DOMAIN,
                     )
                     async with asyncio.timeout(10):
-                        await async_run_script(end_script, context=context)
+                        await async_run_script(manager.hass, end_script, context=context)
                     compensated = all(
                         manager.hass.states.is_state(entity, "off")
                         for entity in recovery[0]["target"]["entity_id"]

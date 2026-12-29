@@ -10,7 +10,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import condition
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.script import Script, async_validate_actions_config
+from homeassistant.helpers.script import DATA_SCRIPTS, Script, async_validate_actions_config
 from homeassistant.helpers.trace import StopReason, script_execution_cv, script_execution_get
 from homeassistant.helpers.typing import ConfigType
 
@@ -93,14 +93,39 @@ async def async_conditions_pass(hass: HomeAssistant, job: DeferredJob) -> bool:
     checker = await condition.async_conditions_from_config(
         hass, validated, _LOGGER, f"Deferred action conditions: {job.name}"
     )
-    return checker(_variables(job))
+    try:
+        return checker(_variables(job))
+    finally:
+        if unload := getattr(checker, "async_unload", None):
+            unload()
 
 
 class ScriptAborted(Exception):
     """HA stopped a script early, for example on a false condition step."""
 
 
-async def async_run_script(script: Script, **kwargs: Any) -> None:
+async def _async_release_script(hass: HomeAssistant, script: Script) -> None:
+    """Drop this one-shot script and its cached templates after every outcome."""
+    if unload := getattr(type(script), "async_unload", None):
+        await unload(script)
+        return
+    # HA 2024.12 keeps strong references to top-level scripts and has no
+    # unload API. Remove only our instance. That version also installs a new
+    # shutdown listener whenever the list is empty, so leave a single empty
+    # script with no job data if there are no other scripts in the system.
+    registry = hass.data.get(DATA_SCRIPTS)
+    if isinstance(registry, list):
+        for index, record in enumerate(registry):
+            if record["instance"] is script:
+                if len(registry) == 1:
+                    Script(hass, [], "Deferred Actions", DOMAIN, logger=_LOGGER)
+                del registry[index]
+                break
+    elif isinstance(registry, dict) and registry.get(id(script), {}).get("instance") is script:
+        del registry[id(script)]
+
+
+async def async_run_script(hass: HomeAssistant, script: Script, **kwargs: Any) -> None:
     """Capture only this script's stop reason without leaking into caller traces."""
     token = script_execution_cv.set(StopReason())
     try:
@@ -108,6 +133,7 @@ async def async_run_script(script: Script, **kwargs: Any) -> None:
         reason = script_execution_get()
     finally:
         script_execution_cv.reset(token)
+        await _async_release_script(hass, script)
     if reason == "aborted":
         raise ScriptAborted("Action sequence stopped early, for example on a false condition step")
     if reason not in {None, "finished"}:
@@ -127,6 +153,9 @@ async def async_execute_job(hass: HomeAssistant, job: DeferredJob) -> str | None
         DOMAIN,
         script_mode="parallel",
         max_runs=1,
+        logger=_LOGGER,
     )
-    await async_run_script(script, run_variables=_variables(job), context=execution_context(job))
+    await async_run_script(
+        hass, script, run_variables=_variables(job), context=execution_context(job)
+    )
     return targets.warning
