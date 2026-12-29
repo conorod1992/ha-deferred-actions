@@ -11,7 +11,7 @@ from homeassistant.helpers.template import is_template_string
 
 from .const import INVERSE_ACTIONS
 from .models import InvalidActionError, normalize_entity_ids, paired_end_targets
-from .targets import resolve_targets, uses_entity_targets
+from .targets import resolve_targets, static_enabled, uses_entity_targets
 
 TARGET_KEYS = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
 _PAIRED = set(INVERSE_ACTIONS) | set(INVERSE_ACTIONS.values())
@@ -27,6 +27,8 @@ def _freeze(hass: HomeAssistant, sequence: list[dict]) -> list[dict]:
     for step in steps:
         if not isinstance(step, dict):
             raise InvalidActionError("Each step must be an action object")
+        if "enabled" in step and (enabled := static_enabled(step)) is not None:
+            step["enabled"] = enabled
         action = _action(step)
         if not isinstance(action, str):
             continue
@@ -134,6 +136,8 @@ def build_sequences(hass: HomeAssistant, data: dict[str, Any]) -> tuple[list[dic
     if not start or not end:
         raise InvalidActionError("Both run_for sequences must be non-empty")
     start_steps, end_steps = _freeze(hass, start), _freeze(hass, end)
+    if all(step.get("enabled", True) is False for step in start_steps):
+        raise InvalidActionError("At least one run_for start step must be enabled")
     if shorthand and start_steps[0]["target"] != end_steps[0]["target"]:
         raise InvalidActionError(
             "Start and end actions must target the same entities. "

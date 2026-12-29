@@ -402,3 +402,26 @@ async def test_missing_device_cannot_disappear_from_frozen_selector(hass, entry,
             {"entity_id": "switch.heater", "device_id": "missing"},
         )
     assert not switches and not entry.runtime_data.manager.jobs
+
+
+@pytest.mark.parametrize("half, enabled", [("start", False), ("start", "false"), ("end", "false")])
+async def test_all_disabled_half_never_arms_or_starts(hass, entry, switches, half, enabled):
+    data = pair()
+    data["start_sequence"].pop()
+    action = data[half + "_sequence"][0]
+    data[half + "_sequence"] = [{**action, "enabled": enabled} for _ in range(2)]
+    with pytest.raises(ServiceValidationError):
+        await run(hass, data)
+    assert not switches and not entry.runtime_data.manager.jobs
+    assert not entry.runtime_data.manager._start_intents
+
+
+async def test_quoted_enabled_steps_still_pair_and_run(hass, entry, switches):
+    data = pair()
+    data["start_sequence"].pop()
+    for half in ("start_sequence", "end_sequence"):
+        data[half][0]["enabled"] = "true"
+    job = (await run(hass, data))["job"]
+    assert switches == ["turn_on"]
+    assert (await entry.runtime_data.manager.async_execute_now(job["id"]))["status"] == "completed"
+    assert switches == ["turn_on", "turn_off"]
