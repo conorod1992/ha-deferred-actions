@@ -9,6 +9,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant, SupportsResponse
 from homeassistant.exceptions import TemplateError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.template import Template, is_template_string
 
 from .const import INVERSE_ACTIONS
@@ -242,6 +243,13 @@ def validate_end_services(hass: HomeAssistant, end: list[dict]) -> None:
         handler = hass.services.async_services_for_domain(domain).get(service)
         if not service or not handler:
             raise InvalidActionError(f"The run_for end action {action} is unavailable")
+        if action in INVERSE_ACTIONS.values():
+            # A service schema accepts any syntactically valid entity ID.
+            # A registered entity may still be loading, but a typo in a
+            # direct end target must not leave the start without an end.
+            for entity in step["target"]["entity_id"]:
+                if hass.states.get(entity) is None and er.async_get(hass).async_get(entity) is None:
+                    raise InvalidActionError(f"Unknown paired run_for end target: {entity}")
         response = step.get("response_variable") is not None
         if (response and handler.supports_response == SupportsResponse.NONE) or (
             not response and handler.supports_response == SupportsResponse.ONLY

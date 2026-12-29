@@ -357,3 +357,74 @@ async def test_shared_yaml_service_data_stays_intact_per_step(hass, helper, reco
     assert result["status"] == "completed" and hass.states.is_state(helper.entity_id, "off")
     assert len(recorded) == 1 and recorded[0].data["entity_id"] == helper.entity_id
     assert shared == {"entity_id": helper.entity_id}
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+async def test_missing_paired_end_entity_stops_a_real_turn_on(hass, entry, helper, mixed):
+    selected = ["input_boolean.typo"]
+    if mixed:
+        selected.append(helper.entity_id)
+    with pytest.raises(ServiceValidationError, match=r"input_boolean\.typo"):
+        await service(
+            hass,
+            "run_for",
+            duration="00:05:00",
+            start_sequence={
+                "action": "input_boolean.turn_on",
+                "target": {"entity_id": helper.entity_id},
+            },
+            end_sequence={"action": "input_boolean.turn_off", "target": {"entity_id": selected}},
+        )
+    assert hass.states.is_state(helper.entity_id, "off")
+    assert not entry.runtime_data.manager.jobs and not entry.runtime_data.manager._start_intents
+
+
+async def test_recheck_paired_end_entity_after_saving(hass, entry, helper, monkeypatch):
+    manager = entry.runtime_data.manager
+    other = "input_boolean.other"
+    hass.states.async_set(other, "off")
+    save = manager._storage.async_save
+
+    async def remove_during_write(jobs):
+        await save(jobs)
+        if manager._start_intents:
+            hass.states.async_remove(other)
+
+    monkeypatch.setattr(manager._storage, "async_save", remove_during_write)
+    with pytest.raises(ServiceValidationError, match=other):
+        await service(
+            hass,
+            "run_for",
+            duration="00:05:00",
+            start_sequence={
+                "action": "input_boolean.turn_on",
+                "target": {"entity_id": helper.entity_id},
+            },
+            end_sequence={"action": "input_boolean.turn_off", "target": {"entity_id": other}},
+        )
+    assert hass.states.is_state(helper.entity_id, "off")
+    assert not manager.jobs and not manager._start_intents
+
+
+async def test_registered_end_entity_can_load_later(hass, entry, helper):
+    # A registered entity can have no state yet. A spelling mistake cannot.
+    registry = er.async_get(hass)
+    known = registry.async_get_or_create(
+        "input_boolean", "probe", "planned", suggested_object_id="planned"
+    )
+    assert hass.states.get(known.entity_id) is None
+    job = await service(
+        hass,
+        "run_for",
+        duration="00:05:00",
+        start_sequence={
+            "action": "input_boolean.turn_on",
+            "target": {"entity_id": helper.entity_id},
+        },
+        end_sequence={
+            "action": "input_boolean.turn_off",
+            "target": {"entity_id": [helper.entity_id, known.entity_id]},
+        },
+    )
+    assert job["status"] == "pending" and hass.states.is_state(helper.entity_id, "on")
+    assert known.entity_id in job["sequence"][0]["target"]["entity_id"]
