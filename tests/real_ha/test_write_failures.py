@@ -1,0 +1,109 @@
+"""Exercise rollback and bounded recovery above both HA Store failure modes."""
+
+from datetime import timedelta
+from unittest.mock import patch
+
+import pytest
+from homeassistant.helpers import issue_registry as ir
+
+from custom_components.deferred_actions.const import DOMAIN
+from custom_components.deferred_actions.models import StorageError, utc_now
+from custom_components.deferred_actions.storage import DeferredActionsStorage
+
+CREATE = {"name": "Probe", "delay": {"minutes": 10}, "sequence": [{"action": "probe.record"}]}
+
+
+@pytest.mark.parametrize("failure", [None, OSError("disk full")])
+async def test_storage_outage_blocks_queue_and_bounds_retries(hass, entry, recorded, failure):
+    manager = entry.runtime_data.manager
+    job = await manager.async_create(**CREATE)
+    manager.jobs[job["id"]].execute_at = utc_now() - timedelta(seconds=2)
+    events = []
+    manager.async_subscribe(events.append)
+    with patch.object(manager._storage._store, "async_save", side_effect=failure) as write:
+        with pytest.raises(StorageError):
+            await manager._async_due_callback(utc_now())
+        assert manager._retry_delay == 5
+        assert manager.jobs[job["id"]].status == "pending"
+        assert not events
+        assert ir.async_get(hass).async_get_issue(DOMAIN, "storage_unavailable")
+        with pytest.raises(StorageError):
+            await manager.async_create(**CREATE)
+        await hass.async_block_till_done()
+        assert write.await_count == 1
+        for expected in [10, 20, 40, 80, 160, 300, 300]:
+            await manager._async_retry_storage(utc_now())
+            assert manager._retry_delay == expected
+        assert write.await_count == 8
+        assert not recorded
+    await manager._async_retry_storage(utc_now())
+    await manager._async_due_callback(utc_now())
+    await hass.async_block_till_done()
+    assert len(recorded) == 1
+    assert not ir.async_get(hass).async_get_issue(DOMAIN, "storage_unavailable")
+    assert list(manager.jobs) == [job["id"]]
+
+
+async def test_unconfirmed_create_is_not_reported_or_retained(hass, entry):
+    manager = entry.runtime_data.manager
+    with patch.object(manager._storage._store, "async_save"):
+        with pytest.raises(StorageError):
+            await manager.async_create(**CREATE)
+        assert not manager.jobs
+        assert not await manager.async_unload()
+        assert manager.available and manager.scheduler_active
+    await manager._async_retry_storage(utc_now())
+    assert await DeferredActionsStorage(hass).async_load() == ({}, [])
+
+
+async def test_recover_completion_without_repeating_action(hass, entry, recorded):
+    manager = entry.runtime_data.manager
+    job = await manager.async_create(**CREATE)
+    events = []
+    manager.async_subscribe(lambda event: events.append(event["event"]))
+    store = manager._storage._store
+    real_save = store.async_save
+
+    async def fail_completion(data):
+        if data["jobs"][0]["status"] == "completed":
+            raise OSError("read-only")
+        await real_save(data)
+
+    with (
+        patch.object(store, "async_save", side_effect=fail_completion),
+        pytest.raises(StorageError),
+    ):
+        await manager.async_execute_now(job["id"])
+    assert recorded and "job_completed" not in events
+    jobs, _ = await DeferredActionsStorage(hass).async_load()
+    assert jobs[job["id"]].status == "executing"
+    await manager._async_retry_storage(utc_now())
+    await manager._async_due_callback(utc_now())
+    jobs, _ = await DeferredActionsStorage(hass).async_load()
+    assert jobs[job["id"]].status == "completed"
+    assert events.count("job_completed") == 1
+    assert len(recorded) == 1
+
+
+async def test_failed_cleanup_and_recovery_publish_nothing(hass, entry):
+    manager = entry.runtime_data.manager
+    job = await manager.async_create(**CREATE, overdue_policy="skip")
+    pending = manager.jobs[job["id"]]
+    pending.execute_at = utc_now() - timedelta(hours=1)
+    events = []
+    manager.async_subscribe(events.append)
+    with patch.object(manager._storage._store, "async_save"), pytest.raises(StorageError):
+        await manager._async_recover_overdue()
+    assert manager.jobs[job["id"]].status == "pending"
+    assert not events
+    await manager._async_retry_storage(utc_now())
+    await manager._async_recover_overdue()
+    assert manager.jobs[job["id"]].status == "missed"
+    events.clear()
+    manager.update_options({"history_enabled": False})
+    with patch.object(manager._storage._store, "async_save"), pytest.raises(StorageError):
+        await manager.async_cleanup_history()
+    assert manager.jobs[job["id"]].status == "missed"
+    assert not events
+    await manager._async_retry_storage(utc_now())
+    assert await manager.async_cleanup_history() == {"deleted_count": 1}

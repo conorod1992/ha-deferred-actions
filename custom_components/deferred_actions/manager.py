@@ -12,9 +12,10 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from homeassistant.core import HomeAssistant, callback, valid_entity_id
+from homeassistant.core import CoreState, HomeAssistant, callback, valid_entity_id
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_track_point_in_utc_time
+from homeassistant.helpers.event import async_call_later, async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -35,6 +36,7 @@ from .const import (
     CONFLICT_REJECT,
     CONFLICT_REPLACE,
     DEFAULT_OPTIONS,
+    DOMAIN,
     EVENT_PREFIX,
     HISTORY_STATUSES,
     OVERDUE_EXECUTE,
@@ -62,6 +64,7 @@ from .models import (
     JobStatus,
     ManagerUnavailableError,
     RevisionConflictError,
+    StorageError,
     UnsafeActionError,
     ensure_utc,
     extract_entity_ids,
@@ -98,6 +101,9 @@ class DeferredActionsManager:
         self._create_reservations: dict[str, str] = {}
         self._unloaded = False
         self._loaded = False
+        self._retry_delay = 0
+        self._retry_at = 0.0
+        self._unpublished: dict[str, str] = {}
 
     @property
     def scheduler_active(self) -> bool:
@@ -137,10 +143,21 @@ class DeferredActionsManager:
                     self._unloaded = False
                     self._async_reschedule_locked()
                 return False
-        self._listeners.clear()
-        if flush and self._loaded:
-            async with self._lock:
-                await self._storage.async_save(self.jobs)
+        async with self._lock:
+            # All normal writes are immediate. Only a failed write needs flushing.
+            if (
+                flush
+                and self._loaded
+                and self._retry_delay
+                and self.hass.state is not CoreState.stopping
+            ):
+                try:
+                    await self._save_and_schedule_locked(retry=True)
+                except (StorageError, OSError):
+                    self._unloaded = False
+                    self._async_reschedule_locked()
+                    return False
+            self._listeners.clear()
         return True
 
     def update_options(self, options: dict[str, Any]) -> None:
@@ -190,29 +207,68 @@ class DeferredActionsManager:
         for listener in tuple(self._listeners):
             listener(summary_event)
 
-    async def _save_and_schedule_locked(self, *, durable: bool = False) -> None:
-        if durable:
+    async def _save_and_schedule_locked(self, *, retry: bool = False) -> None:
+        """Serialize verified writes under the manager lock and pause on failure."""
+        if self._retry_delay and not retry:
+            raise StorageError("Deferred Actions is waiting for storage to recover")
+        try:
             await self._storage.async_save(self.jobs)
-        else:
-            await self._storage.async_delay_save(self.jobs)
+        except (StorageError, OSError):
+            if self.hass.state is not CoreState.stopping:
+                if not self._retry_delay:
+                    _LOGGER.exception("Pausing Deferred Actions until storage recovers")
+                    ir.async_create_issue(
+                        self.hass,
+                        DOMAIN,
+                        "storage_unavailable",
+                        is_fixable=False,
+                        severity=ir.IssueSeverity.CRITICAL,
+                        translation_key="storage_unavailable",
+                    )
+                self._retry_delay = min(300, self._retry_delay * 2 or 5)
+                self._retry_at = self.hass.loop.time() + self._retry_delay
+                self._async_reschedule_locked()
+            raise
+        if self._retry_delay:
+            self._retry_delay = 0
+            ir.async_delete_issue(self.hass, DOMAIN, "storage_unavailable")
+            # Executed actions must never be attempted again to fix a failed
+            # completion write. Only retry their snapshot and publication.
+            for job_id, event in self._unpublished.items():
+                self._notify(event, self.jobs[job_id])
+            self._unpublished.clear()
         self._async_reschedule_locked()
+
+    async def _async_retry_storage(self, _now: datetime) -> None:
+        async with self._lock:
+            if self._unloaded or not self._retry_delay:
+                return
+            try:
+                await self._save_and_schedule_locked(retry=True)
+            except (StorageError, OSError):
+                # The single retry timer is already armed with a longer delay.
+                return
 
     async def _durable_save_with_rollback_locked(self, snapshots: dict[str, DeferredJob]) -> None:
         """Persist queue state, restoring existing records if persistence fails."""
         try:
-            await self._storage.async_save(self.jobs)
+            await self._save_and_schedule_locked()
         except BaseException:
             self.jobs.update(snapshots)
             self._async_reschedule_locked()
             raise
-        self._async_reschedule_locked()
 
     @callback
     def _async_reschedule_locked(self) -> None:
         if self._cancel_next:
             self._cancel_next()
             self._cancel_next = None
-        if self._unloaded:
+        if self._unloaded or self.hass.state is CoreState.stopping:
+            return
+        if self._retry_delay:
+            self._cancel_next = async_call_later(
+                self.hass, max(0, self._retry_at - self.hass.loop.time()), self._async_retry_storage
+            )
             return
         wake_times = [j.execute_at for j in self.jobs.values() if j.status == JobStatus.PENDING]
         wake_times.extend(
@@ -223,9 +279,18 @@ class DeferredActionsManager:
         if not wake_times:
             return
         due = min(wake_times)
-        self._cancel_next = async_track_point_in_utc_time(self.hass, self._async_due_callback, due)
+        self._cancel_next = async_track_point_in_utc_time(self.hass, self._async_timer, due)
+
+    async def _async_timer(self, now: datetime) -> None:
+        try:
+            await self._async_due_callback(now)
+        except (StorageError, OSError):
+            # Reported by the storage circuit breaker, which owns retries.
+            return
 
     async def _async_due_callback(self, now: datetime) -> None:
+        if self._retry_delay:
+            return
         if self._cancel_next:
             self._cancel_next()
         self._cancel_next = None
@@ -341,7 +406,11 @@ class DeferredActionsManager:
             current.completed_at = utc_now()
             current.modified_at = current.completed_at
             current.revision += 1
-            await self._save_and_schedule_locked(durable=True)
+            try:
+                await self._save_and_schedule_locked()
+            except (StorageError, OSError):
+                self._unpublished[current.id] = event
+                raise
             self._notify(event, current)
             return self._public(current)
 
@@ -400,7 +469,9 @@ class DeferredActionsManager:
     async def _async_recover_overdue(self) -> None:
         now = utc_now()
         execute: list[DeferredJob] = []
+        events = []
         async with self._lock:
+            snapshots = {job.id: deepcopy(job) for job in self.jobs.values()}
             for job in self.jobs.values():
                 if job.status == JobStatus.EXECUTING:
                     job.status = JobStatus.FAILED
@@ -409,19 +480,21 @@ class DeferredActionsManager:
                     job.last_error = "Execution was interrupted by a Home Assistant restart or integration reload"
                     job.terminal_reason = None
                     job.revision += 1
-                    self._notify("job_failed", job)
+                    events.append(("job_failed", job))
                     continue
                 if (
                     job.status in {JobStatus.PENDING, JobStatus.PAUSED}
                     and job.valid_until
                     and job.valid_until <= now
                 ):
-                    self._expire_locked(job, now)
+                    self._expire_locked(job, now, notify=False)
+                    events.append(("job_expired", job))
                     continue
                 if job.status != JobStatus.PENDING or job.execute_at > now:
                     continue
                 if job.valid_until and job.valid_until <= now:
-                    self._expire_locked(job, now)
+                    self._expire_locked(job, now, notify=False)
+                    events.append(("job_expired", job))
                     continue
                 policy, grace = self._effective_overdue(job)
                 should_execute = policy == OVERDUE_EXECUTE or (
@@ -430,6 +503,7 @@ class DeferredActionsManager:
                 if should_execute:
                     job.status = JobStatus.EXECUTING
                     execute.append(job)
+                    events.append(("job_started", job))
                 else:
                     job.status = JobStatus.MISSED
                     job.completed_at = now
@@ -437,10 +511,13 @@ class DeferredActionsManager:
                     job.terminal_reason = (
                         "Execution time passed while Home Assistant was unavailable"
                     )
-                    self._notify("job_missed", job)
+                    events.append(("job_missed", job))
                 job.modified_at = now
                 job.revision += 1
-            await self._storage.async_save(self.jobs)
+            if events:
+                await self._durable_save_with_rollback_locked(snapshots)
+                for event, changed in events:
+                    self._notify(event, changed)
         await asyncio.gather(
             *(self._async_execute_tracked(job) for job in execute), return_exceptions=True
         )
@@ -657,7 +734,7 @@ class DeferredActionsManager:
                         job.terminal_reason = None
                         job.modified_at = now
                         job.revision += 1
-                        await self._save_and_schedule_locked(durable=True)
+                        await self._save_and_schedule_locked()
                         for existing in cancelled:
                             self._notify("job_cancelled", existing)
                         self._notify("job_updated", job)
@@ -670,7 +747,7 @@ class DeferredActionsManager:
                             existing.revision += 1
                             cancelled.append(existing)
                     self.jobs[candidate.id] = candidate
-                    await self._save_and_schedule_locked(durable=True)
+                    await self._save_and_schedule_locked()
                     for existing in cancelled:
                         self._notify("job_cancelled", existing)
                     self._notify("job_created", candidate)
@@ -1355,6 +1432,7 @@ class DeferredActionsManager:
             "paused": counts["paused"],
             "failed": counts["failed"],
             "counts": dict(counts),
+            "storage_healthy": not self._retry_delay,
             "next_job_id": next_job.id if next_job else None,
             "next_job_name": next_job.name if next_job else None,
             "next_execution": next_job.execute_at.isoformat().replace("+00:00", "Z")

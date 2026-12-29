@@ -23,7 +23,14 @@
     }
   },
   "entity": {"sensor": {"deferred_actions": {"name": "Deferred Actions"}}},
+  "issues": {
+    "storage_unavailable": {
+      "title": "Deferred Actions has paused scheduling",
+      "description": "Home Assistant could not verify the saved queue. Check free disk space and file permissions. Scheduling will resume automatically after a successful write."
+    }
+  },
   "exceptions": {
+    "storage_unavailable": {"message": "The queue could not be saved. Check storage and try again."},
     "not_found": {"message": "The deferred action was not found."},
     "ambiguous": {"message": "Several deferred actions match."},
     "invalid_action": {"message": "The action sequence is invalid."},

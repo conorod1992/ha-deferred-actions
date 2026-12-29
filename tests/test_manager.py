@@ -118,7 +118,6 @@ async def test_due_execution_is_durable_before_action_starts(manager) -> None:
     job = await create(manager)
     manager.jobs[job["id"]].execute_at = utc_now() - timedelta(seconds=1)
     manager._storage.async_save.reset_mock()
-    manager._storage.async_delay_save.reset_mock()
 
     async def assert_claim_saved(_hass, stored_job) -> None:
         assert manager._storage.async_save.await_count == 1
@@ -131,15 +130,12 @@ async def test_due_execution_is_durable_before_action_starts(manager) -> None:
         await manager._async_due_callback(utc_now())
 
     assert manager._storage.async_save.await_count == 2
-    manager._storage.async_delay_save.assert_not_awaited()
 
 
 async def test_create_is_durably_saved_before_return(manager) -> None:
     manager._storage.async_save.reset_mock()
-    manager._storage.async_delay_save.reset_mock()
     await create(manager)
     manager._storage.async_save.assert_awaited_once()
-    manager._storage.async_delay_save.assert_not_awaited()
 
 
 async def test_unload_cancels_owned_in_flight_execution(manager) -> None:

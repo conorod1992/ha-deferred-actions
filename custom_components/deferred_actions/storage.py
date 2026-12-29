@@ -9,13 +9,14 @@ from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.storage import Store
 
 from .const import STORAGE_KEY, STORAGE_MINOR_VERSION, STORAGE_VERSION
-from .models import DeferredActionsError, DeferredJob
+from .models import DeferredActionsError, DeferredJob, StorageError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -126,10 +127,17 @@ class DeferredActionsStorage:
         }
 
     async def async_save(self, jobs: dict[str, DeferredJob]) -> None:
-        """Persist the full collection immediately."""
-        await self._store.async_save(self._data(jobs))
-
-    async def async_delay_save(self, jobs: dict[str, DeferredJob]) -> None:
-        """Coalesce routine saves while retaining an immediate flush option."""
+        """Confirm even writes that HA logs and silently drops on older versions."""
+        if self._hass.state is CoreState.stopping:
+            # Store defers writes during shutdown. Leave the durable executing
+            # marker for recovery instead of claiming synchronous success.
+            raise StorageError("Home Assistant is stopping")
         snapshot = self._data(jobs)
-        self._store.async_delay_save(lambda: snapshot, 1)
+        generation = snapshot["generation"] = uuid4().hex
+        try:
+            await self._store.async_save(snapshot)
+            written = await self._hass.async_add_executor_job(_read_queue, Path(self._store.path))
+        except Exception as err:
+            raise StorageError("Could not save the Deferred Actions queue") from err
+        if written.get("generation") != generation:
+            raise StorageError("Deferred Actions write could not be verified")

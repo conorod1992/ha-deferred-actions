@@ -38,12 +38,10 @@ async def create(manager, **kwargs):
 
 def reset_storage_mocks(manager) -> None:
     manager._storage.async_save.reset_mock()
-    manager._storage.async_delay_save.reset_mock()
 
 
 def assert_immediate_save(manager) -> None:
     manager._storage.async_save.assert_awaited_once()
-    manager._storage.async_delay_save.assert_not_awaited()
 
 
 async def test_due_claim_storage_failure_rolls_back_without_start(manager) -> None:
@@ -180,7 +178,6 @@ async def test_delete_history_rejects_any_active_status(manager, statuses) -> No
 
     assert job["id"] in manager.jobs
     manager._storage.async_save.assert_not_awaited()
-    manager._storage.async_delay_save.assert_not_awaited()
 
 
 async def test_delete_history_is_durable_and_rolls_back_on_failure(manager) -> None:

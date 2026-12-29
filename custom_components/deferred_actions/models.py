@@ -82,6 +82,12 @@ class UnsafeActionError(DeferredActionsError):
     code = "unsafe_action"
 
 
+class StorageError(DeferredActionsError):
+    """A durable queue transition could not be confirmed."""
+
+    code = "storage_unavailable"
+
+
 class ManagerUnavailableError(DeferredActionsError):
     code = "not_loaded"
 
