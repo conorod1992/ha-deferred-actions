@@ -373,3 +373,32 @@ async def test_reject_unusable_or_ambiguous_explicit_end_before_start(hass, entr
     with pytest.raises(ServiceValidationError):
         await run(hass, data)
     assert not switches and not entry.runtime_data.manager.jobs
+
+
+async def test_device_only_service_retains_its_direct_device_id(hass, entry, recorded):
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("probe", "bridge")}, name="Bridge"
+    )
+    template = {
+        "duration": "00:10:00",
+        "start_action": "probe.record",
+        "end_action": "probe.record",
+    }
+    with pytest.raises(ServiceValidationError):
+        await run(hass, template, {"device_id": [device.id, "missing"]})
+    assert not recorded
+    job = (await run(hass, template, {"device_id": device.id}))["job"]
+    assert job["sequence"][0]["target"] == {"device_id": [device.id]}
+    assert len(recorded) == 1
+    assert (await entry.runtime_data.manager.async_execute_now(job["id"]))["status"] == "completed"
+    assert len(recorded) == 2 and all(device.id in call.data["device_id"] for call in recorded)
+
+
+async def test_missing_device_cannot_disappear_from_frozen_selector(hass, entry, switches):
+    with pytest.raises(ServiceValidationError):
+        await run(
+            hass,
+            {"duration": "00:10:00", "start_action": "switch.turn_on"},
+            {"entity_id": "switch.heater", "device_id": "missing"},
+        )
+    assert not switches and not entry.runtime_data.manager.jobs

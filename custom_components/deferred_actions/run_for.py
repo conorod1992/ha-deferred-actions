@@ -6,11 +6,12 @@ from copy import deepcopy
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.template import is_template_string
 
 from .const import INVERSE_ACTIONS
 from .models import InvalidActionError, normalize_entity_ids, paired_end_targets
-from .targets import resolve_targets
+from .targets import resolve_targets, uses_entity_targets
 
 TARGET_KEYS = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
 _PAIRED = set(INVERSE_ACTIONS) | set(INVERSE_ACTIONS.values())
@@ -53,7 +54,9 @@ def _freeze(hass: HomeAssistant, sequence: list[dict]) -> list[dict]:
             raise InvalidActionError("Specify run_for targets only once")
         if target is None:
             supplied = step.get("entity_id") or (
-                data.get("entity_id") if isinstance(data, dict) else None
+                data.get("entity_id")
+                if uses_entity_targets(action) and isinstance(data, dict)
+                else None
             )
             if supplied:
                 target = {"entity_id": supplied}
@@ -82,6 +85,14 @@ def _freeze(hass: HomeAssistant, sequence: list[dict]) -> list[dict]:
                 raise InvalidActionError("run_for requires literal, non-empty targets")
             if key == "entity_id":
                 target[key] = normalize_entity_ids(items)
+        if set(target) == {"device_id"} and not uses_entity_targets(action):
+            ids = target["device_id"]
+            ids = [ids] if isinstance(ids, str) else ids
+            devices = dr.async_get(hass)
+            if not all(devices.async_get(device_id) for device_id in ids):
+                raise InvalidActionError("Unknown device in run_for target")
+            step["target"] = {"device_id": sorted(set(ids))}
+            continue
         entities = sorted(resolve_targets(hass, action, target))
         if not entities or (
             action in _PAIRED

@@ -3,7 +3,9 @@
 import asyncio
 from datetime import timedelta
 
+import pytest
 from homeassistant.core import callback
+from homeassistant.helpers import device_registry as dr
 
 from custom_components.deferred_actions.const import DOMAIN
 from custom_components.deferred_actions.models import utc_now
@@ -161,3 +163,57 @@ async def test_wait_state_reaches_subscribers_without_a_revision_change(hass, en
     assert not next(item for item in changes if item["event"] == "job_cancelled")["job"][
         "waiting_for_targets"
     ]
+
+
+@pytest.mark.parametrize(
+    "kind", ["device", "missing_device", "payload", "partial", "non_target_data"]
+)
+async def test_device_services_and_opaque_payloads_are_not_entity_actions(
+    hass, entry, recorded, kind
+):
+    manager = entry.runtime_data.manager
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("probe", "bridge")}, name="Bridge"
+    )
+    step = {"action": "probe.record"}
+    if kind == "payload":
+        step["data"] = {"entity_id": "switch.archived"}
+    elif kind == "non_target_data":
+        step["data"] = {"entity_id": "identifier outside HA"}
+    else:
+        selection = {
+            "device": [device.id],
+            "missing_device": ["unregistered"],
+            "partial": [device.id, "unregistered"],
+        }
+        step["target"] = {"device_id": selection[kind]}
+    result = await manager.async_create(name=kind, sequence=[step], delay={"hours": 1})
+    outcome = await manager.async_execute_now(result["id"])
+    if kind == "missing_device":
+        assert outcome["status"] == "failed" and not recorded
+    else:
+        assert outcome["status"] == "completed" and len(recorded) == 1
+        if "data" in step:
+            assert recorded[0].data["entity_id"] == step["data"]["entity_id"]
+        else:
+            assert device.id in recorded[0].data["device_id"]
+        if kind == "partial":
+            assert "unavailable" in outcome["terminal_reason"].lower()
+
+
+async def test_real_entity_service_still_requires_a_matching_entity(hass, entry, recorded):
+    manager = entry.runtime_data.manager
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("probe", "empty")}, name="No switches"
+    )
+
+    async def turn_off(call):
+        recorded.append(call)
+
+    hass.services.async_register("switch", "turn_off", turn_off)
+    for step in ({"target": {"device_id": device.id}}, {"data": {"entity_id": "switch.missing"}}):
+        job = await manager.async_create(
+            name="No effect", delay={"hours": 1}, sequence=[{"action": "switch.turn_off", **step}]
+        )
+        assert (await manager.async_execute_now(job["id"]))["status"] == "failed"
+    assert not recorded

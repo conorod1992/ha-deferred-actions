@@ -5,22 +5,34 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers.template import is_template_string
 
 from .models import literal_entities
 
 try:
-    from homeassistant.helpers.target import TargetSelection, async_extract_referenced_entity_ids
+    from homeassistant.helpers.target import (
+        SelectedEntities,
+        TargetSelection,
+        async_extract_referenced_entity_ids,
+    )
 except ImportError:  # Older HA keeps target selection in helpers.service.
-    from homeassistant.helpers.service import async_extract_referenced_entity_ids
+    from homeassistant.helpers.service import SelectedEntities, async_extract_referenced_entity_ids
 
     TargetSelection = None
 
 
-def resolve_targets(hass: HomeAssistant, action: str, target: dict[str, Any]) -> set[str]:
-    """Resolve explicit IDs plus matching entities in selected devices and areas."""
-    domain, _, service = action.partition(".")
+_ENTITY_DOMAINS = frozenset(Platform) | {"homeassistant"}
+
+
+def uses_entity_targets(action: str) -> bool:
+    """Only HA platform services imply entities in the service domain."""
+    return action.partition(".")[0].lower() in _ENTITY_DOMAINS
+
+
+def _select(hass: HomeAssistant, action: str, target: dict[str, Any]) -> SelectedEntities:
+    domain, _, service = action.lower().partition(".")
     selection = dict(target)
     if "entity_id" in selection:
         selection["entity_id"] = literal_entities(selection["entity_id"])
@@ -29,12 +41,33 @@ def resolve_targets(hass: HomeAssistant, action: str, target: dict[str, Any]) ->
     else:
         kwargs = {"hass": hass} if "hass" in ServiceCall.__slots__ else {}
         selector = ServiceCall(domain=domain, service=service, data=selection, **kwargs)
-    selected = async_extract_referenced_entity_ids(hass, selector, expand_group=False)
+    return async_extract_referenced_entity_ids(hass, selector, expand_group=False)
+
+
+def _entities(action: str, selected: SelectedEntities) -> set[str]:
+    domain = action.partition(".")[0].lower()
     return selected.referenced | {
         entity
         for entity in selected.indirectly_referenced
         if domain == "homeassistant" or entity.startswith(f"{domain}.")
     }
+
+
+def _missing_selection(selected: SelectedEntities) -> bool:
+    return any(
+        (
+            selected.missing_devices,
+            selected.missing_areas,
+            selected.missing_floors,
+            selected.missing_labels,
+        )
+    )
+
+
+def resolve_targets(hass: HomeAssistant, action: str, target: dict[str, Any]) -> set[str]:
+    """Freeze a run_for target only when every selector is accounted for."""
+    selection = _select(hass, action, target)
+    return set() if _missing_selection(selection) else _entities(action, selection)
 
 
 @dataclass
@@ -49,7 +82,7 @@ class TargetStatus:
     def warning(self) -> str | None:
         parts = sorted(self.missing)
         if self.unresolved:
-            parts.append("no matching entities in selected device or area")
+            parts.append("unresolved selection or no matching entities in selected device or area")
         return ("Unavailable targets: " + ", ".join(parts))[:500] if parts else None
 
 
@@ -64,13 +97,16 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
         if not target:
             data = step.get("data")
             legacy = step.get("entity_id") or (
-                data.get("entity_id") if isinstance(data, dict) else None
+                data.get("entity_id")
+                if uses_entity_targets(action) and isinstance(data, dict)
+                else None
             )
             target = {"entity_id": legacy} if legacy else {}
         if (
             not isinstance(target, dict)
             or not target
-            or any(marker in str(value) for marker in ("{{", "{%") for value in (action, target))
+            or is_template_string(action)
+            or is_template_string(str(target))
         ):
             continue
         if not any(
@@ -79,8 +115,16 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
             continue
         if target.get("entity_id") in ("all", "none"):
             continue
-        entities = resolve_targets(hass, action, target)
-        if not entities:
+        selected = _select(hass, action, target)
+        entities = _entities(action, selected)
+        # Integrations can address a device directly without providing a
+        # corresponding entity. Only rely on HA's registry for those targets.
+        direct: set[str] = set()
+        if not uses_entity_targets(action):
+            direct.update(selected.referenced_devices - selected.missing_devices)
+            direct.update(selected.referenced_areas - selected.missing_areas)
+            status.ready.update(direct)
+        if (not entities and not direct) or _missing_selection(selected):
             status.unresolved = True
         for entity in entities:
             state = hass.states.get(entity)
