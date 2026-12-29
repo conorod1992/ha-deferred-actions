@@ -165,3 +165,45 @@ async def test_atomic_time_and_expiry_edits(call, hass, freezer, entry):
     assert fresh["execute_at"] == changed["execute_at"]
     assert fresh["valid_until"] == changed["valid_until"]
     assert fresh.get("description") is None and fresh.get("job_key") is None
+
+
+@pytest.mark.parametrize("value", [True, 1.9, "1.5", "0_1", 0])
+async def test_invalid_revision_never_matches_an_integer_revision(call, value):
+    original = await call("create", **CREATE)
+    with pytest.raises((ServiceValidationError, vol.Invalid)):
+        await call("cancel", job_id=original["id"], expected_revision=value)
+    assert (await call("get", job_key="probe"))["status"] == "pending"
+
+
+@pytest.mark.parametrize("value", [1.0, "1"])
+async def test_whole_revisions_from_the_ha_picker_and_templates(call, value):
+    original = await call("create", **CREATE)
+    result = await call("cancel", job_id=original["id"], expected_revision=value)
+    assert result["status"] == "cancelled"
+
+
+@pytest.mark.parametrize(
+    "duration", [{"minutes": True}, {"hours": False, "minutes": 2}, {"minutes": "inf"}]
+)
+async def test_invalid_duration_types_do_not_create_timers(call, duration):
+    with pytest.raises((ServiceValidationError, vol.Invalid)):
+        await call("create", **{**CREATE, "delay": duration})
+
+
+@pytest.mark.parametrize(
+    "operation,filters",
+    [
+        ("cancel_all", {"statuses": [], "tag": "protected"}),
+        ("delete_history", {"statuses": ["cancelled"], "before": ""}),
+        ("delete_history", {"statuses": [], "before": "2099-12-01T10:00:00Z"}),
+    ],
+)
+async def test_empty_bulk_filter_does_not_broaden_a_mutation(hass, entry, call, operation, filters):
+    original = await call("create", **CREATE, tags=["protected"])
+    if operation == "delete_history":
+        original = await call("cancel", job_id=original["id"])
+    with pytest.raises((ServiceValidationError, vol.Invalid)):
+        await hass.services.async_call(
+            DOMAIN, operation, {"confirm_bulk": True, **filters}, blocking=True
+        )
+    assert (await call("get", job_id=original["id"]))["status"] == original["status"]

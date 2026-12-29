@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import re
 from datetime import datetime
 from functools import partial
@@ -43,8 +44,34 @@ SERVICE_NAMES = (
     "cleanup_history",
 )
 
-_NONNEGATIVE_NUMBER = vol.All(vol.Coerce(float), vol.Range(min=0))
-_SIGNED_NUMBER = vol.Coerce(float)
+
+def _finite_duration(value: Any) -> float:
+    """Accept numeric input and template strings, never booleans or infinity."""
+    if isinstance(value, bool):
+        raise vol.Invalid("Expected a numeric duration")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as err:
+        raise vol.Invalid("Expected a numeric duration") from err
+    if not math.isfinite(number):
+        raise vol.Invalid("Expected a finite duration")
+    return number
+
+
+def _whole_number(value: Any) -> int:
+    """A fractional or boolean revision must never match by truncation."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9]+", value.strip()):
+        try:
+            return int(value)
+        except ValueError as err:
+            raise vol.Invalid("Expected a whole number") from err
+    if type(value) is int or (isinstance(value, float) and value.is_integer()):
+        return int(value)
+    raise vol.Invalid("Expected a whole number")
+
+
+_NONNEGATIVE_NUMBER = vol.All(_finite_duration, vol.Range(min=0))
+_SIGNED_NUMBER = _finite_duration
 _DURATION_FIELDS = ("days", "hours", "minutes", "seconds", "milliseconds")
 
 
@@ -84,7 +111,7 @@ def _selector_fields(key="job_key"):
     return {
         vol.Exclusive("job_id", "selector"): _NONEMPTY_STRING,
         vol.Exclusive(key, "selector"): _NONEMPTY_STRING,
-        vol.Optional("expected_revision"): vol.All(vol.Coerce(int), vol.Range(min=1)),
+        vol.Optional("expected_revision"): vol.All(_whole_number, vol.Range(min=1)),
     }
 
 
@@ -184,7 +211,7 @@ SERVICE_SCHEMAS = {
             vol.Optional("source"): str,
             vol.Optional("target_entity"): str,
             vol.Optional("include_history"): bool,
-            vol.Optional("limit"): vol.All(vol.Coerce(int), vol.Range(min=1, max=1000)),
+            vol.Optional("limit"): vol.All(_whole_number, vol.Range(min=1, max=1000)),
             vol.Optional("descending"): bool,
         },
         extra=vol.PREVENT_EXTRA,
@@ -249,7 +276,7 @@ SERVICE_SCHEMAS = {
     "cancel_all": vol.Schema(
         {
             vol.Required("confirm_bulk"): bool,
-            vol.Optional("statuses"): [vol.In(("pending", "paused"))],
+            vol.Optional("statuses"): vol.All([vol.In(("pending", "paused"))], vol.Length(min=1)),
             vol.Optional("tag"): str,
             vol.Optional("job_key"): _NONEMPTY_STRING,
         },
@@ -258,10 +285,11 @@ SERVICE_SCHEMAS = {
     "delete_history": vol.Schema(
         {
             vol.Required("confirm_bulk"): bool,
-            vol.Optional("statuses"): [
-                vol.In(("completed", "cancelled", "failed", "missed", "skipped", "expired"))
-            ],
-            vol.Optional("before"): str,
+            vol.Optional("statuses"): vol.All(
+                [vol.In(("completed", "cancelled", "failed", "missed", "skipped", "expired"))],
+                vol.Length(min=1),
+            ),
+            vol.Optional("before"): _NONEMPTY_STRING,
         },
         extra=vol.PREVENT_EXTRA,
     ),
