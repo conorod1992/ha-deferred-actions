@@ -1070,6 +1070,17 @@ class DeferredActionsManager:
                 self._create_reservations[job_key] = reservation_token
         return _PreparedCreate(job, mode, reservation_token)
 
+    async def _restore_cancelled_start_locked(self) -> None:
+        """Replace a cancelled checkpoint or arm write with the prior snapshot."""
+        # Store can finish writing after the caller was cancelled. A restart
+        # before the normal retry could recover a step we never dispatched,
+        # or run a timer we already compensated. Try once under the same lock.
+        try:
+            await self._save_and_schedule_locked(retry=True)
+        except (StorageError, OSError):
+            # A real outage still uses the normal repair and bounded backoff.
+            pass
+
     async def async_record_start(
         self, prepared: _PreparedCreate, recovery: list[dict], *, incomplete: bool = False
     ) -> None:
@@ -1092,11 +1103,13 @@ class DeferredActionsManager:
             self._start_intents[intent.id] = intent
             try:
                 await self._save_and_schedule_locked()
-            except BaseException:
+            except BaseException as err:
                 if previous is None:
                     self._start_intents.pop(intent.id, None)
                 else:
                     self._start_intents[intent.id] = previous
+                if isinstance(err, asyncio.CancelledError):
+                    await self._restore_cancelled_start_locked()
                 raise
 
     async def async_fail_start(self, prepared: _PreparedCreate, *, compensated: bool) -> None:
@@ -1205,11 +1218,13 @@ class DeferredActionsManager:
                         self._notify("job_cancelled", existing)
                     self._notify("job_created", candidate)
                     return self._public(candidate)
-                except BaseException:
+                except BaseException as err:
                     self.jobs.pop(candidate.id, None)
                     if intent:
                         self._start_intents[intent.id] = intent
                     self.jobs.update(snapshots)
+                    if intent and isinstance(err, asyncio.CancelledError):
+                        await self._restore_cancelled_start_locked()
                     self._async_reschedule_locked()
                     raise
             finally:

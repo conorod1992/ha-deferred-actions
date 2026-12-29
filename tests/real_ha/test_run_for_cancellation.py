@@ -6,6 +6,7 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.deferred_actions.const import DOMAIN
+from custom_components.deferred_actions.models import utc_now
 from custom_components.deferred_actions.storage import DeferredActionsStorage
 
 
@@ -77,3 +78,101 @@ async def test_late_cancellation_cannot_interrupt_start_cleanup(hass, entry, mon
     assert not manager._create_reservations
     assert not manager._start_intents
     assert await DeferredActionsStorage(hass).async_load() == ({}, [])
+
+
+@pytest.mark.parametrize(
+    ("index", "variant"),
+    [(1, "new"), (2, "new"), (3, "new"), (3, "replace"), (2, "outage")],
+    ids=["first", "second", "arm", "replace", "outage"],
+)
+async def test_cancel_during_journal_write_removes_undispatched_intent(
+    hass, entry, monkeypatch, index, variant
+):
+    """Stop while HA is actually writing, before the next dispatch or arm."""
+    manager = entry.runtime_data.manager
+    if variant == "replace":
+        await manager.async_create(
+            name="Earlier timer",
+            job_key="both",
+            delay={"minutes": 10},
+            sequence=[{"event": "old_timer"}],
+        )
+    before = await DeferredActionsStorage(hass).async_load()
+    switches = ["switch.heater", "switch.pump"]
+    for entity in switches:
+        hass.states.async_set(entity, "off")
+    effects = []
+    writing = asyncio.Event()
+    release = asyncio.Event()
+    original = manager._storage._store.async_save
+
+    async def delayed_write(snapshot):
+        if variant == "outage" and release.is_set():
+            raise OSError("read-only during cancelled write repair")
+        if snapshot["jobs"]:
+            job = snapshot["jobs"][0]
+            number = (
+                3
+                if job["status"] == "pending"
+                else len(job["linkage"]["recovery"][0]["target"]["entity_id"])
+            )
+            if number == index:
+                writing.set()
+                await release.wait()
+        await original(snapshot)
+
+    async def change(call):
+        effects.append((call.service, call.data["entity_id"]))
+        for entity in call.data["entity_id"]:
+            hass.states.async_set(entity, "on" if call.service == "turn_on" else "off")
+
+    monkeypatch.setattr(manager._storage._store, "async_save", delayed_write)
+    hass.services.async_register("switch", "turn_on", change)
+    hass.services.async_register("switch", "turn_off", change)
+    pending = asyncio.create_task(
+        hass.services.async_call(
+            DOMAIN,
+            "run_for",
+            {
+                "duration": "00:05:00",
+                "start_sequence": [
+                    {"action": "switch.turn_on", "target": {"entity_id": entity}}
+                    for entity in switches
+                ],
+                "end_sequence": {"action": "switch.turn_off", "target": {"entity_id": switches}},
+                "job_key": "both",
+                "conflict_mode": "replace_same_key" if variant == "replace" else "reject_same_key",
+            },
+            blocking=True,
+            return_response=True,
+        )
+    )
+    async with asyncio.timeout(5):
+        try:
+            await writing.wait()
+            pending.cancel()
+            await asyncio.sleep(0)
+            pending.cancel()
+            if index <= len(switches):
+                # Somebody else switched on this device during the save.
+                hass.states.async_set(switches[index - 1], "on")
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+    dispatched = switches[: index - 1]
+    expected = [("turn_on", [entity]) for entity in dispatched]
+    if dispatched:
+        expected.append(("turn_off", dispatched))
+    assert effects == expected
+    if index <= len(switches):
+        assert hass.states.is_state(switches[index - 1], "on")
+    assert all(hass.states.is_state(entity, "off") for entity in dispatched)
+    assert not manager._create_reservations and not manager._start_intents
+    if variant == "outage":
+        assert manager._retry_delay and manager._storage_issue
+        monkeypatch.setattr(manager._storage._store, "async_save", original)
+        await manager._async_retry_storage(utc_now())
+    # A restart right now must not turn off the device we never reached.
+    assert await DeferredActionsStorage(hass).async_load() == before
+    assert not manager._retry_delay
