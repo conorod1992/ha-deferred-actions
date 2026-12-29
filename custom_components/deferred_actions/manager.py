@@ -1070,9 +1070,9 @@ class DeferredActionsManager:
                 self._create_reservations[job_key] = reservation_token
         return _PreparedCreate(job, mode, reservation_token)
 
-    async def _restore_cancelled_start_locked(self) -> None:
-        """Replace a cancelled checkpoint or arm write with the prior snapshot."""
-        # Store can finish writing after the caller was cancelled. A restart
+    async def _restore_uncertain_start_locked(self) -> None:
+        """Replace a cancelled or unverified write with the prior snapshot."""
+        # Store can finish writing before cancellation or a readback error. A restart
         # before the normal retry could recover a step we never dispatched,
         # or run a timer we already compensated. Try once under the same lock.
         try:
@@ -1100,6 +1100,7 @@ class DeferredActionsManager:
                 operation="run_for", phase="starting", recovery=recovery, incomplete=incomplete
             )
             previous = self._start_intents.get(intent.id)
+            writable = not self._retry_delay
             self._start_intents[intent.id] = intent
             try:
                 await self._save_and_schedule_locked()
@@ -1108,8 +1109,8 @@ class DeferredActionsManager:
                     self._start_intents.pop(intent.id, None)
                 else:
                     self._start_intents[intent.id] = previous
-                if isinstance(err, asyncio.CancelledError):
-                    await self._restore_cancelled_start_locked()
+                if writable and isinstance(err, (asyncio.CancelledError, StorageError, OSError)):
+                    await self._restore_uncertain_start_locked()
                 raise
 
     async def async_restrict_start_recovery(
@@ -1181,6 +1182,7 @@ class DeferredActionsManager:
                 snapshots = {job.id: deepcopy(job) for job in matches}
                 cancelled: list[DeferredJob] = []
                 intent = self._start_intents.pop(candidate.id, None)
+                writable = not self._retry_delay
                 try:
                     if matches and mode == CONFLICT_REJECT:
                         raise ConflictError(
@@ -1241,8 +1243,12 @@ class DeferredActionsManager:
                     if intent:
                         self._start_intents[intent.id] = intent
                     self.jobs.update(snapshots)
-                    if intent and isinstance(err, asyncio.CancelledError):
-                        await self._restore_cancelled_start_locked()
+                    if (
+                        intent
+                        and writable
+                        and isinstance(err, (asyncio.CancelledError, StorageError, OSError))
+                    ):
+                        await self._restore_uncertain_start_locked()
                     self._async_reschedule_locked()
                     raise
             finally:

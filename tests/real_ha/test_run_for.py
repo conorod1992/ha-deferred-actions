@@ -9,7 +9,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.deferred_actions import services
+from custom_components.deferred_actions import services, storage
 from custom_components.deferred_actions.const import DOMAIN
 from custom_components.deferred_actions.models import utc_now
 from custom_components.deferred_actions.storage import DeferredActionsStorage
@@ -612,6 +612,46 @@ def two_switches():
     data["start_sequence"][1] = {"action": "switch.turn_on", "target": {"entity_id": "switch.pump"}}
     data["end_sequence"][0]["target"]["entity_id"] = ["switch.heater", "switch.pump"]
     return data
+
+
+@pytest.mark.parametrize("fail_at", [1, 2, 3], ids=["first", "second", "arm"])
+async def test_failed_readback_repairs_written_start_before_recovery(
+    hass, entry, switches, monkeypatch, fail_at
+):
+    """A restart before retry must not see an undispatched target or an armed timer."""
+    hass.states.async_set("switch.pump", "off")
+    verify = storage._verify_queue
+    writes = 0
+    snapshots = []
+
+    def fail_once(path, snapshot):
+        nonlocal writes
+        writes += 1
+        if writes == fail_at:
+            raise OSError("transient readback failure")
+        return verify(path, snapshot)
+
+    async def turn_off(call):
+        saved, rejected = await DeferredActionsStorage(hass).async_load()
+        snapshots.append((saved, rejected))
+        for entity in call.data["entity_id"]:
+            hass.states.async_set(entity, "off")
+
+    monkeypatch.setattr(storage, "_verify_queue", fail_once)
+    hass.services.async_register("switch", "turn_off", turn_off)
+    with pytest.raises(HomeAssistantError):
+        await run(hass, two_switches())
+    assert switches == ["turn_on"] * (fail_at - 1)
+    if fail_at > 1:
+        ((saved, rejected),) = snapshots
+        assert not rejected
+        (marker,) = saved.values()
+        assert marker.status == "executing"
+        targets = marker.linkage["recovery"][0]["target"]["entity_id"]
+        assert targets == ["switch.heater", "switch.pump"][: fail_at - 1]
+    else:
+        assert not snapshots
+    assert await DeferredActionsStorage(hass).async_load() == ({}, [])
 
 
 async def test_first_direct_failure_never_compensates_a_later_unreached_turn_on(
