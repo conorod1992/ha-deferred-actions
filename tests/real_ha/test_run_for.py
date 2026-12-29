@@ -806,7 +806,18 @@ async def test_delay_cannot_hide_an_explicitly_disabled_pair(hass, entry, switch
 
 
 @pytest.mark.parametrize("half", ["start_sequence", "end_sequence"])
-@pytest.mark.parametrize("kind", ["entity_id", "area_id", "legacy"])
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "entity_id",
+        "area_id",
+        "legacy",
+        "stale_area",
+        "partial_registry",
+        "template_sibling",
+        "data_template",
+    ],
+)
 async def test_another_device_cannot_cover_a_disabled_pair(hass, entry, switches, half, kind):
     area = ar.async_get(hass).async_create("Boiler")
     heater = er.async_get(hass).async_get_or_create(
@@ -828,6 +839,14 @@ async def test_another_device_cannot_cover_a_disabled_pair(hass, entry, switches
         step["service_template"] = step.pop("action").upper()
     if kind == "area_id":
         step["target"] = {"area_id": area.id}
+    if kind == "stale_area":
+        step["target"]["area_id"] = "deleted_area"
+    if kind == "partial_registry":
+        step["target"]["entity_id"] = [heater.id, "f" * 32]
+    if kind == "template_sibling":
+        step["target"]["device_id"] = "{{ 'old_device' }}"
+    if kind == "data_template":
+        step["data_template"] = step.pop("target")
     with pytest.raises(ServiceValidationError, match="enabled"):
         await run(hass, data)
     assert not switches and not entry.runtime_data.manager.jobs

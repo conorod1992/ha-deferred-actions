@@ -149,6 +149,29 @@ def _freeze(hass: HomeAssistant, sequence: list[dict], *, starting: bool = False
     return steps
 
 
+def _disabled_pair_targets(hass: HomeAssistant, step: dict, action: str) -> set[str]:
+    """Find known counterparts even in a partially stale, disabled step."""
+    # Merge in HA dispatch order. Never render templates from a disabled
+    # action. Unlike an active selection, each known target here matters
+    # even if another member of the same list can no longer be resolved.
+    selectors = {}
+    for field in ("data", "data_template", "target"):
+        values = step.get(field)
+        if isinstance(values, dict):
+            selectors.update({key: values[key] for key in TARGET_KEYS if key in values})
+    if "entity_id" in step:
+        selectors["entity_id"] = step["entity_id"]
+    matched = set()
+    for key, raw in selectors.items():
+        for value in raw if isinstance(raw, list) else [raw]:
+            if not isinstance(value, str) or is_template_string(value):
+                continue
+            for item in value.split(",") if key == "entity_id" else [value]:
+                if item.strip():
+                    matched.update(resolve_targets(hass, action, {key: item.strip()}))
+    return matched
+
+
 def _pair_flags(
     hass: HomeAssistant, steps: list[dict], actions: set[str]
 ) -> tuple[set[str], set[str]]:
@@ -163,15 +186,7 @@ def _pair_flags(
             # Active paired steps already have concrete entity lists.
             active.update(step["target"]["entity_id"])
             continue
-        target = step.get("target")
-        if target is None:
-            data = step.get("data")
-            entity = step.get("entity_id") or (
-                data.get("entity_id") if isinstance(data, dict) else None
-            )
-            target = {"entity_id": entity} if entity else None
-        if isinstance(target, dict) and not is_template_string(str(target)):
-            disabled.update(resolve_targets(hass, action, target))
+        disabled.update(_disabled_pair_targets(hass, step, action))
     return active, disabled - active
 
 
