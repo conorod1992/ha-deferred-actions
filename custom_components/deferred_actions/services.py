@@ -265,7 +265,7 @@ async def async_run_for(
     """
     from homeassistant.helpers.script import Script
 
-    from .executor import async_validate_sequence
+    from .executor import async_compile_sequence
 
     duration = data.get("duration")
     if not duration:
@@ -288,8 +288,8 @@ async def async_run_for(
         if not end_action:
             raise ServiceValidationError("An explicit end action or end sequence is required")
         end_sequence = [{"action": end_action, "target": {"entity_id": entities}}]
-    start_sequence = await async_validate_sequence(manager.hass, start_sequence)
-    end_sequence = await async_validate_sequence(manager.hass, end_sequence)
+    start_runtime = await async_compile_sequence(manager.hass, start_sequence)
+    end_runtime = await async_compile_sequence(manager.hass, end_sequence)
     prepared = await manager.async_prepare_create(
         name=data.get("name", "Run for timer"),
         description=data.get("description"),
@@ -303,8 +303,8 @@ async def async_run_for(
         attribution=attribution,
         linkage={"operation": "run_for", "start_action": start_action, "end_action": end_action},
     )
-    start_script = Script(manager.hass, start_sequence, "Deferred Actions run-for start", DOMAIN)
-    end_script = Script(manager.hass, end_sequence, "Deferred Actions run-for compensation", DOMAIN)
+    start_script = Script(manager.hass, start_runtime, "Deferred Actions run-for start", DOMAIN)
+    end_script = Script(manager.hass, end_runtime, "Deferred Actions run-for compensation", DOMAIN)
 
     async def _compensate() -> None:
         try:

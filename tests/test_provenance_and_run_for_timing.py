@@ -87,7 +87,7 @@ async def test_run_for_rebases_duration_after_start_sequence(manager) -> None:
     with (
         patch.object(manager, "_calculate_time", calculate_time),
         patch("homeassistant.helpers.script.Script", script),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
     ):
         result = await async_run_for(
@@ -115,7 +115,7 @@ async def test_run_for_does_not_compensate_normal_start_failure(manager) -> None
 
     with (
         patch("homeassistant.helpers.script.Script", script_factory),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
     ):
         with pytest.raises(RuntimeError, match="start failed"):
@@ -145,7 +145,7 @@ async def test_run_for_compensates_when_commit_fails(manager) -> None:
 
     with (
         patch("homeassistant.helpers.script.Script", script_factory),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
         patch.object(
             manager,
@@ -180,7 +180,7 @@ async def test_run_for_compensates_when_start_is_cancelled(manager) -> None:
 
     with (
         patch("homeassistant.helpers.script.Script", script_factory),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
     ):
         with pytest.raises(asyncio.CancelledError):

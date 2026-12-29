@@ -32,7 +32,7 @@ async def test_run_for_listener_failure_does_not_trigger_compensation(manager) -
 
     with (
         patch("homeassistant.helpers.script.Script", script_factory),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
     ):
         result = await async_run_for(

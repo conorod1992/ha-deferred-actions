@@ -105,7 +105,7 @@ async def test_run_for_preflights_failures_before_start(manager) -> None:
     validators = AsyncMock(side_effect=lambda _hass, value: value)
     with (
         patch("homeassistant.helpers.script.Script", script),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
         pytest.raises(ConflictError),
     ):
@@ -124,7 +124,7 @@ async def test_run_for_preflights_failures_before_start(manager) -> None:
 
     with (
         patch("homeassistant.helpers.script.Script", script),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
         pytest.raises(InvalidTimeError),
     ):
@@ -152,7 +152,7 @@ async def test_run_for_start_failure_leaves_no_job_and_success_commits(manager) 
     }
     with (
         patch("homeassistant.helpers.script.Script", failing_script),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
         pytest.raises(RuntimeError, match="start failed"),
     ):
@@ -163,7 +163,7 @@ async def test_run_for_start_failure_leaves_no_job_and_success_commits(manager) 
     successful_script.return_value.async_run = AsyncMock()
     with (
         patch("homeassistant.helpers.script.Script", successful_script),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
     ):
         result = await async_run_for(manager, data, attribution={"source": "service"})
@@ -190,7 +190,7 @@ async def test_run_for_does_not_start_after_unload_begins(manager) -> None:
     with (
         patch.object(manager, "async_prepare_create", side_effect=pause_after_prepare),
         patch("homeassistant.helpers.script.Script", script),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
     ):
         service_call = asyncio.create_task(
@@ -228,7 +228,7 @@ async def test_run_for_commit_failure_is_surfaced_without_corrupting_other_jobs(
     script.return_value.async_run = AsyncMock()
     with (
         patch("homeassistant.helpers.script.Script", script),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
         patch.object(
             manager._storage,
