@@ -213,3 +213,35 @@ async def test_cutoff_during_async_validation(hass, entry, recorded, freezer, mo
     result = await manager.async_execute_now(item["id"])
     assert result["status"] == "expired"
     assert not recorded
+
+
+@pytest.mark.parametrize("cutoff, expected", [(True, "expired"), (False, "missed")])
+async def test_window_closing_during_condition_setup_precedes_a_false_condition(
+    hass, entry, recorded, freezer, monkeypatch, cutoff, expected
+):
+    from homeassistant.helpers import condition
+
+    manager = entry.runtime_data.manager
+    when = utc_now() + timedelta(minutes=5)
+    item = await manager.async_create(
+        name="Slow condition setup",
+        execute_at=when,
+        sequence=[{"action": "probe.record"}],
+        conditions=[{"condition": "state", "entity_id": "switch.probe", "state": "off"}],
+        overdue_policy="execute_within_grace",
+        overdue_grace={"seconds": 5},
+        valid_until=when + timedelta(seconds=10) if cutoff else None,
+    )
+    prepare = condition.async_conditions_from_config
+
+    async def delayed(*args, **kwargs):
+        checker = await prepare(*args, **kwargs)
+        freezer.move_to(when + timedelta(seconds=10))
+        return checker
+
+    monkeypatch.setattr(condition, "async_conditions_from_config", delayed)
+    freezer.move_to(when)
+    await manager._async_due_callback(when)
+    assert not recorded
+    saved, rejected = await DeferredActionsStorage(hass).async_load()
+    assert not rejected and saved[item["id"]].status == expected

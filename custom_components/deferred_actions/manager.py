@@ -732,7 +732,7 @@ class DeferredActionsManager:
             check_window()
             self._notify("job_started", job)
             await async_check_execution(self.hass, job, self.options)
-            conditions_pass = await async_conditions_pass(self.hass, job)
+            conditions_pass = await async_conditions_pass(self.hass, job, before_check=before_run)
             if conditions_pass:
                 warning = await async_execute_job(self.hass, job, before_run=before_run)
                 if job.linkage.get("phase") == "recovering" and (

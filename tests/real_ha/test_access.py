@@ -282,3 +282,39 @@ async def test_revocation_during_start_journal_prevents_run_for(
             context=Context(user_id=hass_admin_user.id),
         )
     assert not recorded and not manager.jobs and not manager._start_intents
+
+
+@pytest.mark.parametrize("role", ["admin", "restricted"])
+async def test_authority_is_rechecked_before_evaluating_a_prepared_condition(
+    hass, entry, recorded, hass_admin_user, role, monkeypatch
+):
+    from homeassistant.helpers import condition
+
+    manager = entry.runtime_data.manager
+    if role == "admin":
+        user = hass_admin_user
+        operation, data = "create", dict(CREATE)
+    else:
+        user = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
+        operation, data = "create_safe", dict(SAFE)
+    data["conditions"] = [{"condition": "state", "entity_id": "switch.probe", "state": "off"}]
+    result = await async_dispatch(manager, operation, data, Context(user_id=user.id))
+    prepare = condition.async_conditions_from_config
+    evaluations = []
+
+    async def delayed(*args, **kwargs):
+        checker = await prepare(*args, **kwargs)
+        await hass.auth.async_update_user(user, group_ids=[GROUP_ID_READ_ONLY])
+
+        def evaluate(variables):
+            evaluations.append(True)
+            return checker(variables)
+
+        if unload := getattr(checker, "async_unload", None):
+            evaluate.async_unload = unload
+        return evaluate
+
+    monkeypatch.setattr(condition, "async_conditions_from_config", delayed)
+    outcome = await manager.async_execute_now(result["job"]["id"])
+    assert not evaluations and not recorded
+    assert outcome["status"] == "failed" and "Unauthorized" in outcome["last_error"]

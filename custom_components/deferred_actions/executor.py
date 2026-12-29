@@ -92,7 +92,12 @@ def _variables(job: DeferredJob) -> dict[str, Any]:
     }
 
 
-async def async_conditions_pass(hass: HomeAssistant, job: DeferredJob) -> bool:
+async def async_conditions_pass(
+    hass: HomeAssistant,
+    job: DeferredJob,
+    *,
+    before_check: Callable[[], Awaitable[None]] | None = None,
+) -> bool:
     """Revalidate and evaluate a job's conditions immediately before execution."""
     if not job.conditions:
         return True
@@ -101,6 +106,10 @@ async def async_conditions_pass(hass: HomeAssistant, job: DeferredJob) -> bool:
         hass, validated, _LOGGER, f"Deferred action conditions: {job.name}"
     )
     try:
+        # Preparing a condition can load an integration and yield. Recheck
+        # the caller's authority and deadline before reading state or templates.
+        if before_check is not None:
+            await before_check()
         return checker(_variables(job))
     finally:
         if unload := getattr(checker, "async_unload", None):
