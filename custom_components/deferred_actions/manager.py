@@ -125,6 +125,7 @@ class DeferredActionsManager:
         self._stop_requests: set[asyncio.Task] = set()
         self._shutdown = False
         self._create_reservations: dict[str, str] = {}
+        self._start_intents: dict[str, DeferredJob] = {}
         self._unloaded = False
         self._loaded = False
         self._active = False
@@ -310,7 +311,7 @@ class DeferredActionsManager:
         if self._retry_delay and not retry:
             raise StorageError("Deferred Actions is waiting for storage to recover")
         try:
-            await self._storage.async_save(self.jobs)
+            await self._storage.async_save(self._start_intents | self.jobs)
         except asyncio.CancelledError:
             # An executor write can outlive cancellation. Reconcile the caller's
             # rollback before allowing another claim or side effect.
@@ -486,9 +487,27 @@ class DeferredActionsManager:
             for job in self.jobs.values():
                 if job.id in self._interrupted and job.status == JobStatus.EXECUTING:
                     snapshots[job.id] = deepcopy(job)
+                    if job.linkage.pop("phase", None) == "starting":
+                        recovery = job.linkage.pop("recovery", [])
+                        if recovery:
+                            # Only the precomputed, literal turn-off subset is safe
+                            # to recover. Never replay a custom script on restart.
+                            job.sequence = recovery
+                            job.target_entities = extract_entity_ids(recovery)
+                            job.explicit_target_entities = []
+                            job.linkage["phase"] = "recovering"
+                            job.status = JobStatus.PENDING
+                            job.execute_at = job.modified_at = now
+                            job.overdue_policy = OVERDUE_EXECUTE
+                            job.revision += 1
+                            self._startup_pending[job.id] = job.revision
+                            events.append(("job_updated", job))
+                            continue
+                        job.last_error = "Interrupted run_for start. Check the target before running the end action manually"
+                    else:
+                        job.last_error = "Execution was interrupted by a Home Assistant restart or integration reload"
                     job.status = JobStatus.FAILED
                     job.completed_at = job.modified_at = now
-                    job.last_error = "Execution was interrupted by a Home Assistant restart or integration reload"
                     job.terminal_reason = None
                     job.revision += 1
                     events.append(("job_failed", job))
@@ -882,6 +901,42 @@ class DeferredActionsManager:
                 self._create_reservations[job_key] = reservation_token
         return _PreparedCreate(job, mode, reservation_token)
 
+    async def async_record_start(self, prepared: _PreparedCreate, recovery: list[dict]) -> None:
+        """Journal an in-progress start, without exposing an armed timer."""
+        async with self._lock:
+            if self._unloaded:
+                raise ManagerUnavailableError("Deferred Actions is unloading")
+            intent = deepcopy(prepared.job)
+            intent.status = JobStatus.EXECUTING
+            intent.linkage.update(phase="starting", recovery=recovery)
+            self._start_intents[intent.id] = intent
+            try:
+                await self._save_and_schedule_locked()
+            except BaseException:
+                self._start_intents.pop(intent.id, None)
+                raise
+
+    async def async_fail_start(self, prepared: _PreparedCreate, *, compensated: bool) -> None:
+        """Retain unfinished end actions for review, never as runnable timers."""
+        async with self._lock:
+            job = prepared.job
+            self._start_intents.pop(job.id, None)
+            if not compensated:
+                job.status = JobStatus.FAILED
+                job.linkage["phase"] = "review"
+                job.last_error = "run_for could not finish safely. Check the target and end action"
+                job.completed_at = job.modified_at = utc_now()
+                job.revision += 1
+                self.jobs[job.id] = job
+            try:
+                await self._save_and_schedule_locked()
+            except (StorageError, OSError):
+                if not compensated:
+                    self._unpublished[job.id] = "job_failed"
+                return
+            if not compensated:
+                self._notify("job_failed", job)
+
     async def async_abort_create(self, prepared: _PreparedCreate) -> None:
         """Release a create reservation after its surrounding operation failed."""
         if prepared.reservation_token is None or prepared.job.job_key is None:
@@ -917,6 +972,7 @@ class DeferredActionsManager:
                 now = utc_now()
                 snapshots = {job.id: deepcopy(job) for job in matches}
                 cancelled: list[DeferredJob] = []
+                intent = self._start_intents.pop(candidate.id, None)
                 try:
                     if matches and mode == CONFLICT_REJECT:
                         raise ConflictError(
@@ -974,6 +1030,8 @@ class DeferredActionsManager:
                     return self._public(candidate)
                 except BaseException:
                     self.jobs.pop(candidate.id, None)
+                    if intent:
+                        self._start_intents[intent.id] = intent
                     self.jobs.update(snapshots)
                     self._async_reschedule_locked()
                     raise

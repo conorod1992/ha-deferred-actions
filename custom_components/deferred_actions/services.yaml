@@ -40,7 +40,7 @@ create_safe:
 run_for:
   name: Run for
   description: Run a start action immediately and schedule an end action.
-  target: {entity: {}}
+  target: {}
   fields:
     name: {required: true, selector: {text: {}}}
     description: {selector: {text: {multiline: true}}}

@@ -13,8 +13,10 @@ from homeassistant.core import Context, HomeAssistant, ServiceCall, SupportsResp
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from .access import async_authorize, attribution
-from .const import DOMAIN, INVERSE_ACTIONS
-from .models import DeferredActionsError
+from .const import DOMAIN
+from .models import DeferredActionsError, InvalidActionError
+from .run_for import TARGET_KEYS, build_sequences, recovery_sequence
+from .targets import inspect_targets
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -114,7 +116,7 @@ SERVICE_SCHEMAS = {
             vol.Optional("job_key"): vol.Any(None, str),
             vol.Optional("tags"): [str],
             vol.Optional("conflict_mode"): _CONFLICT_MODE,
-            vol.Optional("entity_id"): vol.Any(str, [str]),
+            **{vol.Optional(key): vol.Any(str, [str]) for key in TARGET_KEYS},
             vol.Optional("target"): dict,
         },
         extra=vol.PREVENT_EXTRA,
@@ -258,40 +260,21 @@ async def async_run_for(
     attribution: dict[str, Any],
     context=None,
 ) -> dict[str, Any]:
-    """Run the start sequence and durably schedule its eventual end sequence.
-
-    Cancellation during the start is compensated because partial side effects may
-    already exist. Ordinary start-sequence errors are surfaced without running an
-    arbitrary end sequence. Once the start completes, any failure to commit the end
-    job is compensated immediately.
-    """
+    """Journal before starting and arm the full duration only after success."""
     from homeassistant.helpers.script import Script
 
-    from .executor import async_compile_sequence
+    from .executor import ScriptAborted, async_compile_sequence, async_run_script
 
     duration = data.get("duration")
     if not duration:
         raise ServiceValidationError("duration is required")
-    entities = data.get("entity_id") or data.get("target", {}).get("entity_id") or []
-    if isinstance(entities, str):
-        entities = [entities]
-    start_sequence = data.get("start_sequence")
-    end_sequence = data.get("end_sequence")
-    start_action = data.get("start_action")
-    end_action = data.get("end_action")
-    if not start_sequence:
-        if not start_action or not entities:
-            raise ServiceValidationError(
-                "Provide start_sequence or an entity target and start_action"
-            )
-        start_sequence = [{"action": start_action, "target": {"entity_id": entities}}]
-    if not end_sequence:
-        end_action = end_action or INVERSE_ACTIONS.get(start_action)
-        if not end_action:
-            raise ServiceValidationError("An explicit end action or end sequence is required")
-        end_sequence = [{"action": end_action, "target": {"entity_id": entities}}]
+    start_sequence, end_sequence = build_sequences(manager.hass, data)
     start_runtime = await async_compile_sequence(manager.hass, start_sequence)
-    end_runtime = await async_compile_sequence(manager.hass, end_sequence)
+    start_targets = inspect_targets(manager.hass, start_sequence)
+    if start_targets.warning and not start_targets.ready:
+        raise InvalidActionError(start_targets.warning)
+    recovery = recovery_sequence(manager.hass, start_sequence, end_sequence)
+    recovery_runtime = await async_compile_sequence(manager.hass, recovery) if recovery else None
     prepared = await manager.async_prepare_create(
         name=data.get("name", "Run for timer"),
         description=data.get("description"),
@@ -300,40 +283,49 @@ async def async_run_for(
         job_key=data.get("job_key"),
         tags=data.get("tags"),
         source=attribution.get("source", "service"),
-        target_entities=entities,
         conflict_mode=data.get("conflict_mode"),
         attribution=attribution,
-        linkage={"operation": "run_for", "start_action": start_action, "end_action": end_action},
+        linkage={
+            "operation": "run_for",
+            "start_action": data.get("start_action"),
+            "end_action": data.get("end_action"),
+        },
     )
-    start_script = Script(manager.hass, start_runtime, "Deferred Actions run-for start", DOMAIN)
-    end_script = Script(manager.hass, end_runtime, "Deferred Actions run-for compensation", DOMAIN)
 
-    async def _compensate() -> None:
+    async def start_and_arm() -> dict[str, Any]:
+        start_script = Script(manager.hass, start_runtime, "Deferred Actions run-for start", DOMAIN)
+        await manager.async_record_start(prepared, recovery)
         try:
-            await end_script.async_run(context=context)
+            await async_run_script(start_script, context=context)
+            prepared.job.execute_at = manager._calculate_time(None, duration)
+            return await manager.async_commit_create(prepared)
         except BaseException:
-            _LOGGER.exception("Failed to compensate run-for operation")
+            compensated = False
+            if recovery_runtime:
+                try:
+                    end_script = Script(
+                        manager.hass,
+                        recovery_runtime,
+                        "Deferred Actions run-for compensation",
+                        DOMAIN,
+                    )
+                    async with asyncio.timeout(10):
+                        await async_run_script(end_script, context=context)
+                    compensated = all(
+                        manager.hass.states.is_state(entity, "off")
+                        for entity in recovery[0]["target"]["entity_id"]
+                    )
+                except (Exception, asyncio.CancelledError):
+                    _LOGGER.exception("Failed to compensate run-for operation")
+            await manager.async_fail_start(prepared, compensated=compensated)
+            raise
 
     try:
-        await manager.async_run_owned(
-            lambda: start_script.async_run(context=context),
-            "Deferred Actions run-for start",
-        )
-    except asyncio.CancelledError:
+        return await manager.async_run_owned(start_and_arm, "Deferred Actions run-for start")
+    except ScriptAborted as err:
+        raise InvalidActionError(str(err)) from err
+    finally:
         await manager.async_abort_create(prepared)
-        await _compensate()
-        raise
-    except BaseException:
-        await manager.async_abort_create(prepared)
-        raise
-
-    prepared.job.execute_at = manager._calculate_time(None, duration)
-    try:
-        return await manager.async_commit_create(prepared)
-    except BaseException:
-        await manager.async_abort_create(prepared)
-        await _compensate()
-        raise
 
 
 async def async_dispatch(

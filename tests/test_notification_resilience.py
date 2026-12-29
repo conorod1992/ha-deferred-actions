@@ -10,6 +10,7 @@ from custom_components.deferred_actions.services import async_run_for
 
 @pytest.fixture
 async def manager(hass, mock_storage):
+    hass.states.async_set("light.probe", "off")
     item = DeferredActionsManager(hass, {})
     await item.async_initialize()
     item.async_activate(hass)
@@ -40,8 +41,12 @@ async def test_run_for_listener_failure_does_not_trigger_compensation(manager) -
             manager,
             {
                 "duration": {"minutes": 5},
-                "start_sequence": [{"action": "light.turn_on"}],
-                "end_sequence": [{"action": "light.turn_off"}],
+                "start_sequence": [
+                    {"action": "light.turn_on", "target": {"entity_id": ["light.probe"]}}
+                ],
+                "end_sequence": [
+                    {"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}
+                ],
                 "job_key": "notification-failure",
             },
             attribution={"source": "service"},

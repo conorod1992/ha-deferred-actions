@@ -12,6 +12,7 @@ from custom_components.deferred_actions.services import async_run_for
 
 @pytest.fixture
 async def manager(hass, mock_storage):
+    hass.states.async_set("light.probe", "off")
     item = DeferredActionsManager(hass, {})
     await item.async_initialize()
     item.async_activate(hass)
@@ -33,7 +34,9 @@ async def create(manager, **kwargs):
         return await manager.async_create(
             name=kwargs.pop("name", "Test"),
             delay=kwargs.pop("delay", {"minutes": 20}),
-            sequence=kwargs.pop("sequence", [{"action": "light.turn_off"}]),
+            sequence=kwargs.pop(
+                "sequence", [{"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}]
+            ),
             **kwargs,
         )
 
@@ -82,6 +85,7 @@ async def test_run_for_rebases_duration_after_start_sequence(manager) -> None:
     async def run_start(*_args, **_kwargs) -> None:
         assert calculate_time.call_count == 1
         assert not manager.jobs
+        assert len(manager._start_intents) == 1
 
     script.return_value.async_run = AsyncMock(side_effect=run_start)
 
@@ -95,8 +99,12 @@ async def test_run_for_rebases_duration_after_start_sequence(manager) -> None:
             manager,
             {
                 "duration": duration,
-                "start_sequence": [{"action": "light.turn_on"}],
-                "end_sequence": [{"action": "light.turn_off"}],
+                "start_sequence": [
+                    {"action": "light.turn_on", "target": {"entity_id": ["light.probe"]}}
+                ],
+                "end_sequence": [
+                    {"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}
+                ],
                 "job_key": "run-for-timing",
             },
             attribution={"source": "service"},
@@ -106,7 +114,8 @@ async def test_run_for_rebases_duration_after_start_sequence(manager) -> None:
     assert result["execute_at"] == "2026-08-31T12:07:00Z"
 
 
-async def test_run_for_does_not_compensate_normal_start_failure(manager) -> None:
+async def test_run_for_does_not_turn_off_preexisting_light_on_start_failure(manager) -> None:
+    manager.hass.states.async_set("light.probe", "on")
     validators = AsyncMock(side_effect=lambda _hass, value: value)
     start_script = MagicMock()
     start_script.async_run = AsyncMock(side_effect=RuntimeError("start failed"))
@@ -124,8 +133,12 @@ async def test_run_for_does_not_compensate_normal_start_failure(manager) -> None
                 manager,
                 {
                     "duration": {"minutes": 5},
-                    "start_sequence": [{"action": "light.turn_on"}],
-                    "end_sequence": [{"action": "light.turn_off"}],
+                    "start_sequence": [
+                        {"action": "light.turn_on", "target": {"entity_id": ["light.probe"]}}
+                    ],
+                    "end_sequence": [
+                        {"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}
+                    ],
                     "job_key": "run-for-start-failure",
                 },
                 attribution={"source": "service"},
@@ -159,8 +172,12 @@ async def test_run_for_compensates_when_commit_fails(manager) -> None:
                 manager,
                 {
                     "duration": {"minutes": 5},
-                    "start_sequence": [{"action": "light.turn_on"}],
-                    "end_sequence": [{"action": "light.turn_off"}],
+                    "start_sequence": [
+                        {"action": "light.turn_on", "target": {"entity_id": ["light.probe"]}}
+                    ],
+                    "end_sequence": [
+                        {"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}
+                    ],
                     "job_key": "run-for-storage-failure",
                 },
                 attribution={"source": "service"},
@@ -190,10 +207,12 @@ async def test_run_for_compensates_when_start_is_cancelled(manager) -> None:
                 {
                     "duration": {"minutes": 5},
                     "start_sequence": [
-                        {"action": "light.turn_on"},
+                        {"action": "light.turn_on", "target": {"entity_id": ["light.probe"]}},
                         {"delay": {"seconds": 30}},
                     ],
-                    "end_sequence": [{"action": "light.turn_off"}],
+                    "end_sequence": [
+                        {"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}
+                    ],
                     "job_key": "run-for-cancelled",
                 },
                 attribution={"source": "service"},

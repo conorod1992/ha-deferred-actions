@@ -1,0 +1,170 @@
+"""Check paired operations at the HA service and disk boundaries."""
+
+import asyncio
+
+import pytest
+from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+
+from custom_components.deferred_actions.const import DOMAIN
+from custom_components.deferred_actions.storage import DeferredActionsStorage
+
+
+async def run(hass, data, target=None):
+    return await hass.services.async_call(
+        DOMAIN, "run_for", data, blocking=True, return_response=True, target=target
+    )
+
+
+@pytest.fixture
+def switches(hass):
+    effects = []
+    hass.states.async_set("switch.heater", "off")
+
+    @callback
+    def change(call):
+        effects.append(call.service)
+        for entity in call.data["entity_id"]:
+            hass.states.async_set(entity, "on" if call.service == "turn_on" else "off")
+
+    hass.services.async_register("switch", "turn_on", change)
+    hass.services.async_register("switch", "turn_off", change)
+    return effects
+
+
+@pytest.mark.parametrize("kind", ["area_id", "device_id", "entity_id"])
+async def test_fixed_target_membership(hass, entry, switches, kind):
+    area = ar.async_get(hass).async_create("Kitchen")
+    devices = dr.async_get(hass)
+    device = devices.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("probe", "heater")}, name="Heater"
+    )
+    devices.async_update_device(device.id, area_id=area.id)
+    entities = er.async_get(hass)
+    entity = entities.async_get_or_create(
+        "switch", "probe", "heater", suggested_object_id="heater", device_id=device.id
+    )
+    hass.states.async_set(entity.entity_id, "off")
+    value = {"area_id": area.id, "device_id": device.id, "entity_id": entity.entity_id}[kind]
+    result = await run(
+        hass, {"duration": {"minutes": 30}, "start_action": "switch.turn_on"}, {kind: value}
+    )
+    job = result["job"]
+    assert switches == ["turn_on"]
+    assert job["sequence"] == [
+        {"action": "switch.turn_off", "target": {"entity_id": [entity.entity_id]}}
+    ]
+    devices.async_update_device(device.id, area_id=None)
+    await entry.runtime_data.manager.async_execute_now(job["id"])
+    assert switches == ["turn_on", "turn_off"]
+
+
+async def test_refuse_empty_or_unsafe_target(hass, entry, switches):
+    for target in (
+        {},
+        {"entity_id": []},
+        {"entity_id": "all"},
+        {"area_id": "nonexistent"},
+        {"device_id": "missing"},
+        {"entity_id": "light.wrong_domain"},
+    ):
+        with pytest.raises(ServiceValidationError):
+            await run(
+                hass,
+                {"duration": {"minutes": 10}, "start_action": "switch.turn_on", "target": target},
+            )
+    assert not switches
+
+
+def pair():
+    return {
+        "duration": {"minutes": 15},
+        "job_key": "heater",
+        "conflict_mode": "reject_same_key",
+        "start_sequence": [
+            {"action": "switch.turn_on", "target": {"entity_id": "switch.heater"}},
+            {"action": "probe.fail"},
+        ],
+        "end_sequence": [{"action": "switch.turn_off", "target": {"entity_id": "switch.heater"}}],
+    }
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_partial_start_and_failed_compensation(hass, entry, switches, fails):
+    async def fail(call):
+        raise HomeAssistantError("injected failure")
+
+    hass.services.async_register("probe", "fail", fail)
+    if fails:
+        hass.services.async_register("switch", "turn_off", fail)
+    with pytest.raises(HomeAssistantError, match="injected failure"):
+        await run(hass, pair())
+    manager = entry.runtime_data.manager
+    assert not manager._create_reservations
+    assert not manager._start_intents
+    jobs, _ = await DeferredActionsStorage(hass).async_load()
+    if fails:
+        (failed,) = jobs.values()
+        assert failed.status == "failed" and failed.linkage["phase"] == "review"
+        assert failed.last_error
+    else:
+        assert not jobs and switches == ["turn_on", "turn_off"]
+        assert hass.states.is_state("switch.heater", "off")
+
+
+async def test_journal_before_first_effect_and_recover_after_crash(hass, entry, switches, recorded):
+    manager = entry.runtime_data.manager
+
+    async def snapshot(call):
+        stored, _ = await DeferredActionsStorage(hass).async_load()
+        (intent,) = stored.values()
+        assert intent.linkage["phase"] == "starting" and intent.status == "executing"
+        assert intent.execute_at
+        snapshots.update(stored)
+        hass.states.async_set("switch.heater", "on")
+
+    snapshots = {}
+    hass.services.async_register("switch", "turn_on", snapshot)
+    data = pair()
+    data["start_sequence"].pop()
+    result = await run(hass, data)
+    assert not manager._start_intents
+    job_id = result["job"]["id"]
+    # Restore the exact durable snapshot captured before the first side effect.
+    # This represents a process lost before it could arm the end timer.
+    await manager._storage.async_save(snapshots)
+    done = asyncio.Event()
+
+    @callback
+    def completed(event):
+        if event.data["job_id"] == job_id:
+            done.set()
+
+    hass.bus.async_listen(f"{DOMAIN}_job_completed", completed)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    async with asyncio.timeout(5):
+        await done.wait()
+    assert switches == ["turn_off"]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert switches == ["turn_off"]
+
+
+async def test_custom_script_not_replayed_on_uncertain_start(hass, entry, recorded):
+    manager = entry.runtime_data.manager
+    prepared = await manager.async_prepare_create(
+        name="Unsafe",
+        delay={"minutes": 5},
+        sequence=[{"action": "probe.record"}],
+        linkage={"operation": "run_for"},
+    )
+    await manager.async_record_start(prepared, [])
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    manager = entry.runtime_data.manager
+    await manager._async_due_callback(prepared.job.created_at)
+    job = manager.jobs[prepared.job.id]
+    assert job.status == "failed" and "Check the target" in job.last_error
+    assert not recorded
