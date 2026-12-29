@@ -1,0 +1,92 @@
+# Replace the notify action and both example context user IDs before enabling.
+# Only use this with the administrator's own phone.
+automation:
+  - alias: Report failed and missed deferred actions
+    mode: queued
+    triggers:
+      - trigger: event
+        event_type: deferred_actions_job_failed
+      - trigger: event
+        event_type: deferred_actions_job_missed
+    actions:
+      - action: notify.mobile_app_example
+        data:
+          title: Deferred Actions
+          message: "An action was {{ trigger.event.data.status }}. Check the panel for details."
+
+  - alias: Warn before the office heater timer
+    mode: restart
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type:
+          - deferred_actions_job_created
+          - deferred_actions_job_updated
+          - deferred_actions_job_resumed
+          - deferred_actions_job_paused
+          - deferred_actions_job_cancelled
+          - deferred_actions_job_started
+          - deferred_actions_job_deleted
+        event_data:
+          job_key: office_heater_auto_off
+    actions:
+      - action: deferred_actions.list
+        data:
+          job_key: office_heater_auto_off
+          pending_only: true
+          limit: 2
+        response_variable: active
+      - condition: template
+        value_template: "{{ active.count == 1 }}"
+      - variables:
+          job: "{{ active.jobs[0] }}"
+          due: "{{ as_timestamp(job.execute_at) }}"
+          token: "{{ job.id ~ '_' ~ job.revision ~ '_' ~ context.id }}"
+      - delay:
+          seconds: "{{ [0, due - as_timestamp(now()) - 300] | max }}"
+      - condition: template
+        value_template: "{{ as_timestamp(now()) < due }}"
+      - action: notify.mobile_app_example
+        data:
+          title: Office heater
+          message: The timer is due in five minutes or less.
+          data:
+            tag: office_heater_auto_off
+            actions:
+              - action: "{{ 'SNOOZE_' ~ token }}"
+                title: Snooze ten minutes
+              - action: "{{ 'CANCEL_' ~ token }}"
+                title: Cancel
+      - wait_for_trigger:
+          - trigger: event
+            id: snooze
+            event_type: mobile_app_notification_action
+            context:
+              user_id: "00000000000000000000000000000000"
+            event_data:
+              action: "{{ 'SNOOZE_' ~ token }}"
+          - trigger: event
+            id: cancel
+            event_type: mobile_app_notification_action
+            context:
+              user_id: "00000000000000000000000000000000"
+            event_data:
+              action: "{{ 'CANCEL_' ~ token }}"
+        timeout:
+          seconds: "{{ [0, due - as_timestamp(now())] | max }}"
+        continue_on_timeout: false
+      - condition: template
+        value_template: "{{ as_timestamp(now()) < due }}"
+      - if: "{{ wait.trigger.id == 'snooze' }}"
+        then:
+          - action: deferred_actions.snooze
+            data:
+              job_id: "{{ job.id }}"
+              expected_revision: "{{ job.revision }}"
+              duration: "00:10:00"
+        else:
+          - action: deferred_actions.cancel
+            data:
+              job_id: "{{ job.id }}"
+              expected_revision: "{{ job.revision }}"

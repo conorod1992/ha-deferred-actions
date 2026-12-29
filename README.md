@@ -39,6 +39,8 @@ Deferred Actions is intended for **one-off work**. If something should happen ev
 
 ## Installation
 
+**Upgrading from v1.8.1 or earlier?** Read the [upgrade and recovery notes](#upgrading-and-restoring-a-backup) before restarting Home Assistant. Scheduled jobs and automations that previously did nothing can now run.
+
 ### HACS
 
 Deferred Actions is installed as a custom HACS repository.
@@ -129,7 +131,9 @@ Create a normal deferred action, choose a 20-minute delay, select `switch.turn_o
 
 > Turn the office heater on for 20 minutes.
 
-The start action runs immediately. Deferred Actions then schedules the end action for the selected duration later.
+Deferred Actions validates both sequences and saves a start record before running the first action. The duration begins when the start sequence finishes. For directly targeted actions, an area or device selection is resolved to the matching entities at creation. Later changes in area membership do not change that list. Choose specific targets. Empty selections, `all` and templates in these selectors are rejected.
+
+If starting fails, the integration can attempt to turn off entities that were known to be off before a matching turn-on and turn-off pair. This also helps recover an interrupted start after a restart. For other cases, check the failure record and the device. An arbitrary end script could cause new side effects, so it is never run automatically to undo an uncertain start. Use independent safety controls on equipment that needs them.
 
 For common actions, Deferred Actions can suggest a sensible opposite action automatically, including:
 
@@ -207,6 +211,10 @@ overdue_grace_minutes: 15
 That means an overdue action normally runs if Home Assistant comes back within 15 minutes of when it was due. Older actions are marked as missed instead.
 
 This behaviour can also be overridden for an individual deferred action.
+
+Recovery runs after Home Assistant has started. A job that is still eligible can wait up to 60 seconds from startup for its targets to become available. Other jobs can proceed during that wait. Set `target_ready_timeout` to a value from 0 to 600 seconds. Zero disables waiting. The grace period and deadline still apply.
+
+The scheduler checks the actual time again when a timer fires, including after sleep. It allows up to two seconds of live timer jitter for the overdue policy. A `valid_until` cutoff always wins.
 
 Paused actions stay paused. The same overdue rules are applied when a paused action is resumed without a replacement time.
 
@@ -322,6 +330,28 @@ data:
 Conditions use normal Home Assistant condition syntax.
 
 They are validated when the deferred action is saved, then checked again immediately before execution.
+
+### Evaluate templates at execution
+
+A calling HA automation or script normally renders templates while it prepares service data. Use Jinja's `raw` block to pass template text through that first render. This example checks the sensor in ten minutes, even if it is currently off.
+
+```yaml
+action: deferred_actions.create
+data:
+  name: Check again
+  delay: "00:10:00"
+  conditions:
+    - condition: template
+      value_template: "{% raw %}{{ is_state('binary_sensor.example', 'on') }}{% endraw %}"
+  sequence:
+    action: persistent_notification.create
+    data:
+      message: "{% raw %}Sensor is {{ states('binary_sensor.example') }}{% endraw %}"
+```
+
+In the panel's own YAML editor enter the inner `{{ ... }}` directly. A deferred script has its own execution context. Capture values from the original automation (such as `trigger`) at creation if you need them later.
+
+### Condition outcomes
 
 `condition_failure` can be:
 
@@ -515,6 +545,7 @@ The integration registers these actions under the `deferred_actions` domain:
 - `delete`
 - `duplicate`
 - `execute_now`
+- `stop`
 - `cancel_all`
 - `delete_history`
 - `cleanup_history`
@@ -523,9 +554,9 @@ Actions return JSON-serializable response data where applicable.
 
 A create response includes the full normalized deferred-action record, UTC and local execution times, remaining seconds and an action summary.
 
-Updates can include `expected_revision`. If another caller has already changed the record, a stale update receives `revision_conflict`.
+Single-job changes can include `expected_revision`. If another caller has already changed the record, a stale update receives `revision_conflict`.
 
-Single-job resolution can use:
+For `get`, the following lookup methods are available.
 
 - exact job ID;
 - exact job key;
@@ -550,6 +581,7 @@ Default options are:
 ```yaml
 overdue_policy: execute_within_grace
 overdue_grace_minutes: 15
+target_ready_timeout: 60
 
 history_enabled: true
 history_retention_days: 7
@@ -572,7 +604,7 @@ safe_blocked_actions: []
 
 `execute`
 
-Runs every overdue pending action when Home Assistant starts.
+Allows overdue actions even when very late. A deadline or condition can still prevent execution.
 
 `skip`
 
@@ -606,9 +638,11 @@ Deferred actions can use these states:
 - `skipped`
 - `expired`
 
-An executing action cannot be edited, cancelled or deleted.
+Use **Stop** on a running deferred script to cancel remaining steps. It can take up to ten seconds for the request to report whether the script ended. Earlier effects and work handed off to other integrations can continue. Editing, cancelling a schedule and deleting a record require the script to finish first.
 
-Finished records cannot be edited back to `pending`. Duplicate or reschedule an eligible record instead.
+An interrupted execution (shutdown, reload or cancelled caller) is recorded as `failed`. An unfinished execution found at startup is also flagged for review. Check what already happened before using **Run now**. For a missed or failed job use its ID and respect the original deadline. Use **Duplicate** to create a fresh schedule.
+
+`completed` means the HA script finished. A false condition step that aborts the script is reported as `skipped`. A single action with no available discoverable targets can fail before dispatch. When only some targets are available or a sequence has multiple steps, check for a warning in the details. Dynamic targets, nested scripts and physical device outcomes may be impossible to verify. Use explicit state checks and bounded retries only for actions you know are safe to repeat.
 
 Normal finished outcomes such as expiry, skipping and policy-driven misses use `terminal_reason`.
 
@@ -656,7 +690,15 @@ Home Assistant fires lifecycle events including:
 - `deferred_actions_job_paused`
 - `deferred_actions_job_resumed`
 
-Event data is intentionally concise and does not include the stored action sequence.
+Event data includes the job ID and revision for lifecycle changes. It omits the stored sequence. The Logbook adapter uses fixed event text without job names, IDs, action data or errors. The source events and summary sensor can still contain identifying metadata, including a job name. Review recorder permissions and avoid sensitive names.
+
+## Example automations
+
+[Schedules and presets](examples/schedules.yaml) includes a 30-minute heater script, cancellation by a unique key if someone turns the heater off, a guarded action after sunset, a local time tomorrow, a laundry reminder and a sentence trigger. Change the sample entities before use. A condition checked at execution records a skip. The separate off-state automation cancels the outstanding timer as soon as the state changes.
+
+[Companion app controls](examples/phone.yaml) sends failure and missed alerts. It also checks one dedicated heater key at startup and when jobs change. It warns up to five minutes before the due time. Replace the notify service and **both** example user IDs with the administrator's own phone and HA user ID. Only enable the buttons if your phone's notification events supply that authenticated user context. A missing or different user cannot operate them. Each button is bound to the job ID, revision and automation run. On a restart or change a new notification can replace the old one. Stale and expired buttons are ignored.
+
+These examples use HA package format. Copy the desired entries into your automations and scripts, or use a package in a system already configured for packages. Keep unrestricted actions and notification controls available only to trusted callers.
 
 ---
 
@@ -680,37 +722,21 @@ For callers that should only be allowed to schedule a restricted set of simple a
 
 ## Security
 
-For ordinary administrator use through Home Assistant, no special security configuration is required.
+The sidebar, management WebSocket commands, queue reads and unrestricted actions require an active administrator for user calls. Home Assistant system contexts without a user, including many automations, are trusted. A missing, disabled or demoted administrator account cannot run its unrestricted scheduled actions. Review scripts and automations you expose to others, including the inputs they accept.
 
-Extra care is needed if you expose Deferred Actions to:
+An active non-admin can call `create_safe` for the configured actions on entities they can control. They need read access to condition inputs. Restricted jobs use `keep_all`. Execution rechecks the account, permissions and allowed action settings. This limits the direct call. It cannot constrain effects that other automations trigger in response.
 
-- less-trusted Home Assistant users;
-- external applications;
-- voice assistants;
-- LLM-based integrations;
-- other automated callers.
+A client-supplied source label cannot grant permissions. An administrator adopting a legacy job or changing a sequence or its conditions becomes the execution user. Timing-only changes to attributed jobs keep the previous execution user. See the legacy panel exception below.
 
-The unrestricted Deferred Actions actions can store and later run complete Home Assistant action sequences.
+---
 
-Deferred Actions does not recursively inspect every possible nested action or reliably re-check every eventual action against the original caller's permissions at execution time.
+## Upgrading and restoring a backup
 
-Access to unrestricted scheduling should therefore be treated as permission to schedule any Home Assistant action sequence that caller can submit.
+1. Make a full Home Assistant backup, including the custom component and `.storage`. Review enabled automations that call Deferred Actions, current jobs and their targets. Corrected action registration, template rendering and recovery of older entries can make previously ineffective jobs run. Disable unwanted automations and cancel unwanted timers before upgrading.
+2. Install the updated custom component and restart HA. Review **Settings → System → Repairs** and the panel. Older panel jobs without an authenticated creator remain scheduled in HA's system context. Review each flagged job, then save an edit as an administrator to adopt it or cancel it. The original owner cannot be recovered from an old record.
+3. If rollback is needed, stop Home Assistant first. Preserve a separate copy of the current data. Restore a matching previous component and storage backup together, or restore the full HA backup. For v1.8.1, the automatic pre-migration copy is `.storage/deferred_actions.jobs.v1.3.bak`. Restore its contents to `.storage/deferred_actions.jobs` only while stopped. Account for actions created or already run since that backup. Restored timers can run again on startup.
 
-Do not expose unrestricted scheduling actions to untrusted users or clients.
-
-`create_safe` significantly narrows what a trusted-but-restricted caller can schedule, but it is not a complete Home Assistant permission sandbox.
-
-Administrators should still review:
-
-- allowed domains;
-- blocked actions;
-- caller access;
-- Home Assistant action/service behaviour;
-- any downstream automations triggered by those actions.
-
-The integration stores available source and context metadata for attribution, but this should not be treated as a complete security boundary.
-
-Full conversation text is never stored.
+The automatic copy is created privately before converting a previous queue format. An existing different backup blocks migration. Preserve it separately before moving it aside. A queue backup contains private job data. Keep it protected.
 
 ---
 
@@ -720,7 +746,9 @@ Deferred actions are stored using Home Assistant's versioned storage system.
 
 Scheduled actions survive Home Assistant restarts.
 
-If a stored record is invalid, it is ignored rather than preventing the entire integration from starting. The number of invalid records is reported in diagnostics.
+Only an absent file starts an empty queue. An unreadable or malformed file causes setup to retry without saving over it. Invalid records and duplicate IDs within a readable queue are quarantined. They remain in storage, are counted in diagnostics and do not execute. Preserve the file and inspect Repairs before attempting recovery.
+
+A change is acknowledged after its write has been verified. A storage outage can pause dispatch and leave an execution waiting for its final status to be saved. Check free space and write permissions. The integration backs off between retries and retries the pending save without replaying the device action. A rejected create may need to be submitted again after recovery. Check the queue first.
 
 Completed, cancelled, failed, missed, skipped and expired records are cleaned according to the configured history-retention settings.
 
@@ -770,13 +798,7 @@ Missing entities, unavailable actions/services and template failures affect that
 
 ### A deferred action is `missed`
 
-Home Assistant was unavailable when it was due and the action exceeded the configured overdue policy or grace period.
-
-You can:
-
-- run it manually;
-- duplicate it;
-- reschedule it.
+The action was too late for its overdue policy. This can happen during downtime, after sleep or on resume. Choose **Run now** while it is still valid, or **Duplicate** to set a new time. Rescheduling applies to pending and paused jobs.
 
 ### A deferred action is `expired`
 

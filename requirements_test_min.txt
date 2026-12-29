@@ -1,0 +1,13 @@
+# Oldest supported HA release line. Tested with Python 3.12.
+pytest-homeassistant-custom-component==0.13.195
+home-assistant-frontend==20241127.8
+habluetooth==6.1.0
+# Keep the resolver thread compatible with the 2024 test plugin.
+pycares==4.5.0
+# The 2024 conversation integration also imports assist_pipeline and TTS.
+hassil==2.0.5
+home-assistant-intents==2024.12.9
+ha-ffmpeg==3.2.2
+mutagen==1.47.0
+pymicro-vad==1.0.1
+pyspeex-noise==1.0.2
