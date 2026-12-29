@@ -43,6 +43,7 @@ export interface DeferredJob {
   effective_overdue_grace_minutes: number;
   valid_until?: string;
   valid_until_local?: string;
+  needs_review?: boolean;
   attribution: Record<string, unknown>;
   linkage: Record<string, unknown>;
   last_error?: string;

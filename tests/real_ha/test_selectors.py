@@ -128,3 +128,40 @@ async def test_clock_duration_rejects_bad_fields(call):
     for delay in ("-00:01:00", "00:60:00", "1:30", "00:01:60", "00:00:00"):
         with pytest.raises((ServiceValidationError, vol.Invalid)):
             await call("create", **{**CREATE, "delay": delay})
+
+
+async def test_atomic_time_and_expiry_edits(call, hass, freezer, entry):
+    freezer.move_to("2026-01-05T00:00:00+00:00")
+    await hass.config.async_set_time_zone("Europe/Dublin")
+    initial = await call("create", **CREATE, description="original", valid_until="2026-01-05T01:00")
+    selector = {"job_id": initial["id"], "expected_revision": initial["revision"]}
+    for change in (
+        {"execute_at": "2026-01-05T01:00"},
+        {"execute_at": "2026-01-05T02:00", "valid_until": "2026-01-05T01:20"},
+        {"execute_at": "2026-10-25T01:15", "valid_until": None},
+        {"delay": "00:30:00", "execute_at": "2026-01-05T00:40"},
+    ):
+        with pytest.raises(ServiceValidationError):
+            await call("update", **selector, **change, description="discard this")
+        unchanged = await call("get", job_id=initial["id"])
+        assert unchanged["revision"] == initial["revision"]
+        assert unchanged["description"] == "original"
+    changed = await call(
+        "update",
+        **selector,
+        execute_at="2026-01-05T01:15",
+        valid_until="2026-01-05T01:30",
+        job_key=None,
+        description=None,
+    )
+    assert changed["revision"] == initial["revision"] + 1
+    assert changed["execute_at"] == "2026-01-05T01:15:00Z"
+    assert changed["valid_until"] == "2026-01-05T01:30:00Z"
+    assert changed.get("description") is None and changed.get("job_key") is None
+    with pytest.raises(ServiceValidationError):
+        await call("update", **selector, delay="00:08:00")
+    await hass.config_entries.async_reload(entry.entry_id)
+    fresh = await call("get", job_id=initial["id"])
+    assert fresh["execute_at"] == changed["execute_at"]
+    assert fresh["valid_until"] == changed["valid_until"]
+    assert fresh.get("description") is None and fresh.get("job_key") is None

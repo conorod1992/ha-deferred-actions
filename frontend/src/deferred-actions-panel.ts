@@ -42,6 +42,7 @@ export class DeferredActionsPanel extends LitElement {
   @state() private overduePolicy = "";
   @state() private overdueGraceMinutes = "";
   @state() private validUntil = "";
+  @state() private editTime = "";
   @state() private runForTarget: VisualTarget = {};
   @state() private runForStart = "light.turn_on";
   @state() private runForEnd = "light.turn_off";
@@ -210,7 +211,7 @@ export class DeferredActionsPanel extends LitElement {
     this.error = undefined;
     this.errorDetails = undefined;
     try {
-      await operateJob(this.hass, operation, job.id, data);
+      await operateJob(this.hass, operation, job.id, { ...data, expected_revision: job.revision });
       if (operation === "delete") this.selected = undefined;
     } catch (error) { this.setError(error); }
     finally { this.busy = false; }
@@ -237,7 +238,8 @@ export class DeferredActionsPanel extends LitElement {
     this.overduePolicy = job?.overdue_policy ?? "";
     this.overdueGraceMinutes = job?.overdue_grace ? String(job.effective_overdue_grace_minutes) : "";
     this.validUntil = job?.valid_until ? isoToLocalInput(job.valid_until, this.timeZone) : "";
-    this.scheduleMode = "delay";
+    this.editTime = job ? isoToLocalInput(job.execute_at, this.timeZone) : "";
+    this.scheduleMode = job ? "absolute" : "delay";
     this.creationKind = "later";
     this.jobKey = job?.job_key ?? "";
     this.previewDelay = 20;
@@ -298,6 +300,7 @@ export class DeferredActionsPanel extends LitElement {
     return html`<div class="overlay" @click=${() => { this.selected = undefined; }}><section class="dialog wide" @click=${(e: Event) => e.stopPropagation()}>
       <header><div><h2>${job.name}</h2><span class="status ${job.status}">${job.status}</span></div><button class="icon" title="Close" @click=${() => { this.selected = undefined; }}><ha-icon icon="mdi:close"></ha-icon></button></header>
       <section class="detail-summary"><div><span>Scheduled</span><strong>${localDate(job.execute_at, this.timeZone)}</strong><small>${relativeTime(job.execute_at)}</small></div><div><span>Outcome / action</span><strong>${isHistoryStatus(job.status) || job.status === "failed" ? historyOutcome(job) : job.action_summary}</strong></div></section>
+      ${!this.editor && !this.quickDialog && !this.confirmAction ? this.renderError() : nothing}
       <section class="preview"><ha-icon icon="mdi:eye-outline"></ha-icon><div><strong>What will happen</strong><span>${buildJobPreview({ sequence: job.sequence, when: `At ${localDate(job.execute_at, this.timeZone)}`, hasConditions: job.has_conditions, conditionFailure: job.condition_failure, overdue: effectiveOverdueLabel(job), validUntil: job.valid_until ? localDate(job.valid_until, this.timeZone) : undefined })}</span></div></section>
       ${job.description ? html`<p>${job.description}</p>` : nothing}
       <div class="detail-actions">
@@ -345,13 +348,13 @@ export class DeferredActionsPanel extends LitElement {
     const job = this.editor?.job;
     const runForEditor = !job && this.creationKind === "run_for";
     return html`<div class="overlay"><form class="dialog editor-dialog" @submit=${(event: SubmitEvent) => this.saveEditor(event)}>
-      <header class="editor-header"><h2>${job ? "Edit deferred action" : runForEditor ? "Run something for a while" : "Do something later"}</h2><button type="button" class="icon" title="Close" @click=${() => { this.editor = undefined; }}><ha-icon icon="mdi:close"></ha-icon></button></header>
+      <header class="editor-header"><h2>${job ? "Edit deferred action" : runForEditor ? "Run something for a while" : "Do something later"}</h2><button type="button" class="icon" title="Close" @click=${() => { this.editor = undefined; }}><ha-icon icon="mdi:close"></ha-icon></button>${this.renderError()}</header>
       <div class="editor-body">
         ${this.nativeReady === false ? html`<p role="status">Home Assistant’s editors are unavailable. Use YAML or select targets below.</p>` : nothing}
         ${!job ? html`<div class="segmented creation-kind"><button type="button" class=${this.creationKind === "later" ? "active" : ""} @click=${() => { this.creationKind = "later"; }}>Do something later</button><button type="button" class=${runForEditor ? "active" : ""} @click=${() => { this.creationKind = "run_for"; }}>Run something for a while</button></div>` : nothing}
         <label class="editor-name">Name<input name="name" required .value=${job?.name ?? ""} placeholder="Turn off office heater"></label>
         ${runForEditor ? this.renderRunForFields() : html`
-          ${job ? nothing : this.renderScheduleFields()}
+          ${this.renderScheduleFields()}
           <section class="editor-section action-editor"><div class="section-head"><div><h3>Actions</h3><small>What should Home Assistant do?</small></div><div class="section-tools"><span class="section-status">${this.editorActionStatus()}</span><button type="button" class="link editor-mode-toggle" ?disabled=${!this.nativeReady} @click=${() => this.switchActionMode()}>${this.editor?.mode === "visual" ? "Edit in YAML" : "Use visual editor"}</button></div></div>
             ${this.editor?.mode === "visual" ? this.nativeReady ? nativeEditor(this.hass, "action", this.visualActions,
               value => { if (!value || Array.isArray(value)) this.visualActions = value ?? []; }, this.narrow) : html`<p role="status">Loading Home Assistant editors…</p>` : html`<label>Action sequence YAML<textarea class="yaml" name="yaml" .value=${this.actionYaml} @input=${(event: InputEvent) => { this.actionYaml = (event.currentTarget as HTMLTextAreaElement).value; }}></textarea><small>Enter a single action or a list of actions. Unknown fields are kept when switching views.</small></label>`}
@@ -377,7 +380,11 @@ export class DeferredActionsPanel extends LitElement {
   }
 
   private renderScheduleFields() {
-    return html`<section class="editor-section schedule-editor"><div class="section-head"><div><h3>When</h3><small>Choose when this action should run.</small></div><span class="section-status">${this.editorScheduleStatus()}</span></div><div class="segmented"><button type="button" class=${this.scheduleMode === "delay" ? "active" : ""} @click=${() => { this.scheduleMode = "delay"; }}>After a delay</button><button type="button" class=${this.scheduleMode === "absolute" ? "active" : ""} @click=${() => { this.scheduleMode = "absolute"; }}>At a date and time</button></div>
+    if (this.editor?.job) return html`<section class="editor-section schedule-editor">
+      <label>Scheduled time (${this.timeZone})<input name="execute_at" type="datetime-local" required
+        .value=${this.editTime} @input=${(event: Event) => { this.editTime = (event.currentTarget as HTMLInputElement).value; }}></label>
+    </section>`;
+    return html`<section class="editor-section schedule-editor"><div class="section-head"><div><h3>When</h3><small>Times use Home Assistant’s time zone (${this.timeZone}).</small></div><span class="section-status">${this.editorScheduleStatus()}</span></div><div class="segmented"><button type="button" class=${this.scheduleMode === "delay" ? "active" : ""} @click=${() => { this.scheduleMode = "delay"; }}>After a delay</button><button type="button" class=${this.scheduleMode === "absolute" ? "active" : ""} @click=${() => { this.scheduleMode = "absolute"; }}>At a date and time</button></div>
       ${this.scheduleMode === "delay" ? html`<div class="delay-row"><input name="delay_value" type="number" min="1" .value=${String(this.previewDelay)} @input=${(event: InputEvent) => { this.previewDelay = Number((event.currentTarget as HTMLInputElement).value); }}><select name="delay_unit" .value=${this.previewUnit} @change=${(event: Event) => { this.previewUnit = (event.currentTarget as HTMLSelectElement).value; }}><option value="minutes">minutes</option><option value="hours">hours</option><option value="days">days</option></select></div><div class="chips">${[5,15,30,60].map((minutes) => html`<button type="button" class=${this.previewUnit === "minutes" && this.previewDelay === minutes ? "active" : ""} @click=${() => { this.previewDelay = minutes; this.previewUnit = "minutes"; }}>${minutes < 60 ? `${minutes} min` : "1 hour"}</button>`)}</div>` : html`<div class="two"><label>Date<input name="date" type="date" required></label><label>Time<input name="time" type="time" required></label></div>`}
     </section>`;
   }
@@ -448,6 +455,9 @@ export class DeferredActionsPanel extends LitElement {
 
   private async saveEditor(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    this.error = undefined;
+    this.errorDetails = undefined;
+    const job = this.editor?.job;
     const formElement = event.currentTarget as HTMLFormElement;
     const form = new FormData(formElement);
     try {
@@ -472,21 +482,37 @@ export class DeferredActionsPanel extends LitElement {
       const sequence = this.editor?.mode === "visual" ? this.visualActions : fromYaml(this.actionYaml);
       if (!sequence.length) throw new UserFacingError("Add at least one action.");
       const conditions = this.conditionMode === "visual" ? this.visualConditions : fromYaml(this.conditionsYaml, true);
+      const grace = String(form.get("overdue_grace_minutes") ?? "");
+      const originalGrace = job?.overdue_grace ? String(job.effective_overdue_grace_minutes) : "";
+      const cutoff = job?.valid_until && this.validUntil === isoToLocalInput(job.valid_until, this.timeZone)
+        ? job.valid_until : this.validUntil ? this.localWallTimeToIso(this.validUntil) : null;
       const common = {
-        name: String(form.get("name")), description: String(form.get("description") ?? "") || undefined,
-        job_key: String(form.get("job_key") ?? "") || undefined,
-        tags: String(form.get("tags") ?? "").split(",").map((tag) => tag.trim()).filter(Boolean),
-        target_entities: this.resolutionEntities, sequence,
-        conditions,
-        condition_failure: String(form.get("condition_failure") ?? "skip"),
-        overdue_policy: String(form.get("overdue_policy") ?? "") || null,
-        overdue_grace: String(form.get("overdue_grace_minutes") ?? "") ? { minutes: Number(form.get("overdue_grace_minutes")) } : null,
-        valid_until: this.validUntil ? this.localWallTimeToIso(this.validUntil) : null,
+        name: String(form.get("name")).trim(),
+        description: String(form.get("description") ?? "") || null,
+        job_key: this.jobKey.trim() || null,
+        tags: String(form.get("tags") ?? "").split(",").map(tag => tag.trim()).filter(Boolean),
+        target_entities: this.resolutionEntities,
+        sequence, conditions,
+        condition_failure: this.conditionFailure,
+        overdue_policy: this.overduePolicy || null,
+        overdue_grace: grace === originalGrace ? job?.overdue_grace ?? null : grace ? { minutes: Number(grace) } : null,
+        valid_until: cutoff,
       };
-      if (!Array.isArray(common.conditions)) throw new UserFacingError("Conditions YAML must be a list");
       this.busy = true;
-      if (this.editor?.job) await updateJob(this.hass, { job_id: this.editor.job.id, expected_revision: this.editor.job.revision, ...common });
-      else {
+      if (job) {
+        const previous: Record<string, unknown> = { ...job, target_entities: resolutionHints(job) };
+        const changes: Record<string, unknown> = Object.fromEntries(
+          Object.entries(common).filter(([key, value]) => JSON.stringify(previous[key] ?? null) !== JSON.stringify(value))
+        );
+        // Retain seconds, fractions and the original DST fold on untouched fields.
+        if (this.editTime !== isoToLocalInput(job.execute_at, this.timeZone)) {
+          changes.execute_at = this.localWallTimeToIso(this.editTime);
+        }
+        if (job.needs_review && !Object.keys(changes).length) changes.name = job.name;
+        if (Object.keys(changes).length) {
+          await updateJob(this.hass, { job_id: job.id, expected_revision: job.revision, ...changes });
+        }
+      } else {
         let schedule: Record<string, unknown>;
         if (this.scheduleMode === "absolute") {
           const date = String(form.get("date"));
@@ -546,7 +572,7 @@ export class DeferredActionsPanel extends LitElement {
     if (!conditions) return "Preview unavailable until the conditions YAML is a valid list.";
     return buildJobPreview({
       sequence,
-      when: job ? `Scheduled for ${localDate(job.execute_at, this.timeZone)}` : this.scheduleMode === "delay" ? `In ${this.previewDelay} ${this.previewUnit}` : "At the selected date and time",
+      when: job ? `Scheduled for ${this.editTime.replace("T", " ")} (${this.timeZone})` : this.scheduleMode === "delay" ? `In ${this.previewDelay} ${this.previewUnit}` : "At the selected date and time",
       hasConditions: conditions.length > 0,
       conditionFailure: this.conditionFailure,
       overdue: this.previewOverdueLabel(),
@@ -568,7 +594,11 @@ export class DeferredActionsPanel extends LitElement {
 
   private localWallTimeToIso(value: string): string {
     try { return localInputToIso(value, this.timeZone); }
-    catch { throw new UserFacingError(`Choose a valid date and time in the Home Assistant timezone (${this.timeZone}).`); }
+    catch (error) {
+      const issue = error instanceof Error ? error.message : "";
+      if (issue.includes("twice")) throw new UserFacingError(`This time occurs twice in ${this.timeZone}. Choose another time or use an action with an explicit UTC offset.`);
+      throw new UserFacingError(`Choose a valid date and time in the Home Assistant time zone (${this.timeZone}).`);
+    }
   }
 
   private previewValidUntil(): string | undefined {
@@ -579,9 +609,11 @@ export class DeferredActionsPanel extends LitElement {
   private renderQuickDialog() {
     const dialog = this.quickDialog;
     if (!dialog) return nothing;
+    const [date, time] = isoToLocalInput(dialog.job.execute_at, this.timeZone).split("T");
     const labels = { reschedule: "Reschedule action", extend: "Change remaining time", snooze: "Snooze action", duplicate: isHistoryStatus(dialog.job.status) ? "Schedule action again" : "Duplicate action" };
     return html`<div class="overlay"><form class="dialog small" @submit=${(event: SubmitEvent) => this.submitQuickDialog(event)}><header><h2>${labels[dialog.kind]}</h2><button type="button" class="icon" @click=${() => { this.quickDialog = undefined; }}><ha-icon icon="mdi:close"></ha-icon></button></header>
-      ${dialog.kind === "reschedule" ? html`<div class="two"><label>Date<input name="date" type="date" required></label><label>Time<input name="time" type="time" required></label></div>` : html`<label>${dialog.kind === "extend" ? "Minutes to add (negative reduces time)" : dialog.kind === "snooze" ? "Minutes to snooze" : "Run the copy in how many minutes?"}<input name="minutes" type="number" min=${dialog.kind === "extend" ? nothing : "1"} .value=${dialog.kind === "extend" ? "15" : "20"} required></label>`}
+      ${this.renderError()}
+      ${dialog.kind === "reschedule" ? html`<small>${this.timeZone}</small><div class="two"><label>Date<input name="date" type="date" .value=${date} required></label><label>Time<input name="time" type="time" .value=${time} required></label></div>` : html`<label>${dialog.kind === "extend" ? "Minutes to add (negative reduces time)" : dialog.kind === "snooze" ? "Minutes to snooze" : "Run the copy in how many minutes?"}<input name="minutes" type="number" min=${dialog.kind === "extend" ? nothing : "1"} .value=${dialog.kind === "extend" ? "15" : "20"} required></label>`}
       <footer><button type="button" @click=${() => { this.quickDialog = undefined; }}>Cancel</button><button class="primary">${dialog.kind === "duplicate" ? isHistoryStatus(dialog.job.status) ? "Schedule again" : "Duplicate" : "Apply"}</button></footer></form></div>`;
   }
 
@@ -589,6 +621,8 @@ export class DeferredActionsPanel extends LitElement {
     event.preventDefault();
     const dialog = this.quickDialog;
     if (!dialog) return;
+    this.error = undefined;
+    this.errorDetails = undefined;
     const form = new FormData(event.currentTarget as HTMLFormElement);
     if (dialog.kind === "reschedule") {
       try {
@@ -600,7 +634,7 @@ export class DeferredActionsPanel extends LitElement {
       if (!Number.isFinite(minutes) || (["duplicate", "snooze"].includes(dialog.kind) ? minutes <= 0 : minutes === 0)) { this.error = "Enter a valid number of minutes"; return; }
       await this.operate(dialog.kind, dialog.job, ["extend", "snooze"].includes(dialog.kind) ? { duration: { minutes } } : { delay: { minutes } });
     }
-    this.quickDialog = undefined;
+    if (!this.error && this.quickDialog === dialog) this.quickDialog = undefined;
   }
 
   private renderConfirmation() {
@@ -614,9 +648,18 @@ export class DeferredActionsPanel extends LitElement {
       : isCancel ? "The action will not run, but the cancelled record will remain in history." : "This bypasses the remaining delay. Conditions are checked again at run time; Run now does not bypass them.";
     return html`<div class="overlay" @click=${() => { this.confirmAction = undefined; }}><section class="dialog small confirmation" role="alertdialog" aria-modal="true" @click=${(event: Event) => event.stopPropagation()}>
       <header><h2>${title}</h2><button class="icon" title="Close" @click=${() => { this.confirmAction = undefined; }}><ha-icon icon="mdi:close"></ha-icon></button></header>
+      ${this.renderError()}
       <p><strong>${confirmation.job.name}</strong></p><p>${explanation}</p>
       <footer><button @click=${() => { this.confirmAction = undefined; }}>Keep it</button><button class=${isDelete ? "danger" : isCancel ? "warning" : "primary"} ?disabled=${this.busy} @click=${async () => { const current = this.confirmAction; this.confirmAction = undefined; if (current) await this.performOperation(current.operation, current.job); }}>${isDelete ? "Delete permanently" : isCancel ? "Cancel action" : "Run now"}</button></footer>
     </section></div>`;
+  }
+
+  private renderError() {
+    if (!this.error) return nothing;
+    return html`<div class="banner" role="alert">
+      <div>${this.error}${this.errorDetails ? html`<details><summary>Technical details</summary><code>${this.errorDetails}</code></details>` : nothing}</div>
+      <button type="button" class="icon" aria-label="Dismiss error" @click=${() => { this.error = undefined; this.errorDetails = undefined; }}><ha-icon icon="mdi:close"></ha-icon></button>
+    </div>`;
   }
 
   protected render() {
@@ -627,7 +670,7 @@ export class DeferredActionsPanel extends LitElement {
     const tags = [...new Set(this.jobs.flatMap((job) => job.tags))].sort();
     return html`<ha-card>
       <header class="top"><h1>Deferred Actions</h1><div class="create-actions"><button @click=${() => this.openRunFor()}><ha-icon icon="mdi:timer-play-outline"></ha-icon>Run for a while</button><button class="primary" @click=${() => this.openEditor()}><ha-icon icon="mdi:clock-plus-outline"></ha-icon>Do something later</button></div></header>
-      ${this.error ? html`<div class="banner"><div>${this.error}${this.errorDetails ? html`<details><summary>Technical details</summary><code>${this.errorDetails}</code></details>` : nothing}</div><button class="icon" @click=${() => { this.error = undefined; this.errorDetails = undefined; }}><ha-icon icon="mdi:close"></ha-icon></button></div>` : nothing}
+      ${!this.editor && !this.quickDialog && !this.selected && !this.confirmAction ? this.renderError() : nothing}
       <nav>${(["Pending", "Paused", "Failed", "History"] as Tab[]).map((tab) => html`<button class=${this.tab === tab ? "active" : ""} @click=${() => { this.tab = tab; }}>${tab}<span>${tab === "Pending" ? this.summary.pending : tab === "Paused" ? this.summary.paused : tab === "Failed" ? this.summary.failed : ""}</span></button>`)}<button class=${this.tab === "All" ? "active" : ""} title="All actions" @click=${() => { this.tab = "All"; }}><ha-icon icon="mdi:format-list-bulleted"></ha-icon></button></nav>
       <section class="next"><ha-icon icon="mdi:clock-outline"></ha-icon><span>Next:</span><strong>${this.summary.next_job_name ?? "No pending actions"}</strong>${this.summary.next_execution_local ? html`<small>${localDate(this.summary.next_execution_local, this.timeZone)} · ${relativeTime(this.summary.next_execution_local)}</small>` : nothing}</section>
       <section class="queue-tools"><label><ha-icon icon="mdi:magnify"></ha-icon><input type="search" placeholder="Search name, key, tags, or targets" .value=${this.search} @input=${(event: InputEvent) => { this.search = (event.currentTarget as HTMLInputElement).value; }}></label><select aria-label="Filter by tag" .value=${this.tagFilter} @change=${(event: Event) => { this.tagFilter = (event.currentTarget as HTMLSelectElement).value; }}><option value="">All tags</option>${tags.map((tag) => html`<option value=${tag}>${tag}</option>`)}</select></section>
@@ -637,6 +680,9 @@ export class DeferredActionsPanel extends LitElement {
   }
 
   static styles = css`
+    .dialog .banner {flex: 1 0 100%; max-height: 23vh; overflow: auto; overflow-wrap: anywhere; box-sizing: border-box}
+    .dialog .banner code {white-space: pre-wrap}
+    .dialog .editor-header {flex-wrap: wrap}
     ha-selector {display: block; min-width: 0; margin: 12px 0}
     .run-target h4 {margin-bottom: 4px}
     .fallback-target {display: grid; grid-template-columns: repeat(auto-fit,minmax(170px,1fr)); gap: 12px}

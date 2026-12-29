@@ -1,0 +1,83 @@
+import { test, expect, command } from "./fixtures.mjs";
+
+async function open(panel, page, name, operation = "Edit") {
+  const { job } = await command(page, "create", {
+    name, job_key: name, description: "Original description",
+    execute_at: "2032-07-07T10:15:56Z", valid_until: "2032-07-07T11:10:46Z",
+    sequence: [{ action: "switch.turn_off", target: { entity_id: "switch.heater" } }],
+  });
+  const row = panel.locator("article.job").filter({hasText: name});
+  await row.getByTitle("More actions").click();
+  await row.getByRole("button", { name: operation, exact: true }).click();
+  return job;
+}
+
+test("change HA-local schedule and expiry and clear metadata in a single save", async ({panel, page}) => {
+  const job = await open(panel, page, "Atomic schedule");
+  const editor = panel.locator(".editor-dialog");
+  await expect(editor.locator("[name=execute_at]")).toHaveValue("2032-07-07T11:15");
+  await editor.locator("[name=execute_at]").fill("2032-07-08T11:30");
+  const options = editor.locator("details").filter({has: panel.page().locator("[name=description]")}).first();
+  if (!await options.evaluate(element => element.open)) await options.locator("summary").first().click();
+  await editor.locator("[name=description]").fill("");
+  await editor.locator("[name=valid_until]").fill("2032-07-08T12:15");
+  await editor.locator(".developer-options summary").click();
+  await editor.locator("[name=job_key]").fill("");
+  await editor.locator("button.primary").click();
+  await expect(editor).toHaveCount(0);
+  const updated = (await command(page,"get",{ job_id:job.id })).job;
+  expect(updated.revision).toBe(job.revision + 1);
+  expect(updated.execute_at).toBe("2032-07-08T10:30:00Z");
+  expect(updated.valid_until).toBe("2032-07-08T11:15:00Z");
+  expect(updated.job_key ?? null).toBeNull();
+  expect(updated.description ?? null).toBeNull();
+});
+
+test("show structured save errors in the dialog while keeping the draft", async ({panel, page}) => {
+  const job = await open(panel, page, "Invalid cutoff");
+  const editor = panel.locator(".editor-dialog");
+  await editor.locator("input[name=name]").fill("Unsaved work");
+  await editor.locator("[name=execute_at]").fill("2032-07-10T11:30");
+  await editor.locator("button.primary").click();
+  const alert = editor.getByRole("alert");
+  await expect(alert).toContainText("Don’t run after");
+  await expect(alert).toBeInViewport();
+  await alert.locator("summary").click();
+  await expect(alert.locator("code")).toContainText("valid_until");
+  await expect(alert).not.toContainText("[object Object]");
+  await expect(editor.locator("input[name=name]")).toHaveValue("Unsaved work");
+  expect((await command(page,"get",{job_id:job.id})).job.revision).toBe(job.revision);
+  await editor.locator("[name=execute_at]").fill("2032-07-07T11:15");
+  await editor.locator("button.primary").click();
+  await expect(editor).toHaveCount(0);
+  const saved = (await command(page,"get",{job_id:job.id})).job;
+  expect(saved.name).toBe("Unsaved work");
+  expect(saved.execute_at).toBe(job.execute_at);
+  expect(saved.valid_until).toBe(job.valid_until);
+});
+
+test("stale draft cannot replace a concurrent edit", async ({panel, page}) => {
+  const job = await open(panel, page, "Race two edits");
+  const editor = panel.locator(".editor-dialog");
+  await editor.locator("input[name=name]").fill("Second edit");
+  await command(page,"update",{job_id:job.id,name:"First edit"});
+  await editor.locator("button.primary").click();
+  await expect(editor.getByRole("alert")).toContainText("changed elsewhere");
+  await expect(editor.locator("input[name=name]")).toHaveValue("Second edit");
+  expect((await command(page,"get",{job_id:job.id})).job.name).toBe("First edit");
+});
+
+test("reschedule starts at the configured HA time and rejects a repeated hour", async ({panel, page}) => {
+  await open(panel, page, "Reschedule test", "Reschedule");
+  const dialog = panel.locator("form.dialog.small");
+  await expect(dialog.locator("[name=date]")).toHaveValue("2032-07-07");
+  await expect(dialog.locator("[name=time]")).toHaveValue("11:15");
+  await dialog.locator("[name=date]").fill("2032-10-31");
+  await dialog.locator("[name=time]").fill("01:30");
+  await dialog.locator("button.primary").click();
+  await expect(dialog.getByRole("alert")).toContainText("occurs twice");
+  await dialog.locator("[name=time]").fill("10:30");
+  await dialog.locator("button.primary").click();
+  await expect(dialog.getByRole("alert")).toContainText("Don’t run after");
+  await expect(dialog.locator("[name=time]")).toHaveValue("10:30");
+});

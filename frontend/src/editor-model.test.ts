@@ -131,3 +131,18 @@ describe("editor helpers", () => {
     });
   });
 });
+
+describe("structured HA errors", () => {
+  it.each([
+    [{ code: "revision_conflict", message: "Expected revision 2" }, "changed elsewhere", "Expected revision 2"],
+    [{ error: { code: "invalid_time", message: "valid_until is too early" } }, "Don’t run after", "valid_until"],
+    [{ code: "storage_unavailable", message: "Disk full" }, "storage", "Disk full"],
+    [{ code: "unknown", message: "Message from HA" }, "save", "Message from HA"],
+    [{ invalid: 123 }, "save", "123"],
+  ])("formats %o for the active dialog", (error, message, detail) => {
+    const presented = presentError(error);
+    expect(presented.message).toContain(message);
+    expect(presented.details).toContain(detail);
+    expect(presented.details).not.toContain("[object Object]");
+  });
+});

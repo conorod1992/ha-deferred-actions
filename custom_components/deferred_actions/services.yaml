@@ -81,9 +81,11 @@ list:
     descending: {selector: {boolean: {}}}
 update:
   name: Update
-  description: Edit mutable fields, optionally using optimistic revision control.
+  description: Edit fields, schedule and expiry together. Optionally require the current revision.
   fields:
     job_id: {description: Use an ID for history or to disambiguate a key., selector: {text: {}}}
+    execute_at: {selector: {text: {}}}
+    delay: {selector: {duration: {enable_day: true}}}
     lookup_job_key: {description: Select one active job by key instead of ID., selector: {text: {}}}
     expected_revision: {selector: {number: {min: 1, mode: box}}}
     name: {selector: {text: {}}}

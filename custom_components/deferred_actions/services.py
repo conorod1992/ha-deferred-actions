@@ -192,6 +192,8 @@ SERVICE_SCHEMAS = {
     "update": vol.Schema(
         {
             **_selector_fields("lookup_job_key"),
+            vol.Optional("execute_at"): _TIMESTAMP,
+            vol.Optional("delay"): _DURATION_SCHEMA,
             vol.Optional("name"): _NONEMPTY_STRING,
             vol.Optional("description"): vol.Any(None, str),
             vol.Optional("sequence"): _SEQUENCE,

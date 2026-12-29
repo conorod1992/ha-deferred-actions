@@ -1322,6 +1322,8 @@ class DeferredActionsManager:
         **changes: Any,
     ) -> dict[str, Any]:
         allowed = {
+            "execute_at",
+            "delay",
             "name",
             "description",
             "sequence",
@@ -1402,10 +1404,15 @@ class DeferredActionsManager:
                     )
                     if conflict is not None:
                         raise ConflictError(f"An active job already uses job_key {new_job_key}")
-            if "valid_until" in changes:
-                changes["valid_until"] = self._parse_valid_until(
-                    changes["valid_until"], job.execute_at
+            if "execute_at" in changes or "delay" in changes:
+                changes["execute_at"] = self._calculate_time(
+                    changes.get("execute_at"), changes.pop("delay", None)
                 )
+            when = changes.get("execute_at", job.execute_at)
+            if "valid_until" in changes:
+                changes["valid_until"] = self._parse_valid_until(changes["valid_until"], when)
+            elif job.valid_until and when >= job.valid_until:
+                raise InvalidTimeError("execution time must be before valid_until")
             snapshot = deepcopy(job)
             if actor:
                 job.attribution["last_edited_by_user_id"] = actor.user_id
