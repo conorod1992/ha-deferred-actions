@@ -228,3 +228,51 @@ async def test_cancelled_arm_holds_key_until_recovery_finishes(hass, entry, monk
     assert not manager._create_reservations and not manager.jobs
     assert hass.states.is_state("switch.heater", "off")
     assert (await run(hass))["job"]["status"] == "pending"
+
+
+async def test_matching_journal_does_not_delay_turn_off_behind_queue_lock(hass, entry):
+    manager = entry.runtime_data.manager
+    hass.states.async_set("switch.heater", "off")
+    started = asyncio.Event()
+    turned_off = asyncio.Event()
+
+    async def turn_on(call):
+        hass.states.async_set("switch.heater", "on")
+        started.set()
+
+    async def turn_off(call):
+        hass.states.async_set("switch.heater", "off")
+        turned_off.set()
+
+    hass.services.async_register("switch", "turn_on", turn_on)
+    hass.services.async_register("switch", "turn_off", turn_off)
+    target = {"entity_id": "switch.heater"}
+    pending = asyncio.create_task(
+        hass.services.async_call(
+            DOMAIN,
+            "run_for",
+            {
+                "duration": "00:05:00",
+                "start_sequence": [
+                    {"action": "switch.turn_on", "target": target},
+                    {"delay": "00:10:00"},
+                ],
+                "end_sequence": {"action": "switch.turn_off", "target": target},
+            },
+            blocking=True,
+        )
+    )
+    try:
+        async with asyncio.timeout(5):
+            await started.wait()
+            # Simulate another job's slow save. Only final bookkeeping
+            # needs the queue lock when the durable marker already matches.
+            async with manager._lock:
+                pending.cancel()
+                await turned_off.wait()
+    finally:
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+    assert hass.states.is_state("switch.heater", "off")
+    assert await DeferredActionsStorage(hass).async_load() == ({}, [])

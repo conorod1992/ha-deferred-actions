@@ -361,15 +361,19 @@ async def async_run_for(
     async def start_and_arm() -> dict[str, Any]:
         recovery: list[dict] = []
         recovery_runtime = None
-        incomplete = journaled = started = False
+        checkpoint: list[dict] | None = None
+        incomplete = started = False
         variables = None
 
         async def finish_failure() -> None:
             compensated = not started
             if recovery_runtime:
-                await manager.async_restrict_start_recovery(
-                    prepared, recovery, incomplete=incomplete
-                )
+                # Do not delay the turn-off behind an unrelated queue write
+                # unless a newer checkpoint includes an undispatched target.
+                if checkpoint != recovery:
+                    await manager.async_restrict_start_recovery(
+                        prepared, recovery, incomplete=incomplete
+                    )
                 try:
                     async with asyncio.timeout(10):
                         await async_run_recovery(manager.hass, recovery_runtime, context)
@@ -386,7 +390,7 @@ async def async_run_for(
                 await manager.async_record_start(
                     prepared, planned, incomplete=incomplete or partial
                 )
-                journaled = True
+                checkpoint = planned
                 # A save can yield to other automations. Only roll back earlier
                 # dispatches if this step can no longer be started safely.
                 if context is not None:
@@ -413,7 +417,7 @@ async def async_run_for(
             prepared.job.execute_at = manager._calculate_time(None, duration)
             return await manager.async_commit_create(prepared)
         except BaseException:
-            if not journaled:
+            if checkpoint is None:
                 raise
             # A caller or unload can stop the start script. Once recovery
             # begins, finish it and settle its journal before propagating a
