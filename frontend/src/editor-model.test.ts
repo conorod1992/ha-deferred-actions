@@ -146,3 +146,10 @@ describe("structured HA errors", () => {
     expect(presented.details).not.toContain("[object Object]");
   });
 });
+
+it("rejects integers YAML would round silently and preserves quoted identifiers", () => {
+  const unsafe = "9007199254740993";
+  expect(() => fromYaml("action: probe.record\ndata: {external_id: " + unsafe + "}")).toThrow(/integer/i);
+  const step = {action:"probe.record", data:{external_id:unsafe}};
+  expect(fromYaml(toYaml([step]))).toEqual([step]);
+});

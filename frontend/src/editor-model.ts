@@ -22,16 +22,29 @@ export function fromYaml(value: string, conditions = false): EditorList {
     }
     return item;
   });
-  // YAML aliases can otherwise introduce cycles that cannot be sent over WS.
+  assertSendable(result);
+  return result;
+}
+
+// Both native editor values and YAML pass through JavaScript numbers. Do
+// not silently replace a long identifier or translate non-finite values to null.
+export function assertSendable(value: unknown): void {
   try {
-    JSON.stringify(result, (_, item) => {
-      if (typeof item === "number" && !Number.isFinite(item)) throw new TypeError();
+    JSON.stringify(value, (_, item) => {
+      if (typeof item === "number") {
+        if (!Number.isFinite(item)) throw new TypeError();
+        if (Number.isInteger(item) && !Number.isSafeInteger(item)) {
+          throw new UserFacingError(
+            "This integer exceeds browser precision. Quote long identifiers as text or use an HA action for an exact number.",
+          );
+        }
+      }
       return item;
     });
-  } catch {
-    throw new UserFacingError("Remove circular references and non-finite numbers from the YAML.");
+  } catch (error) {
+    if (error instanceof UserFacingError) throw error;
+    throw new UserFacingError("Remove circular references and non-finite numbers from the action or condition.");
   }
-  return result;
 }
 
 export class UserFacingError extends Error {}

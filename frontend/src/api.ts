@@ -1,7 +1,10 @@
+import { assertSendable } from "./editor-model";
 import type { DeferredJob, HomeAssistant, ListResponse, PushEvent } from "./types";
 
-const command = <T>(hass: HomeAssistant, operation: string, data: Record<string, unknown> = {}): Promise<T> =>
-  hass.callWS<T>({ type: `deferred_actions/${operation}`, data });
+const command = <T>(hass: HomeAssistant, operation: string, data: Record<string, unknown> = {}): Promise<T> => {
+  if (operation === "create" || operation === "update") assertSendable(data);
+  return hass.callWS<T>({ type: `deferred_actions/${operation}`, data });
+};
 
 export async function listJobs(hass: HomeAssistant): Promise<ListResponse> {
   const page = (offset: number) => command<ListResponse>(hass, "list", { limit: 200, offset });
@@ -23,8 +26,10 @@ export const createJob = (
   hass: HomeAssistant,
   data: Record<string, unknown>,
 ): Promise<{ job: DeferredJob }> => command(hass, "create", data);
-export const runFor = (hass: HomeAssistant, data: Record<string, unknown>): Promise<unknown> =>
-  hass.callService("deferred_actions", "run_for", data, undefined, true, true);
+export const runFor = (hass: HomeAssistant, data: Record<string, unknown>): Promise<unknown> => {
+  assertSendable(data);
+  return hass.callService("deferred_actions", "run_for", data, undefined, true, true);
+};
 export const updateJob = (
   hass: HomeAssistant,
   data: Record<string, unknown>,
