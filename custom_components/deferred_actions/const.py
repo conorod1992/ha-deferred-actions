@@ -13,6 +13,7 @@ STORAGE_KEY: Final = f"{DOMAIN}.jobs"
 STORAGE_VERSION: Final = 1
 STORAGE_MINOR_VERSION: Final = 4
 
+CONF_READY_TIMEOUT: Final = "target_ready_timeout"
 CONF_OVERDUE_POLICY: Final = "overdue_policy"
 CONF_OVERDUE_GRACE_MINUTES: Final = "overdue_grace_minutes"
 CONF_HISTORY_ENABLED: Final = "history_enabled"
@@ -60,6 +61,7 @@ CONFLICT_MODES: Final = (
 )
 
 DEFAULT_OPTIONS: Final = {
+    CONF_READY_TIMEOUT: 60,
     CONF_OVERDUE_POLICY: OVERDUE_GRACE,
     CONF_OVERDUE_GRACE_MINUTES: 15,
     CONF_HISTORY_ENABLED: True,

@@ -17,6 +17,7 @@ from .const import (
     CONF_OVERDUE_GRACE_MINUTES,
     CONF_OVERDUE_POLICY,
     CONF_PANEL_ENABLED,
+    CONF_READY_TIMEOUT,
     CONF_SAFE_ALLOWED_DOMAINS,
     CONF_SAFE_BLOCKED_ACTIONS,
     CONFLICT_MODES,
@@ -63,6 +64,9 @@ class DeferredActionsOptionsFlow(config_entries.OptionsFlow):
                 vol.Required(
                     CONF_OVERDUE_GRACE_MINUTES, default=values[CONF_OVERDUE_GRACE_MINUTES]
                 ): vol.All(int, vol.Range(min=0, max=10080)),
+                vol.Required(CONF_READY_TIMEOUT, default=values[CONF_READY_TIMEOUT]): vol.All(
+                    int, vol.Range(min=0, max=600)
+                ),
                 vol.Required(CONF_HISTORY_ENABLED, default=values[CONF_HISTORY_ENABLED]): bool,
                 vol.Required(
                     CONF_HISTORY_RETENTION_DAYS, default=values[CONF_HISTORY_RETENTION_DAYS]

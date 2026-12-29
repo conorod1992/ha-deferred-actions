@@ -13,10 +13,15 @@ from typing import Any
 from uuid import uuid4
 
 from homeassistant.auth.models import User
+from homeassistant.const import EVENT_STATE_CHANGED, STATE_UNAVAILABLE
 from homeassistant.core import Context, CoreState, HomeAssistant, callback, valid_entity_id
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_call_later, async_track_point_in_utc_time
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_point_in_utc_time,
+    async_track_state_change_event,
+)
 from homeassistant.util import dt as dt_util
 
 from .access import (
@@ -36,6 +41,7 @@ from .const import (
     CONF_MAX_HISTORY_RECORDS,
     CONF_OVERDUE_GRACE_MINUTES,
     CONF_OVERDUE_POLICY,
+    CONF_READY_TIMEOUT,
     CONF_SAFE_ALLOWED_DOMAINS,
     CONF_SAFE_BLOCKED_ACTIONS,
     CONFLICT_CANCEL,
@@ -55,6 +61,7 @@ from .const import (
     SIGNAL_UPDATE,
 )
 from .executor import (
+    ScriptAborted,
     async_conditions_pass,
     async_execute_job,
     async_validate_conditions,
@@ -81,6 +88,7 @@ from .models import (
     utc_now,
 )
 from .storage import DeferredActionsStorage
+from .targets import inspect_targets
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -92,6 +100,12 @@ class _PreparedCreate:
     job: DeferredJob
     conflict_mode: str
     reservation_token: str | None = None
+
+
+@dataclass(slots=True)
+class _ReadinessWait:
+    deadline: datetime
+    unsubscribe: Callable[[], None]
 
 
 class DeferredActionsManager:
@@ -113,6 +127,8 @@ class DeferredActionsManager:
         self._active = False
         self._interrupted: set[str] = set()
         self._startup_pending: dict[str, int] = {}
+        self._readiness: dict[str, _ReadinessWait] = {}
+        self._activated_at = utc_now()
         self._review_required = False
         self._retry_delay = 0
         self._retry_at = 0.0
@@ -159,6 +175,7 @@ class DeferredActionsManager:
             return
         self._active = True
         now = utc_now()
+        self._activated_at = now
         self._startup_pending = {
             job.id: job.revision
             for job in self.jobs.values()
@@ -173,6 +190,9 @@ class DeferredActionsManager:
             if self._cancel_next:
                 self._cancel_next()
                 self._cancel_next = None
+            for wait in self._readiness.values():
+                wait.unsubscribe()
+            self._readiness.clear()
             tasks = tuple(self._execution_tasks)
         for task in tasks:
             task.cancel()
@@ -236,6 +256,7 @@ class DeferredActionsManager:
         local_tz = dt_util.get_time_zone(self.hass.config.time_zone) or dt_util.UTC
         data = job.public_dict(local_tz)
         data["needs_review"] = needs_review(job)
+        data["waiting_for_targets"] = job.id in self._readiness
         policy, grace = self._effective_overdue(job)
         data["effective_overdue_policy"] = policy
         data["effective_overdue_grace_minutes"] = grace.total_seconds() / 60
@@ -337,7 +358,17 @@ class DeferredActionsManager:
                 self.hass, max(0, self._retry_at - self.hass.loop.time()), self._async_retry_storage
             )
             return
-        wake_times = [j.execute_at for j in self.jobs.values() if j.status == JobStatus.PENDING]
+        for key, revision in list(self._startup_pending.items()):
+            job = self.jobs.get(key)
+            if job is None or job.status != JobStatus.PENDING or job.revision != revision:
+                self._startup_pending.pop(key)
+                if wait := self._readiness.pop(key, None):
+                    wait.unsubscribe()
+        wake_times = [
+            self._readiness[j.id].deadline if j.id in self._readiness else j.execute_at
+            for j in self.jobs.values()
+            if j.status == JobStatus.PENDING
+        ]
         wake_times.extend(
             j.valid_until
             for j in self.jobs.values()
@@ -386,6 +417,44 @@ class DeferredActionsManager:
         job.terminal_reason = reason
         job.revision += 1
 
+    def _wait_for_targets(self, job: DeferredJob, now: datetime) -> bool:
+        """Leave recovered work pending and editable while devices come online."""
+        deadline = self._activated_at + timedelta(seconds=self.options[CONF_READY_TIMEOUT])
+        policy, grace = self._effective_overdue(job)
+        if policy == OVERDUE_GRACE:
+            deadline = min(deadline, job.execute_at + grace + timedelta(microseconds=1))
+        if job.valid_until:
+            deadline = min(deadline, job.valid_until)
+        if now >= deadline:
+            return False
+        if job.id in self._readiness:
+            return True
+        try:
+            targets = inspect_targets(self.hass, job.sequence)
+        except (ValueError, KeyError, TypeError):
+            # Invalid legacy input will be reported by the normal executor.
+            return False
+        if not targets.warning:
+            return False
+
+        @callback
+        def state_changed(event):
+            state = event.data.get("new_state")
+            if state is None or state.state == STATE_UNAVAILABLE:
+                return
+            if wait := self._readiness.pop(job.id, None):
+                wait.unsubscribe()
+                if not self._retry_delay:
+                    self._async_timer(utc_now())
+
+        unsubscribe = (
+            self.hass.bus.async_listen(EVENT_STATE_CHANGED, state_changed)
+            if targets.unresolved
+            else async_track_state_change_event(self.hass, list(targets.missing), state_changed)
+        )
+        self._readiness[job.id] = _ReadinessWait(deadline, unsubscribe)
+        return True
+
     async def _async_due_callback(self, now: datetime) -> None:
         """Apply one expiry and overdue policy to wake, reload and live timers."""
         due: list[DeferredJob] = []
@@ -413,9 +482,12 @@ class DeferredActionsManager:
                     self._expire_locked(job, now)
                     events.append(("job_expired", job))
                 elif job.status == JobStatus.PENDING and job.execute_at <= now:
-                    snapshots[job.id] = deepcopy(job)
                     recovered = self._startup_pending.get(job.id) == job.revision
-                    if not self._in_window(job, now, live=not recovered):
+                    in_window = self._in_window(job, now, live=not recovered)
+                    if recovered and in_window and self._wait_for_targets(job, now):
+                        continue
+                    snapshots[job.id] = deepcopy(job)
+                    if not in_window:
                         self._miss(job, now, "Execution time passed outside the allowed window")
                         events.append(("job_missed", job))
                         continue
@@ -427,7 +499,6 @@ class DeferredActionsManager:
             if snapshots:
                 await self._durable_save_with_rollback_locked(snapshots)
             self._interrupted.clear()
-            self._startup_pending.clear()
             self._async_reschedule_locked()
             for event, job in events:
                 self._notify(event, job)
@@ -472,7 +543,12 @@ class DeferredActionsManager:
             await async_check_execution(self.hass, job, self.options)
             conditions_pass = await async_conditions_pass(self.hass, job)
             if conditions_pass:
-                await async_execute_job(self.hass, job)
+                warning = await async_execute_job(self.hass, job)
+        except ScriptAborted as err:
+            status = JobStatus.SKIPPED
+            last_error = None
+            terminal_reason = str(err)
+            event = "job_skipped"
         except Exception as err:  # Home Assistant action errors are heterogeneous
             _LOGGER.exception("Deferred action %s failed", job.id)
             status = JobStatus.FAILED
@@ -500,7 +576,7 @@ class DeferredActionsManager:
             else:
                 status = JobStatus.COMPLETED
                 last_error = None
-                terminal_reason = None
+                terminal_reason = warning if isinstance(warning, str) else None
                 event = "job_completed"
         async with self._lock:
             if self._unloaded:

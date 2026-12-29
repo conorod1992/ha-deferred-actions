@@ -11,11 +11,19 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import condition
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.script import Script, async_validate_actions_config
+from homeassistant.helpers.trace import StopReason, script_execution_cv, script_execution_get
 from homeassistant.helpers.typing import ConfigType
 
 from .access import execution_context
 from .const import DOMAIN
-from .models import DeferredJob, InvalidActionError, InvalidConditionError, normalize_conditions
+from .models import (
+    DeferredJob,
+    ExecutionFailedError,
+    InvalidActionError,
+    InvalidConditionError,
+    normalize_conditions,
+)
+from .targets import inspect_targets
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -88,9 +96,30 @@ async def async_conditions_pass(hass: HomeAssistant, job: DeferredJob) -> bool:
     return checker(_variables(job))
 
 
-async def async_execute_job(hass: HomeAssistant, job: DeferredJob) -> None:
+class ScriptAborted(Exception):
+    """HA stopped a script early, for example on a false condition step."""
+
+
+async def async_run_script(script: Script, **kwargs: Any) -> None:
+    """Capture only this script's stop reason without leaking into caller traces."""
+    token = script_execution_cv.set(StopReason())
+    try:
+        await script.async_run(**kwargs)
+        reason = script_execution_get()
+    finally:
+        script_execution_cv.reset(token)
+    if reason == "aborted":
+        raise ScriptAborted("Action sequence stopped early, for example on a false condition step")
+    if reason not in {None, "finished"}:
+        raise ExecutionFailedError(f"Action sequence stopped ({reason})")
+
+
+async def async_execute_job(hass: HomeAssistant, job: DeferredJob) -> str | None:
     """Execute a job through Home Assistant's script engine."""
     sequence = await async_compile_sequence(hass, job.sequence)
+    targets = inspect_targets(hass, job.sequence)
+    if targets.warning and not targets.ready and len(sequence) == 1:
+        raise ExecutionFailedError(targets.warning)
     script = Script(
         hass,
         sequence,
@@ -99,4 +128,5 @@ async def async_execute_job(hass: HomeAssistant, job: DeferredJob) -> None:
         script_mode="parallel",
         max_runs=1,
     )
-    await script.async_run(_variables(job), context=execution_context(job))
+    await async_run_script(script, run_variables=_variables(job), context=execution_context(job))
+    return targets.warning
