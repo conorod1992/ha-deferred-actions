@@ -461,3 +461,25 @@ async def test_stale_disabled_target_does_not_prevent_enabled_pair(hass, entry, 
     result = await run(hass, data)
     await entry.runtime_data.manager.async_execute_now(result["job"]["id"])
     assert switches == ["turn_on", "turn_off"]
+
+
+@pytest.mark.parametrize("data_field", ["data", "data_template"])
+@pytest.mark.parametrize("half", ["start", "end"])
+async def test_dynamic_data_key_must_not_add_an_unpaired_selector(
+    hass, entry, switches, data_field, half
+):
+    data = pair()
+    data["start_sequence"].pop()
+    data[f"{half}_sequence"][0][data_field] = {"{{ 'area_id' }}": "extra_room"}
+    with pytest.raises(ServiceValidationError):
+        await run(hass, data)
+    assert not switches and not entry.runtime_data.manager.jobs
+
+
+async def test_paired_action_with_templated_data_value(hass, entry, switches):
+    data = pair()
+    data["start_sequence"].pop()
+    data["start_sequence"][0]["data"] = {"example": "{{ 5 + 2 }}"}
+    result = await run(hass, data)
+    await entry.runtime_data.manager.async_execute_now(result["job"]["id"])
+    assert switches == ["turn_on", "turn_off"]

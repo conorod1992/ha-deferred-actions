@@ -47,6 +47,10 @@ def _freeze(hass: HomeAssistant, sequence: list[dict]) -> list[dict]:
                 payload = step.get(field, {})
                 if not isinstance(payload, dict):
                     raise InvalidActionError("Use a mapping for paired run_for service data")
+                # HA renders keys as well as values before merging service
+                # data and target. A dynamic key could add a second selector.
+                if any(not isinstance(key, str) or is_template_string(key) for key in payload):
+                    raise InvalidActionError("Paired run_for service data keys must be literal")
                 hidden = set(payload).intersection(TARGET_KEYS)
                 if field == "data" and target is None and "entity_id" not in step:
                     hidden.discard("entity_id")  # Converted to a frozen target below.
