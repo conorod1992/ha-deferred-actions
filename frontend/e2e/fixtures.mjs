@@ -88,12 +88,17 @@ export const test = base.extend({
     // corresponding rejection, never for a panel or unknown subscription.
     const notificationIds = new Set();
     let staleSidebarResponses = 0;
-    const panelSubscriptions = [];
+    const subscribedSockets = new Set();
+    let liveSubscriptions;
     page.on("websocket", (socket) => {
       const requests = new Map();
       const previousNotifications = new Set(notificationIds);
       const sidebarUnsubscribes = new Set();
-      let subscribed = false;
+      // HA can remove and remount a custom panel while finishing startup.
+      // Count live streams on each socket, including any requests in flight.
+      const subscriptions = new Set();
+      const panelUnsubscribes = new Set();
+      socket.on("close", () => subscriptions.clear());
       socket.on("framesent", ({ payload }) => {
         if (typeof payload !== "string") return;
         const { id, type, subscription } = JSON.parse(payload);
@@ -108,9 +113,11 @@ export const test = base.extend({
         )
           sidebarUnsubscribes.add(id);
         if (type === "deferred_actions/subscribe") {
-          if (subscribed) failures.push("Duplicate panel subscription");
-          subscribed = true;
-          panelSubscriptions.push(id);
+          if (subscriptions.size) failures.push("Duplicate panel subscription");
+          subscriptions.add(id);
+        }
+        if (type === "unsubscribe_events" && subscriptions.delete(subscription)) {
+          panelUnsubscribes.add(id);
         }
         requests.set(id, type);
       });
@@ -118,7 +125,17 @@ export const test = base.extend({
         if (typeof payload !== "string") return;
         const frame = JSON.parse(payload);
         for (const msg of Array.isArray(frame) ? frame : [frame]) {
-          if (msg.error?.code === "unknown_command") log.push("Unknown WS command " + requests.get(msg.id));
+          const type = requests.get(msg.id);
+          if (msg.error?.code === "unknown_command") log.push("Unknown WS command " + type);
+          if (msg.type === "result" && type === "deferred_actions/subscribe") {
+            if (msg.success) {
+              subscribedSockets.add(socket);
+              liveSubscriptions = subscriptions;
+            } else failures.push("Panel subscription rejected: " + msg.error?.code);
+          }
+          if (msg.error && panelUnsubscribes.has(msg.id)) {
+            failures.push("Panel unsubscribe rejected: " + msg.error.code);
+          }
           if (
             msg.error?.code === "not_found" &&
             msg.error.message === "Subscription not found." &&
@@ -155,9 +172,12 @@ export const test = base.extend({
     if (log.length)
       await testInfo.attach("console errors", { body: log.join("\n"), contentType: "text/plain" });
     const stale = log.filter((line) => line === "Unhandled rejection not_found Subscription not found.");
+    if (testInfo.tags.includes("@offline")) {
+      expect(subscribedSockets.size).toBeGreaterThanOrEqual(2);
+      expect(liveSubscriptions?.size).toBe(1);
+    }
     if (stale.length) {
-      expect(legacy).toBe(true);
-      expect(panelSubscriptions).toHaveLength(2);
+      expect(legacy && testInfo.tags.includes("@offline")).toBe(true);
       expect(staleSidebarResponses).toBe(1);
       expect(stale).toHaveLength(1);
     }

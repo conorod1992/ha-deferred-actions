@@ -79,15 +79,18 @@ export class DeferredActionsPanel extends LitElement {
   @state() private quarantined = 0;
   private trackedConnection?: HomeAssistant["connection"];
   private refreshAgain = false;
+  private retryPanel?: ReturnType<typeof setTimeout>;
+  private waitingForSocket = false;
+  private readonly onDisconnected = () => {
+    // Subscription IDs belong to one socket. Never unsubscribe an old ID
+    // on its replacement, where HA may have assigned it to another client.
+    this.resetSession();
+    this.waitingForSocket = true;
+  };
   private readonly onReady = () => {
-    const generation = this.connectionGeneration;
-    queueMicrotask(() => {
-      if (generation !== this.connectionGeneration) return;
-      // HA replays existing subscriptions on the same connection. Removing
-      // one during that replay can unsubscribe the old ID on the new server.
-      if (this.unsubscribe) void this.refresh();
-      else this.bindConnection();
-    });
+    if (!this.waitingForSocket) return;
+    this.waitingForSocket = false;
+    void this.initialize(this.connectionGeneration);
   };
   @state() private search = "";
   @state() private tagFilter = "";
@@ -193,15 +196,23 @@ export class DeferredActionsPanel extends LitElement {
     }, 10000);
   }
 
-  private detachConnection(): void {
+  private resetSession(): void {
     this.connectionGeneration += 1;
-    this.trackedConnection?.removeEventListener?.("ready", this.onReady);
-    this.trackedConnection = undefined;
-    if (this.unsubscribe) void Promise.resolve(this.unsubscribe()).catch(() => undefined);
+    clearTimeout(this.retryPanel);
+    this.retryPanel = undefined;
+    this.waitingForSocket = false;
     this.unsubscribe = undefined;
     this.refreshing = false;
     this.refreshAgain = false;
     this.bufferedPush = [];
+  }
+
+  private detachConnection(): void {
+    this.trackedConnection?.removeEventListener?.("ready", this.onReady);
+    this.trackedConnection?.removeEventListener?.("disconnected", this.onDisconnected);
+    this.trackedConnection = undefined;
+    if (this.unsubscribe) void Promise.resolve(this.unsubscribe()).catch(() => undefined);
+    this.resetSession();
   }
 
   private bindConnection(): void {
@@ -209,12 +220,29 @@ export class DeferredActionsPanel extends LitElement {
     if (!this.isConnected || !this.hass?.connection) return;
     this.trackedConnection = this.hass.connection;
     this.trackedConnection.addEventListener?.("ready", this.onReady);
-    void this.initialize(this.connectionGeneration);
+    this.trackedConnection.addEventListener?.("disconnected", this.onDisconnected);
+    this.waitingForSocket = this.trackedConnection.connected === false;
+    if (!this.waitingForSocket) void this.initialize(this.connectionGeneration);
   }
 
-  private async initialize(generation: number): Promise<void> {
+  private async initialize(generation: number, attempt = 0): Promise<void> {
     this.refreshing = true;
     try {
+      // HA can reconnect a mounted panel while bootstrapping integrations.
+      // get_panels is a core command. Our entry publishes its panel only
+      // after registering the custom commands on this instance.
+      const panels = await this.hass.callWS<Record<string, unknown>>({ type: "get_panels" });
+      if (generation !== this.connectionGeneration) return;
+      if (!panels["deferred-actions"]) {
+        // Back off for about two minutes, then report a failed setup.
+        if (attempt >= 28)
+          throw new UserFacingError("Deferred Actions is unavailable. Check integration setup.");
+        this.retryPanel = setTimeout(
+          () => void this.initialize(generation, attempt + 1),
+          Math.min(250 * 2 ** attempt, 5000),
+        );
+        return;
+      }
       const unsubscribe = await subscribeJobs(this.hass, (event) => {
         if (generation === this.connectionGeneration) this.handlePush(event);
       });
@@ -224,9 +252,12 @@ export class DeferredActionsPanel extends LitElement {
       }
       this.unsubscribe = unsubscribe;
     } catch (error) {
-      if (generation === this.connectionGeneration) this.setError(error);
+      if (generation === this.connectionGeneration) {
+        this.refreshing = false;
+        this.setError(error);
+      }
+      return;
     }
-    if (generation !== this.connectionGeneration) return;
     this.refreshing = false;
     await this.refresh();
   }

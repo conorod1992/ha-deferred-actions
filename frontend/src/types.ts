@@ -16,9 +16,14 @@ export interface HomeAssistant {
     returnResponse?: boolean,
   ): Promise<T>;
   connection: {
-    addEventListener?(event: "ready", callback: () => void): void;
-    removeEventListener?(event: "ready", callback: () => void): void;
-    subscribeMessage<T>(callback: (event: T) => void, message: Record<string, unknown>): Promise<() => void>;
+    connected?: boolean;
+    addEventListener?(event: "ready" | "disconnected", callback: () => void): void;
+    removeEventListener?(event: "ready" | "disconnected", callback: () => void): void;
+    subscribeMessage<T>(
+      callback: (event: T) => void,
+      message: Record<string, unknown>,
+      options?: { resubscribe: boolean },
+    ): Promise<() => void>;
   };
 }
 

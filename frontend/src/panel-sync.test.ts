@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { DeferredJob, PushEvent, QueueSummary } from "./types";
 
+const registered = { "deferred-actions": {} };
+
 let DeferredActionsPanel: typeof import("./deferred-actions-panel").DeferredActionsPanel;
 
 beforeAll(async () => {
@@ -68,20 +70,27 @@ it("discards late snapshots after the HA connection changes and releases each su
     count: 1,
     more: false,
   });
-  panel.hass = { connection: firstConnection, callWS: () => pending };
+  const firstList = vi.fn(() => pending);
+  panel.hass = {
+    connection: firstConnection,
+    callWS: ({ type }: { type: string }) => type === "get_panels" ? registered : firstList(),
+  };
   (panel.bindConnection as () => void)();
-  await Promise.resolve();
-  panel.hass = { connection: secondConnection, callWS: async () => list("new") };
+  await vi.waitFor(() => expect(firstList).toHaveBeenCalledOnce());
+  panel.hass = {
+    connection: secondConnection,
+    callWS: ({ type }: { type: string }) => type === "get_panels" ? registered : list("new"),
+  };
   (panel.bindConnection as () => void)();
   await vi.waitFor(() => expect(panel.jobs).toEqual(list("new").jobs));
   release(list("old"));
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(panel.jobs).toEqual(list("new").jobs);
   expect(firstUnsubscribe).toHaveBeenCalledOnce();
-  expect(firstConnection.removeEventListener).toHaveBeenCalledOnce();
+  expect(firstConnection.removeEventListener).toHaveBeenCalledTimes(2);
   (panel.detachConnection as () => void)();
   expect(secondUnsubscribe).toHaveBeenCalledOnce();
-  expect(secondConnection.removeEventListener).toHaveBeenCalledOnce();
+  expect(secondConnection.removeEventListener).toHaveBeenCalledTimes(2);
 });
 
 it("does not regress a newer revision when applying buffered changes", () => {
@@ -95,19 +104,88 @@ it("does not regress a newer revision when applying buffered changes", () => {
   expect(panel.jobs).toEqual([job]);
 });
 
-it("refreshes on ready without cancelling a subscription being replayed by HA", async () => {
-  const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
-  Object.defineProperty(panel, "isConnected", { value: true });
-  const unsubscribe = vi.fn();
-  const subscribeMessage = vi.fn(async () => unsubscribe);
-  const callWS = vi.fn(async () => ({ jobs: [], count: 0, more: false }));
-  panel.hass = { connection: { subscribeMessage }, callWS };
-  (panel.bindConnection as () => void)();
-  await vi.waitFor(() => expect(callWS).toHaveBeenCalledOnce());
-  (panel.onReady as () => void)();
-  await vi.waitFor(() => expect(callWS).toHaveBeenCalledTimes(2));
-  expect(subscribeMessage).toHaveBeenCalledOnce();
-  expect(unsubscribe).not.toHaveBeenCalled();
-  (panel.detachConnection as () => void)();
-  expect(unsubscribe).toHaveBeenCalledOnce();
+it("waits for the new HA instance to register before subscribing and refreshing once", async () => {
+  vi.useFakeTimers();
+  try {
+    const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
+    Object.defineProperty(panel, "isConnected", { value: true });
+    const old = vi.fn();
+    const current = vi.fn();
+    const subscribeMessage = vi.fn().mockResolvedValueOnce(old).mockResolvedValueOnce(current);
+    const list = vi.fn(async () => ({ jobs: [], count: 0, more: false }));
+    let available = true;
+    const callWS = ({ type }: { type: string }) =>
+      type === "get_panels" ? (available ? registered : {}) : list();
+    panel.hass = { connection: { subscribeMessage }, callWS };
+    (panel.bindConnection as () => void)();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(list).toHaveBeenCalledOnce();
+    expect(subscribeMessage).toHaveBeenCalledWith(
+      expect.any(Function),
+      { type: "deferred_actions/subscribe" },
+      { resubscribe: false },
+    );
+    available = false;
+    (panel.onDisconnected as () => void)();
+    (panel.onReady as () => void)();
+    (panel.onReady as () => void)();
+    await vi.advanceTimersByTimeAsync(700);
+    expect(subscribeMessage).toHaveBeenCalledOnce();
+    expect(list).toHaveBeenCalledOnce();
+    available = true;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(subscribeMessage).toHaveBeenCalledTimes(2);
+    (panel.detachConnection as () => void)();
+    expect(old).not.toHaveBeenCalled();
+    expect(current).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("cancels the startup wait on disconnect and on panel removal", async () => {
+  vi.useFakeTimers();
+  try {
+    const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
+    Object.defineProperty(panel, "isConnected", { value: true });
+    const subscribeMessage = vi.fn();
+    const callWS = vi.fn(async () => ({}));
+    panel.hass = { connection: { subscribeMessage, connected: false }, callWS };
+    (panel.bindConnection as () => void)();
+    expect(callWS).not.toHaveBeenCalled();
+    for (const reset of ["onDisconnected", "detachConnection"]) {
+      (panel.onReady as () => void)();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(1);
+      (panel[reset] as () => void)();
+      expect(vi.getTimerCount()).toBe(0);
+    }
+    await vi.runAllTimersAsync();
+    expect(callWS).toHaveBeenCalledTimes(2);
+    expect(subscribeMessage).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("reports a missing panel after a bounded startup wait without sending custom commands", async () => {
+  vi.useFakeTimers();
+  try {
+    const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
+    Object.defineProperty(panel, "isConnected", { value: true });
+    const subscribeMessage = vi.fn();
+    const callWS = vi.fn<(message: { type: string }) => Promise<object>>().mockResolvedValue({});
+    panel.hass = { connection: { subscribeMessage }, callWS };
+    (panel.bindConnection as () => void)();
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(panel.error).toContain("Check integration setup");
+    expect(callWS.mock.calls.length).toBeLessThan(32);
+    expect(callWS.mock.calls.every(([msg]) => msg.type === "get_panels")).toBe(true);
+    expect(subscribeMessage).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    (panel.detachConnection as () => void)();
+  } finally {
+    vi.useRealTimers();
+  }
 });

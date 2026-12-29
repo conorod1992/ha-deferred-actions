@@ -38,4 +38,7 @@ export const operateJob = (
 export const subscribeJobs = (
   hass: HomeAssistant,
   callback: (event: PushEvent) => void,
-): Promise<() => void> => hass.connection.subscribeMessage(callback, { type: "deferred_actions/subscribe" });
+): Promise<() => void> =>
+  // The HA socket becomes available before custom integrations. Register
+  // explicitly once the new instance exposes our panel and WS commands.
+  hass.connection.subscribeMessage(callback, { type: "deferred_actions/subscribe" }, { resubscribe: false });
