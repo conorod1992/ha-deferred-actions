@@ -7,7 +7,14 @@ export interface HomeAssistant {
   areas?: Record<string, { name: string }>;
   config?: { time_zone?: string };
   callWS<T>(message: Record<string, unknown>): Promise<T>;
-  callService<T = unknown>(domain: string, service: string, serviceData?: Record<string, unknown>, target?: Record<string, unknown>, notifyOnError?: boolean, returnResponse?: boolean): Promise<T>;
+  callService<T = unknown>(
+    domain: string,
+    service: string,
+    serviceData?: Record<string, unknown>,
+    target?: Record<string, unknown>,
+    notifyOnError?: boolean,
+    returnResponse?: boolean,
+  ): Promise<T>;
   connection: {
     addEventListener?(event: "ready", callback: () => void): void;
     removeEventListener?(event: "ready", callback: () => void): void;
@@ -15,7 +22,16 @@ export interface HomeAssistant {
   };
 }
 
-export type JobStatus = "pending" | "paused" | "executing" | "completed" | "cancelled" | "failed" | "missed" | "skipped" | "expired";
+export type JobStatus =
+  | "pending"
+  | "paused"
+  | "executing"
+  | "completed"
+  | "cancelled"
+  | "failed"
+  | "missed"
+  | "skipped"
+  | "expired";
 
 export interface DeferredJob {
   id: string;
@@ -62,5 +78,16 @@ export interface QueueSummary {
   next_execution_local?: string;
 }
 
-export interface ListResponse { snapshot_id?: string; quarantined?: number; count: number; jobs: DeferredJob[]; more: boolean }
-export interface PushEvent { event: string; job?: DeferredJob; job_id?: string; summary?: QueueSummary }
+export interface ListResponse {
+  snapshot_id?: string;
+  quarantined?: number;
+  count: number;
+  jobs: DeferredJob[];
+  more: boolean;
+}
+export interface PushEvent {
+  event: string;
+  job?: DeferredJob;
+  job_id?: string;
+  summary?: QueueSummary;
+}

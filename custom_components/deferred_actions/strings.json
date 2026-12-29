@@ -23,6 +23,38 @@
       }
     }
   },
+  "selector": {
+    "overdue_policy": {
+      "options": {
+        "execute": "Run when ready",
+        "skip": "Skip overdue jobs",
+        "execute_within_grace": "Run only within the grace period"
+      }
+    },
+    "conflict_mode": {
+      "options": {
+        "keep_all": "Keep both jobs",
+        "replace_same_key": "Replace the existing job",
+        "cancel_same_key": "Cancel the existing job",
+        "reject_same_key": "Reject the new job"
+      }
+    },
+    "safe_domains": {
+      "options": {
+        "light": "Lights",
+        "switch": "Switches",
+        "fan": "Fans",
+        "media_player": "Media players"
+      }
+    },
+    "condition_failure": {
+      "options": {
+        "skip": "Skip this run",
+        "cancel": "Cancel the job",
+        "fail": "Mark the job as failed"
+      }
+    }
+  },
   "entity": {"sensor": {"deferred_actions": {"name": "Deferred Actions"}}},
   "issues": {
     "invalid_records": {

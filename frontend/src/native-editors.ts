@@ -32,7 +32,9 @@ export async function loadEditors(hass: HomeAssistant): Promise<boolean> {
 declare global {
   interface Window {
     loadCardHelpers?: () => Promise<{
-      createCardElement(config: Record<string, unknown>): { constructor: { getConfigElement?(): Promise<unknown> } };
+      createCardElement(config: Record<string, unknown>): {
+        constructor: { getConfigElement?(): Promise<unknown> };
+      };
     }>;
   }
 }
@@ -53,9 +55,19 @@ export function editorDraft<T extends object>(native: T): T {
   return draft;
 }
 
-export function nativeEditor<T extends object>(hass: HomeAssistant, kind: EditorKind, value: T, update: (next: T) => void, narrow: boolean) {
+export function nativeEditor<T extends object>(
+  hass: HomeAssistant,
+  kind: EditorKind,
+  value: T,
+  update: (next: T) => void,
+  narrow: boolean,
+) {
   return html`<ha-selector
-    .hass=${hass} .narrow=${narrow} .selector=${selectors[kind]} .name=${kind} .value=${editorCopy(value)}
+    .hass=${hass}
+    .narrow=${narrow}
+    .selector=${selectors[kind]}
+    .name=${kind}
+    .value=${editorCopy(value)}
     @value-changed=${(event: CustomEvent<{ value: T }>) => {
       event.stopPropagation();
       update(editorDraft(event.detail.value));
@@ -63,25 +75,57 @@ export function nativeEditor<T extends object>(hass: HomeAssistant, kind: Editor
   ></ha-selector>`;
 }
 
-const ids = (value: string | string[] | undefined): string[] => value ? Array.isArray(value) ? value : [value] : [];
+const ids = (value: string | string[] | undefined): string[] =>
+  value ? (Array.isArray(value) ? value : [value]) : [];
 
-export function fallbackTarget(hass: HomeAssistant, target: VisualTarget, update: (next: VisualTarget) => void) {
+export function fallbackTarget(
+  hass: HomeAssistant,
+  target: VisualTarget,
+  update: (next: VisualTarget) => void,
+) {
   const sources = [
-    ["entity_id", "Entities", Object.entries(hass.states ?? {}).map(([id, state]) => [id, state.attributes.friendly_name ?? id])],
-    ["device_id", "Devices", Object.entries(hass.devices ?? {}).map(([id, device]) => [id, device.name_by_user ?? device.name ?? id])],
+    [
+      "entity_id",
+      "Entities",
+      Object.entries(hass.states ?? {}).map(([id, state]) => [id, state.attributes.friendly_name ?? id]),
+    ],
+    [
+      "device_id",
+      "Devices",
+      Object.entries(hass.devices ?? {}).map(([id, device]) => [
+        id,
+        device.name_by_user ?? device.name ?? id,
+      ]),
+    ],
     ["area_id", "Areas", Object.entries(hass.areas ?? {}).map(([id, area]) => [id, area.name])],
   ] as const;
-  return html`<div class="fallback-target">${sources.map(([key, title, source]) => {
-    const current = ids(target[key]);
-    const options = new Map<string, string>(current.map(id => [id, id]));
-    for (const [id, name] of source) if (id && name) options.set(id, name);
-    if (!options.size) return nothing;
-    return html`<label>${title}<select multiple @change=${(event: Event) => {
-      const selected = Array.from((event.currentTarget as HTMLSelectElement).selectedOptions, option => option.value);
-      const next = { ...target };
-      if (selected.length) next[key] = selected;
-      else delete next[key];
-      update(next);
-    }}>${Array.from(options, ([id, label]) => html`<option value=${id} .selected=${current.includes(id)}>${label} (${id})</option>`)}</select></label>`;
-  })}</div>`;
+  return html`<div class="fallback-target">
+    ${sources.map(([key, title, source]) => {
+      const current = ids(target[key]);
+      const options = new Map<string, string>(current.map((id) => [id, id]));
+      for (const [id, name] of source) if (id && name) options.set(id, name);
+      if (!options.size) return nothing;
+      return html`<label
+        >${title}<select
+          multiple
+          @change=${(event: Event) => {
+            const selected = Array.from(
+              (event.currentTarget as HTMLSelectElement).selectedOptions,
+              (option) => option.value,
+            );
+            const next = { ...target };
+            if (selected.length) next[key] = selected;
+            else delete next[key];
+            update(next);
+          }}
+        >
+          ${Array.from(
+            options,
+            ([id, label]) =>
+              html`<option value=${id} .selected=${current.includes(id)}>${label} (${id})</option>`,
+          )}
+        </select></label
+      >`;
+    })}
+  </div>`;
 }

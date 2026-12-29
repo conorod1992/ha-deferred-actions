@@ -1,7 +1,9 @@
 import { dump, JSON_SCHEMA, load } from "js-yaml";
 
 export type EditorList = Record<string, unknown>[];
-export type VisualTarget = Partial<Record<"entity_id" | "device_id" | "area_id" | "floor_id" | "label_id", string | string[]>>;
+export type VisualTarget = Partial<
+  Record<"entity_id" | "device_id" | "area_id" | "floor_id" | "label_id", string | string[]>
+>;
 
 export const toYaml = (value: EditorList): string =>
   dump(value, { schema: JSON_SCHEMA, noRefs: true, lineWidth: -1 });
@@ -14,7 +16,9 @@ export function fromYaml(value: string, conditions = false): EditorList {
       return { condition: "template", value_template: item };
     }
     if (!item || typeof item !== "object" || Array.isArray(item)) {
-      throw new UserFacingError(conditions ? "Enter a condition or a list of conditions." : "Enter an action or a list of actions.");
+      throw new UserFacingError(
+        conditions ? "Enter a condition or a list of conditions." : "Enter an action or a list of actions.",
+      );
     }
     return item;
   });
@@ -40,7 +44,11 @@ function describeError(error: unknown, depth = 0): string {
     const code = typeof data.code === "string" ? data.code : "";
     if (code && detail) return `${detail} (${code})`;
     if (detail || code) return detail || code;
-    try { return JSON.stringify(error); } catch { return ""; }
+    try {
+      return JSON.stringify(error);
+    } catch {
+      return "";
+    }
   }
   return "";
 }
@@ -49,15 +57,26 @@ export const friendlyError = (error: unknown): { message: string; details: strin
   const details = describeError(error) || "No details were returned.";
   const lower = details.toLowerCase();
   let message = "Home Assistant couldn’t save this deferred action.";
-  if (/revision/.test(lower)) message = "This action changed elsewhere. Close the editor, reopen it, and try again.";
-  else if (/permission|unauthorized|admin/.test(lower)) message = "You need administrator access to manage deferred actions.";
+  if (/revision/.test(lower))
+    message = "This action changed elsewhere. Close the editor, reopen it, and try again.";
+  else if (/permission|unauthorized|admin/.test(lower))
+    message = "You need administrator access to manage deferred actions.";
   else if (/job_key|same key/.test(lower)) message = "Check that the job key is available.";
   else if (/valid_until/.test(lower)) message = "‘Don’t run after’ must be later than the scheduled time.";
-  else if (/invalid_time|execution time|execute_at/.test(lower)) message = "Check the scheduled time and time zone.";
-  else if (/storage|disk/.test(lower)) message = "Home Assistant couldn’t confirm the save. Check storage before trying again.";
+  else if (/invalid_time|execution time|execute_at/.test(lower))
+    message = "Check the scheduled time and time zone.";
+  else if (/storage|disk/.test(lower))
+    message = "Home Assistant couldn’t confirm the save. Check storage before trying again.";
   else if (/condition/.test(lower)) message = "One or more conditions are incomplete or invalid.";
   else if (/sequence|action/.test(lower)) message = "The action sequence is incomplete or invalid.";
   return { message, details };
 };
 
-export const presentError = (error: unknown): { message: string; details?: string } => { if (error instanceof UserFacingError) return { message: error.message }; const friendly = friendlyError(error); return { message: friendly.message, ...(friendly.details === friendly.message ? {} : { details: friendly.details }) }; };
+export const presentError = (error: unknown): { message: string; details?: string } => {
+  if (error instanceof UserFacingError) return { message: error.message };
+  const friendly = friendlyError(error);
+  return {
+    message: friendly.message,
+    ...(friendly.details === friendly.message ? {} : { details: friendly.details }),
+  };
+};

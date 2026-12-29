@@ -11,7 +11,8 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 async function start(profile, restart = false) {
   const child = spawn(process.env.HA_PYTHON || "python", ["scripts/ha_harness.py", profile], {
     env: { ...process.env, HA_RESTART_PROBE: restart ? "1" : "" },
-    cwd: root, stdio: ["pipe", "ignore", "inherit", "pipe"],
+    cwd: root,
+    stdio: ["pipe", "ignore", "inherit", "pipe"],
   });
   const exit = once(child, "exit");
   const stop = async () => {
@@ -32,25 +33,33 @@ async function start(profile, restart = false) {
 }
 
 export const test = base.extend({
-  server: [async ({}, use) => {
-    const profile = await mkdtemp(join(tmpdir(), "deferred-ha-"));
-    let instance;
-    try {
-      instance = await start(profile);
-      console.log("Testing HA", instance.version);
-      await use({
-        get current() { return instance; },
-        restart: async () => {
-          await instance.stop();
-          instance = undefined;
-          instance = await start(profile, true);
-        },
-      });
-    } finally {
-      try { await instance?.stop(); }
-      finally { await rm(profile, { recursive: true, force: true }); }
-    }
-  }, { scope: "worker", timeout: 120_000 }],
+  server: [
+    async ({}, use) => {
+      const profile = await mkdtemp(join(tmpdir(), "deferred-ha-"));
+      let instance;
+      try {
+        instance = await start(profile);
+        console.log("Testing HA", instance.version);
+        await use({
+          get current() {
+            return instance;
+          },
+          restart: async () => {
+            await instance.stop();
+            instance = undefined;
+            instance = await start(profile, true);
+          },
+        });
+      } finally {
+        try {
+          await instance?.stop();
+        } finally {
+          await rm(profile, { recursive: true, force: true });
+        }
+      }
+    },
+    { scope: "worker", timeout: 120_000 },
+  ],
   panel: async ({ page, server }, use, testInfo) => {
     const failures = [];
     // The restart test deliberately takes the browser offline. HA lazy-loads
@@ -58,62 +67,122 @@ export const test = base.extend({
     // keeping the console attachment and failing on any panel exception.
     const unavailable = new Set();
     const origin = server.current.url;
-    page.on("requestfailed", request => {
-      if (request.failure()?.errorText === "net::ERR_INTERNET_DISCONNECTED" &&
-          request.url().startsWith(origin + "/frontend_latest/")) {
+    page.on("requestfailed", (request) => {
+      if (
+        request.failure()?.errorText === "net::ERR_INTERNET_DISCONNECTED" &&
+        request.url().startsWith(origin + "/frontend_latest/")
+      ) {
         unavailable.add("Failed to fetch dynamically imported module: " + request.url());
       }
     });
-    page.on("websocket", socket => {
+    // HA 2024.12 ha-sidebar also unsubscribes its old persistent notification
+    // ID after reconnect. Only account for that precise WS response and its
+    // corresponding rejection, never for a panel or unknown subscription.
+    const notificationIds = new Set();
+    let staleSidebarResponses = 0;
+    const panelSubscriptions = [];
+    page.on("websocket", (socket) => {
       const requests = new Map();
-      socket.on("framesent", ({payload}) => {
+      const sidebarUnsubscribes = new Set();
+      let subscribed = false;
+      socket.on("framesent", ({ payload }) => {
         if (typeof payload !== "string") return;
-        const {id, type} = JSON.parse(payload);
-        if (id) requests.set(id, type);
+        const { id, type, subscription } = JSON.parse(payload);
+        if (!id) return;
+        if (type === "persistent_notification/subscribe") notificationIds.add(id);
+        if (type === "unsubscribe_events" && notificationIds.has(subscription) && !requests.has(subscription))
+          sidebarUnsubscribes.add(id);
+        if (type === "deferred_actions/subscribe") {
+          if (subscribed) failures.push("Duplicate panel subscription");
+          subscribed = true;
+          panelSubscriptions.push(id);
+        }
+        requests.set(id, type);
       });
-      socket.on("framereceived", ({payload}) => {
+      socket.on("framereceived", ({ payload }) => {
         if (typeof payload !== "string") return;
         const frame = JSON.parse(payload);
         for (const msg of Array.isArray(frame) ? frame : [frame]) {
           if (msg.error?.code === "unknown_command") log.push("Unknown WS command " + requests.get(msg.id));
+          if (
+            msg.error?.code === "not_found" &&
+            msg.error.message === "Subscription not found." &&
+            sidebarUnsubscribes.has(msg.id)
+          )
+            staleSidebarResponses++;
         }
       });
     });
     const log = [];
-    page.on("pageerror", error => failures.push(error.message));
-    page.on("console", event => {
+    page.on("pageerror", (error) => failures.push(error.message));
+    page.on("console", (event) => {
       if (event.type() === "error") log.push(event.text());
     });
     const panel = page.locator("deferred-actions-panel");
-    await page.addInitScript(() => {
+    const legacy = server.current.version.startsWith("2024.12.");
+    await page.addInitScript((oldHA) => {
       window.addEventListener("unhandledrejection", (event) => {
         console.error("Unhandled rejection", event.reason?.code, event.reason?.message);
+        if (
+          oldHA &&
+          event.reason?.code === "not_found" &&
+          event.reason?.message === "Subscription not found."
+        ) {
+          // The exact WS owner and count are checked below, since Chromium
+          // only reports the bare string "Object" to pageerror.
+          event.preventDefault();
+        }
       });
-    });
+    }, legacy);
     await login(page, server, "admin");
-    await expect(panel.locator("h1")).toHaveText("Deferred Actions", {timeout: 30_000});
+    await expect(panel.locator("h1")).toHaveText("Deferred Actions", { timeout: 30_000 });
     await use(panel);
-    if (log.length) await testInfo.attach("console errors", { body: log.join("\n"), contentType: "text/plain" });
-    expect(failures.filter(message => !unavailable.has(message)), log.join("\n")).toEqual([]);
-    expect(log.filter(text => /deferred.actions/i.test(text))).toEqual([]);
+    if (log.length)
+      await testInfo.attach("console errors", { body: log.join("\n"), contentType: "text/plain" });
+    const stale = log.filter((line) => line === "Unhandled rejection not_found Subscription not found.");
+    if (stale.length) {
+      expect(legacy).toBe(true);
+      expect(panelSubscriptions).toHaveLength(2);
+      expect(staleSidebarResponses).toBe(1);
+      expect(stale).toHaveLength(1);
+    }
+    expect(
+      failures.filter((message) => !unavailable.has(message)),
+      log.join("\n"),
+    ).toEqual([]);
+    expect(log.filter((text) => /deferred.actions/i.test(text))).toEqual([]);
   },
 });
 
 export async function login(page, server, role) {
   const { url, tokens } = server.current;
-  await page.addInitScript(({ url, token }) => {
-    if (location.origin !== url) return;
-    localStorage.setItem("hassTokens", JSON.stringify({
-      access_token: token, token_type: "Bearer", expires_in: 3600, expires: Date.now() + 3600000,
-      hassUrl: url, clientId: url + "/",
-    }));
-  }, { url, token: tokens[role] });
+  await page.addInitScript(
+    ({ url, token }) => {
+      if (location.origin !== url) return;
+      localStorage.setItem(
+        "hassTokens",
+        JSON.stringify({
+          access_token: token,
+          token_type: "Bearer",
+          expires_in: 3600,
+          expires: Date.now() + 3600000,
+          hassUrl: url,
+          clientId: url + "/",
+        }),
+      );
+    },
+    { url, token: tokens[role] },
+  );
   await page.goto(url + "/deferred-actions");
 }
 
 export async function command(page, operation, data = {}) {
-  return page.locator("home-assistant").evaluate((root, { operation, data }) =>
-    root.hass.callWS({ type: "deferred_actions/" + operation, data }), { operation, data });
+  return page
+    .locator("home-assistant")
+    .evaluate(
+      (root, { operation, data }) => root.hass.callWS({ type: "deferred_actions/" + operation, data }),
+      { operation, data },
+    );
 }
 
 export { expect };

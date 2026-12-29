@@ -3,13 +3,15 @@ import { test, expect, command } from "./fixtures.mjs";
 test("Run now leaves Create available and Stop ends the remaining steps", async ({ panel, page }) => {
   const name = "Long script";
   const { job } = await command(page, "create", {
-    name, delay: "02:00:00", sequence: [{ delay: "00:20:00" }, {action: "probe.record"}],
+    name,
+    delay: "02:00:00",
+    sequence: [{ delay: "00:20:00" }, { action: "probe.record" }],
   });
-  const row = panel.locator("article.job").filter({hasText: name});
+  const row = panel.locator("article.job").filter({ hasText: name });
   await row.getByTitle("More actions").click();
   await row.getByRole("button", { name: "Run now", exact: true }).click();
   await panel.locator(".confirmation button.primary").click();
-  const stop = row.getByRole("button", {name: "Stop"});
+  const stop = row.getByRole("button", { name: "Stop" });
   await expect(stop).toBeVisible();
   await panel.locator(".create-actions button.primary").click();
   await panel.locator("input[name=name]").fill("While running");
@@ -17,19 +19,25 @@ test("Run now leaves Create available and Stop ends the remaining steps", async 
   await panel.locator("[name=yaml]").fill("action: probe.record");
   await panel.locator(".editor-footer button.primary").click();
   await expect(panel.locator(".editor-dialog")).toHaveCount(0);
-  await expect(panel.getByText("While running", {exact:true}).first()).toBeVisible();
+  await expect(panel.getByText("While running", { exact: true }).first()).toBeVisible();
   await stop.click();
   await panel.locator(".confirmation button.primary").click();
   await expect(row).toHaveCount(0);
-  expect((await command(page,"get",{ job_id: job.id })).job.status).toBe("cancelled");
+  expect((await command(page, "get", { job_id: job.id })).job.status).toBe("cancelled");
 });
 
-test("History puts the most recently finished job first and has no overdue text", async ({panel,page}) => {
-  for (const [name, delay] of [["Older completion","01:00:00"],["Newer completion","03:00:00"]]) {
-    const {job} = await command(page,"create",{name,delay,sequence:{action:"probe.record"}});
-    await command(page,"execute_now",{job_id:job.id});
+test("History puts the most recently finished job first and has no overdue text", async ({ panel, page }) => {
+  for (const [name, delay] of [
+    ["Older completion", "01:00:00"],
+    ["Newer completion", "03:00:00"],
+  ]) {
+    const { job } = await command(page, "create", { name, delay, sequence: { action: "probe.record" } });
+    await command(page, "execute_now", { job_id: job.id });
   }
-  await panel.locator("nav").getByRole("button",{name:/History/}).click();
+  await panel
+    .locator("nav")
+    .getByRole("button", { name: /History/ })
+    .click();
   const rows = panel.locator("article.job");
   await expect(rows.first()).toContainText("Newer completion");
   await expect(rows.first()).toContainText("Finished");
@@ -40,16 +48,31 @@ test("History puts the most recently finished job first and has no overdue text"
   await expect(panel.locator(".dialog.wide")).not.toContainText("overdue by");
 });
 
-test("open tab recovers the missed snapshot and live events after HA restarts", async ({panel,page,server}) => {
+test("open tab recovers the missed snapshot and live events after HA restarts", async ({
+  panel,
+  page,
+  server,
+}) => {
   test.setTimeout(150_000);
-  await page.evaluate(() => { window.restartCheck = "same page"; });
-  await expect.poll(() => panel.evaluate(element => element.nativeReady)).toBe(true);
+  await page.evaluate(() => {
+    window.restartCheck = "same page";
+  });
+  await expect.poll(() => panel.evaluate((element) => element.nativeReady)).toBe(true);
   await page.waitForLoadState("networkidle");
   await page.context().setOffline(true);
-  try { await server.restart(); }
-  finally { await page.context().setOffline(false); }
-  await expect(panel.locator("article.job").filter({hasText:"Added while offline"})).toHaveCount(1, {timeout: 75_000});
+  try {
+    await server.restart();
+  } finally {
+    await page.context().setOffline(false);
+  }
+  await expect(panel.locator("article.job").filter({ hasText: "Added while offline" })).toHaveCount(1, {
+    timeout: 75_000,
+  });
   expect(await page.evaluate(() => window.restartCheck)).toBe("same page");
-  await command(page,"create",{name:"Live after restart",delay:"00:20:00",sequence:{action:"probe.record"}});
-  await expect(panel.locator("article.job").filter({hasText:"Live after restart"})).toHaveCount(1);
+  await command(page, "create", {
+    name: "Live after restart",
+    delay: "00:20:00",
+    sequence: { action: "probe.record" },
+  });
+  await expect(panel.locator("article.job").filter({ hasText: "Live after restart" })).toHaveCount(1);
 });

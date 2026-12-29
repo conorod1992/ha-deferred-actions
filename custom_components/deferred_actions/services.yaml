@@ -10,13 +10,13 @@ create:
     job_key: {selector: {text: {}}}
     tags: {selector: {text: {multiple: true}}}
     conflict_mode:
-      selector: {select: {options: [keep_all, replace_same_key, cancel_same_key, reject_same_key]}}
+      selector: {select: {translation_key: conflict_mode, options: [keep_all, replace_same_key, cancel_same_key, reject_same_key]}}
     conditions: {description: Home Assistant conditions evaluated immediately before execution., selector: {object: {}}}
     condition_failure:
       default: skip
-      selector: {select: {options: [skip, cancel, fail]}}
+      selector: {select: {translation_key: condition_failure, options: [skip, cancel, fail]}}
     overdue_policy:
-      selector: {select: {options: [execute, skip, execute_within_grace]}}
+      selector: {select: {translation_key: overdue_policy, options: [execute, skip, execute_within_grace]}}
     overdue_grace: {description: Optional grace duration for execute_within_grace., selector: {duration: {enable_day: true}}}
     valid_until: {description: Offset-aware absolute validity cutoff., selector: {text: {}}}
 create_safe:
@@ -33,8 +33,8 @@ create_safe:
     job_key: {selector: {text: {}}}
     tags: {selector: {text: {multiple: true}}}
     conditions: {description: Optional simple literal state or numeric-state conditions., selector: {object: {}}}
-    condition_failure: {default: skip, selector: {select: {options: [skip, cancel, fail]}}}
-    overdue_policy: {selector: {select: {options: [execute, skip, execute_within_grace]}}}
+    condition_failure: {default: skip, selector: {select: {translation_key: condition_failure, options: [skip, cancel, fail]}}}
+    overdue_policy: {selector: {select: {translation_key: overdue_policy, options: [execute, skip, execute_within_grace]}}}
     overdue_grace: {selector: {duration: {enable_day: true}}}
     valid_until: {description: Offset-aware absolute validity cutoff., selector: {text: {}}}
 run_for:
@@ -52,7 +52,7 @@ run_for:
     job_key: {selector: {text: {}}}
     tags: {selector: {text: {multiple: true}}}
     conflict_mode:
-      selector: {select: {options: [keep_all, replace_same_key, cancel_same_key, reject_same_key]}}
+      selector: {select: {translation_key: conflict_mode, options: [keep_all, replace_same_key, cancel_same_key, reject_same_key]}}
 get:
   name: Get
   description: Resolve and return exactly one deferred action.
@@ -95,8 +95,8 @@ update:
     tags: {selector: {text: {multiple: true}}}
     target_entities: {selector: {entity: {multiple: true}}}
     conditions: {selector: {object: {}}}
-    condition_failure: {selector: {select: {options: [skip, cancel, fail]}}}
-    overdue_policy: {selector: {select: {options: [execute, skip, execute_within_grace]}}}
+    condition_failure: {selector: {select: {translation_key: condition_failure, options: [skip, cancel, fail]}}}
+    overdue_policy: {selector: {select: {translation_key: overdue_policy, options: [execute, skip, execute_within_grace]}}}
     overdue_grace: {selector: {duration: {enable_day: true}}}
     valid_until: {selector: {text: {}}}
 reschedule:

@@ -59,7 +59,9 @@ class DeferredActionsOptionsFlow(config_entries.OptionsFlow):
                 vol.Required(
                     CONF_OVERDUE_POLICY, default=values[CONF_OVERDUE_POLICY]
                 ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(options=list(OVERDUE_POLICIES))
+                    selector.SelectSelectorConfig(
+                        options=list(OVERDUE_POLICIES), translation_key="overdue_policy"
+                    )
                 ),
                 vol.Required(
                     CONF_OVERDUE_GRACE_MINUTES, default=values[CONF_OVERDUE_GRACE_MINUTES]
@@ -77,13 +79,17 @@ class DeferredActionsOptionsFlow(config_entries.OptionsFlow):
                 vol.Required(
                     CONF_DEFAULT_CONFLICT_MODE, default=values[CONF_DEFAULT_CONFLICT_MODE]
                 ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(options=list(CONFLICT_MODES))
+                    selector.SelectSelectorConfig(
+                        options=list(CONFLICT_MODES), translation_key="conflict_mode"
+                    )
                 ),
                 vol.Required(CONF_PANEL_ENABLED, default=values[CONF_PANEL_ENABLED]): bool,
                 vol.Required(
                     CONF_SAFE_ALLOWED_DOMAINS, default=values[CONF_SAFE_ALLOWED_DOMAINS]
                 ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(options=list(SAFE_ACTIONS), multiple=True)
+                    selector.SelectSelectorConfig(
+                        options=list(SAFE_ACTIONS), translation_key="safe_domains", multiple=True
+                    )
                 ),
                 vol.Required(
                     CONF_SAFE_BLOCKED_ACTIONS, default=values[CONF_SAFE_BLOCKED_ACTIONS]

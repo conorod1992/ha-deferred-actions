@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOMAIN = "deferred_actions"
 
 
-def prepare(profile: Path) -> int:
+def prepare(profile: Path, *, source: Path = ROOT) -> int:
     """Only create a test config within a fresh private directory."""
     if profile.parent != Path(tempfile.gettempdir()) or not profile.name.startswith("deferred-ha-"):
         raise ValueError("Expected a disposable HA profile")
@@ -40,7 +40,7 @@ def prepare(profile: Path) -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    shutil.copytree(ROOT / "custom_components" / DOMAIN, profile / "custom_components" / DOMAIN)
+    shutil.copytree(source / "custom_components" / DOMAIN, profile / "custom_components" / DOMAIN)
     probe = profile / "custom_components" / "probe"
     probe.mkdir()
     (probe / "__init__.py").touch()
@@ -147,6 +147,10 @@ async def boot(profile: Path, port: int):
                 context=call.context,
             )
 
+    # Load the probe before registering its action, as HA does for normal
+    # integrations. 2024.12 zips the set of requested domains with YAML files
+    # in loader order and can misassign descriptions for an uncached domain.
+    await loader.async_get_integration(hass, "probe")
     hass.services.async_register("probe", "record", record)
     hass.services.async_register("switch", "turn_on", change)
     hass.services.async_register("switch", "turn_off", change)

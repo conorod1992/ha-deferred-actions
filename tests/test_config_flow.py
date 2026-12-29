@@ -1,5 +1,8 @@
 """Config and options flow tests."""
 
+import json
+from pathlib import Path
+
 import pytest
 from homeassistant import config_entries
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -35,6 +38,16 @@ async def test_options_flow(hass) -> None:
     entry = MockConfigEntry(domain=DOMAIN, unique_id=DOMAIN)
     entry.add_to_hass(hass)
     result = await hass.config_entries.options.async_init(entry.entry_id)
+    labels = json.loads(
+        await hass.async_add_executor_job(
+            Path("custom_components/deferred_actions/translations/en.json").read_text, "utf-8"
+        )
+    )["selector"]
+    for field in ("overdue_policy", "default_conflict_mode", "safe_allowed_domains"):
+        config = result["data_schema"].schema[field].config
+        options = labels[config["translation_key"]]["options"]
+        assert set(options) == set(config["options"])
+        assert all("_" not in label for label in options.values())
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
         {
