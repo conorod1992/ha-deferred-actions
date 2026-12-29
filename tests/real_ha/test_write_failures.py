@@ -154,3 +154,29 @@ async def test_io_failure_after_cancelled_write_still_creates_a_repair(hass, ent
     await manager._async_retry_storage(utc_now())
     assert not ir.async_get(hass).async_get_issue(DOMAIN, "storage_unavailable")
     assert not recorded
+
+
+async def test_ready_during_an_outage_runs_as_soon_as_storage_recovers(hass, entry, recorded):
+    manager = entry.runtime_data.manager
+    job = await manager.async_create(
+        name="Waiting",
+        sequence=[{"action": "probe.record", "target": {"entity_id": "switch.waiting"}}],
+        delay={"minutes": 10},
+        overdue_policy="execute",
+    )
+    pending = manager.jobs[job["id"]]
+    pending.execute_at = utc_now() - timedelta(seconds=2)
+    manager._startup_pending = {pending.id: pending.revision}
+    await manager._async_due_callback(utc_now())
+    assert pending.id in manager._readiness
+    with patch.object(manager._storage._store, "async_save"), pytest.raises(StorageError):
+        await manager.async_create(**CREATE)
+    hass.states.async_set("switch.waiting", "on")
+    await hass.async_block_till_done()
+    assert not recorded
+    done = asyncio.Event()
+    manager.async_subscribe(lambda event: done.set() if event["event"] == "job_completed" else None)
+    await manager._async_retry_storage(utc_now())
+    async with asyncio.timeout(3):
+        await done.wait()
+    assert len(recorded) == 1 and pending.status == "completed"

@@ -142,3 +142,22 @@ async def test_grace_cannot_overflow_and_block_other_due_jobs(hass, entry, recor
     assert waiting.id in manager._readiness
     assert ready.status == "completed" and len(recorded) == 1
     await manager.async_cancel(waiting.id)
+
+
+async def test_wait_state_reaches_subscribers_without_a_revision_change(hass, entry, recorded):
+    manager = entry.runtime_data.manager
+    waiting = await prepare(manager, "boiler")
+    waiting.execute_at = utc_now() - timedelta(seconds=5)
+    manager._startup_pending = {waiting.id: waiting.revision}
+    changes = []
+    manager.async_subscribe(changes.append)
+    await manager._async_due_callback(utc_now())
+    await manager._async_due_callback(utc_now())
+    assert len(changes) == 1
+    assert changes[0]["job"]["waiting_for_targets"]
+    assert changes[0]["job"]["revision"] == waiting.revision
+    assert changes[0]["job"]["status"] == "pending"
+    await manager.async_cancel(waiting.id)
+    assert not next(item for item in changes if item["event"] == "job_cancelled")["job"][
+        "waiting_for_targets"
+    ]

@@ -1,5 +1,6 @@
 """Public interface tests with no manager, service, script or storage doubles."""
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -136,3 +137,32 @@ async def test_stale_manager_cannot_overwrite_reloaded_queue(hass, entry, record
     assert set(jobs) == {first["id"], second["id"]}
     assert all(job.status == "pending" for job in jobs.values())
     assert not old.scheduler_active and not recorded
+
+
+async def test_connected_admin_sees_new_effective_policy_on_options_change(
+    hass, entry, recorded, hass_ws_client
+):
+    """An option update can change every row without changing a job revision."""
+    manager = entry.runtime_data.manager
+    job = await manager.async_create(
+        name="Update policy", delay={"hours": 1}, sequence=[{"action": "probe.record"}]
+    )
+    client = await hass_ws_client(hass)
+    try:
+        await client.send_json({"id": 1, "type": f"{DOMAIN}/subscribe"})
+        assert (await client.receive_json())["success"]
+        old = await manager.async_read("list", panel=True)
+        hass.config_entries.async_update_entry(
+            entry, options={"overdue_policy": "execute", "overdue_grace_minutes": 123}
+        )
+        await hass.async_block_till_done()
+        assert entry.runtime_data.manager is manager
+        current = await manager.async_read("list", panel=True)
+        assert current["jobs"][0]["revision"] == job["revision"]
+        assert current["jobs"][0]["effective_overdue_policy"] == "execute"
+        assert current["jobs"][0]["effective_overdue_grace_minutes"] == 123
+        assert current["snapshot_id"] != old["snapshot_id"]
+        async with asyncio.timeout(3):
+            assert (await client.receive_json())["event"] == {"event": "queue_reloaded"}
+    finally:
+        await client.close()

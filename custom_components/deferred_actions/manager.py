@@ -115,6 +115,7 @@ class _WindowClosed(Exception):
 class _ReadinessWait:
     deadline: datetime
     unsubscribe: Callable[[], None]
+    recheck: bool = False
 
 
 class DeferredActionsManager:
@@ -253,14 +254,18 @@ class DeferredActionsManager:
         self.options = {**DEFAULT_OPTIONS, **options}
         # A previously armed deadline can now be too early (busy loop) or
         # too late. Re-evaluate the pending jobs under the normal queue lock.
-        if self._readiness and any(
+        if any(
             previous[key] != self.options[key]
             for key in (CONF_READY_TIMEOUT, CONF_OVERDUE_POLICY, CONF_OVERDUE_GRACE_MINUTES)
         ):
-            for wait in self._readiness.values():
-                wait.unsubscribe()
-            self._readiness.clear()
-            self._async_timer(utc_now())
+            if self._readiness:
+                for wait in self._readiness.values():
+                    wait.recheck = True
+                self._async_timer(utc_now())
+            # Effective policies are part of every public row, but changing
+            # their defaults does not increment the stored job revisions.
+            self._snapshot_id = uuid4().hex
+            self._push({"event": "queue_reloaded"})
 
     @callback
     def async_subscribe(self, listener: Callable[[dict[str, Any]], None]) -> Callable[[], None]:
@@ -451,7 +456,9 @@ class DeferredActionsManager:
                 if wait := self._readiness.pop(key, None):
                     wait.unsubscribe()
         wake_times = [
-            self._readiness[j.id].deadline if j.id in self._readiness else j.execute_at
+            wait.deadline
+            if (wait := self._readiness.get(j.id)) and not wait.recheck
+            else j.execute_at
             for j in self.jobs.values()
             if j.status == JobStatus.PENDING
         ]
@@ -515,7 +522,8 @@ class DeferredActionsManager:
             deadline = min(deadline, job.valid_until)
         if now >= deadline:
             return False
-        if job.id in self._readiness:
+        existing = self._readiness.get(job.id)
+        if existing and not existing.recheck:
             return True
         try:
             targets = inspect_targets(self.hass, job.sequence)
@@ -530,17 +538,23 @@ class DeferredActionsManager:
             state = event.data.get("new_state")
             if state is None or state.state == STATE_UNAVAILABLE:
                 return
-            if wait := self._readiness.pop(job.id, None):
-                wait.unsubscribe()
+            wait = self._readiness.get(job.id)
+            if wait and not wait.recheck:
+                wait.recheck = True
                 if not self._retry_delay:
                     self._async_timer(utc_now())
 
+        if existing:
+            existing.unsubscribe()
         unsubscribe = (
             self.hass.bus.async_listen(EVENT_STATE_CHANGED, state_changed)
             if targets.unresolved
             else async_track_state_change_event(self.hass, list(targets.missing), state_changed)
         )
         self._readiness[job.id] = _ReadinessWait(deadline, unsubscribe)
+        if not existing:
+            self._snapshot_id = uuid4().hex
+            self._push({"event": "job_waiting", "job": self._public(job)})
         return True
 
     async def _async_due_callback(self, now: datetime) -> None:
