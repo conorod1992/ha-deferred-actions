@@ -189,3 +189,13 @@ it("reports a missing panel after a bounded startup wait without sending custom 
     vi.useRealTimers();
   }
 });
+
+it("shows degraded storage on the initial snapshot and tracks health without a job event", async () => {
+  const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
+  panel.hass = { callWS: async () => ({ jobs: [], count: 0, more: false, storage_healthy: false }) };
+  await (panel.refresh as () => Promise<void>)();
+  expect(panel.storageHealthy).toBe(false);
+  (panel.handlePush as (event: PushEvent) => void)({ event: "storage_health", storage_healthy: true });
+  expect(panel.storageHealthy).toBe(true);
+  expect(panel.jobs).toEqual([]);
+});

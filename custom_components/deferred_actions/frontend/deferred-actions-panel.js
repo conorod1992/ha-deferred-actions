@@ -291,22 +291,22 @@ let be = class extends HTMLElement {
   }
 };
 be.elementStyles = [], be.shadowRootOptions = { mode: "open" }, be[Me("elementProperties")] = /* @__PURE__ */ new Map(), be[Me("finalized")] = /* @__PURE__ */ new Map(), Tn?.({ ReactiveElement: be }), (st.reactiveElementVersions ??= []).push("2.1.2");
-const Wt = globalThis, oi = (t) => t, ot = Wt.trustedTypes, si = ot ? ot.createPolicy("lit-html", { createHTML: (t) => t }) : void 0, Gi = "$lit$", ae = `lit$${Math.random().toFixed(9).slice(2)}$`, Ji = "?" + ae, On = `<${Ji}>`, pe = document, Ie = () => pe.createComment(""), De = (t) => t === null || typeof t != "object" && typeof t != "function", Zt = Array.isArray, Mn = (t) => Zt(t) || typeof t?.[Symbol.iterator] == "function", yt = `[ \t
+const Wt = globalThis, oi = (t) => t, ot = Wt.trustedTypes, si = ot ? ot.createPolicy("lit-html", { createHTML: (t) => t }) : void 0, Gi = "$lit$", ae = `lit$${Math.random().toFixed(9).slice(2)}$`, Ji = "?" + ae, On = `<${Ji}>`, pe = document, De = () => pe.createComment(""), Ie = (t) => t === null || typeof t != "object" && typeof t != "function", Zt = Array.isArray, Mn = (t) => Zt(t) || typeof t?.[Symbol.iterator] == "function", yt = `[ \t
 \f\r]`, Te = /<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g, ai = /-->/g, li = />/g, ue = RegExp(`>|${yt}(?:([^\\s"'>=/]+)(${yt}*=${yt}*(?:[^ \t
 \f\r"'\`<>=]|("|')|))|$)`, "g"), ci = /'/g, ui = /"/g, Wi = /^(?:script|style|textarea|title)$/i, Rn = (t) => (i, ...n) => ({ _$litType$: t, strings: i, values: n }), k = Rn(1), xe = /* @__PURE__ */ Symbol.for("lit-noChange"), O = /* @__PURE__ */ Symbol.for("lit-nothing"), di = /* @__PURE__ */ new WeakMap(), he = pe.createTreeWalker(pe, 129);
 function Zi(t, i) {
   if (!Zt(t) || !t.hasOwnProperty("raw")) throw Error("invalid template strings array");
   return si !== void 0 ? si.createHTML(i) : i;
 }
-const In = (t, i) => {
+const Dn = (t, i) => {
   const n = t.length - 1, s = [];
   let o, a = i === 2 ? "<svg>" : i === 3 ? "<math>" : "", l = Te;
   for (let h = 0; h < n; h++) {
     const m = t[h];
     let c, p, y = -1, C = 0;
     for (; C < m.length && (l.lastIndex = C, p = l.exec(m), p !== null); ) C = l.lastIndex, l === Te ? p[1] === "!--" ? l = ai : p[1] !== void 0 ? l = li : p[2] !== void 0 ? (Wi.test(p[2]) && (o = RegExp("</" + p[2], "g")), l = ue) : p[3] !== void 0 && (l = ue) : l === ue ? p[0] === ">" ? (l = o ?? Te, y = -1) : p[1] === void 0 ? y = -2 : (y = l.lastIndex - p[2].length, c = p[1], l = p[3] === void 0 ? ue : p[3] === '"' ? ui : ci) : l === ui || l === ci ? l = ue : l === ai || l === li ? l = Te : (l = ue, o = void 0);
-    const I = l === ue && t[h + 1].startsWith("/>") ? " " : "";
-    a += l === Te ? m + On : y >= 0 ? (s.push(c), m.slice(0, y) + Gi + m.slice(y) + ae + I) : m + ae + (y === -2 ? h : I);
+    const D = l === ue && t[h + 1].startsWith("/>") ? " " : "";
+    a += l === Te ? m + On : y >= 0 ? (s.push(c), m.slice(0, y) + Gi + m.slice(y) + ae + D) : m + ae + (y === -2 ? h : D);
   }
   return [Zi(t, a + (t[n] || "<?>") + (i === 2 ? "</svg>" : i === 3 ? "</math>" : "")), s];
 };
@@ -315,7 +315,7 @@ class Le {
     let o;
     this.parts = [];
     let a = 0, l = 0;
-    const h = i.length - 1, m = this.parts, [c, p] = In(i, n);
+    const h = i.length - 1, m = this.parts, [c, p] = Dn(i, n);
     if (this.el = Le.createElement(c, s), he.currentNode = this.el.content, n === 2 || n === 3) {
       const y = this.el.content.firstChild;
       y.replaceWith(...y.childNodes);
@@ -323,15 +323,15 @@ class Le {
     for (; (o = he.nextNode()) !== null && m.length < h; ) {
       if (o.nodeType === 1) {
         if (o.hasAttributes()) for (const y of o.getAttributeNames()) if (y.endsWith(Gi)) {
-          const C = p[l++], I = o.getAttribute(y).split(ae), F = /([.?@])?(.*)/.exec(C);
-          m.push({ type: 1, index: a, name: F[2], strings: I, ctor: F[1] === "." ? Ln : F[1] === "?" ? Nn : F[1] === "@" ? Fn : at }), o.removeAttribute(y);
+          const C = p[l++], D = o.getAttribute(y).split(ae), F = /([.?@])?(.*)/.exec(C);
+          m.push({ type: 1, index: a, name: F[2], strings: D, ctor: F[1] === "." ? Ln : F[1] === "?" ? Nn : F[1] === "@" ? Fn : at }), o.removeAttribute(y);
         } else y.startsWith(ae) && (m.push({ type: 6, index: a }), o.removeAttribute(y));
         if (Wi.test(o.tagName)) {
           const y = o.textContent.split(ae), C = y.length - 1;
           if (C > 0) {
             o.textContent = ot ? ot.emptyScript : "";
-            for (let I = 0; I < C; I++) o.append(y[I], Ie()), he.nextNode(), m.push({ type: 2, index: ++a });
-            o.append(y[C], Ie());
+            for (let D = 0; D < C; D++) o.append(y[D], De()), he.nextNode(), m.push({ type: 2, index: ++a });
+            o.append(y[C], De());
           }
         }
       } else if (o.nodeType === 8) if (o.data === Ji) m.push({ type: 2, index: a });
@@ -350,10 +350,10 @@ class Le {
 function we(t, i, n = t, s) {
   if (i === xe) return i;
   let o = s !== void 0 ? n._$Co?.[s] : n._$Cl;
-  const a = De(i) ? void 0 : i._$litDirective$;
+  const a = Ie(i) ? void 0 : i._$litDirective$;
   return o?.constructor !== a && (o?._$AO?.(!1), a === void 0 ? o = void 0 : (o = new a(t), o._$AT(t, n, s)), s !== void 0 ? (n._$Co ??= [])[s] = o : n._$Cl = o), o !== void 0 && (i = we(t, o._$AS(t, i.values), o, s)), i;
 }
-class Dn {
+class In {
   constructor(i, n) {
     this._$AV = [], this._$AN = void 0, this._$AD = i, this._$AM = n;
   }
@@ -400,7 +400,7 @@ class Fe {
     return this._$AB;
   }
   _$AI(i, n = this) {
-    i = we(this, i, n), De(i) ? i === O || i == null || i === "" ? (this._$AH !== O && this._$AR(), this._$AH = O) : i !== this._$AH && i !== xe && this._(i) : i._$litType$ !== void 0 ? this.$(i) : i.nodeType !== void 0 ? this.T(i) : Mn(i) ? this.k(i) : this._(i);
+    i = we(this, i, n), Ie(i) ? i === O || i == null || i === "" ? (this._$AH !== O && this._$AR(), this._$AH = O) : i !== this._$AH && i !== xe && this._(i) : i._$litType$ !== void 0 ? this.$(i) : i.nodeType !== void 0 ? this.T(i) : Mn(i) ? this.k(i) : this._(i);
   }
   O(i) {
     return this._$AA.parentNode.insertBefore(i, this._$AB);
@@ -409,13 +409,13 @@ class Fe {
     this._$AH !== i && (this._$AR(), this._$AH = this.O(i));
   }
   _(i) {
-    this._$AH !== O && De(this._$AH) ? this._$AA.nextSibling.data = i : this.T(pe.createTextNode(i)), this._$AH = i;
+    this._$AH !== O && Ie(this._$AH) ? this._$AA.nextSibling.data = i : this.T(pe.createTextNode(i)), this._$AH = i;
   }
   $(i) {
     const { values: n, _$litType$: s } = i, o = typeof s == "number" ? this._$AC(i) : (s.el === void 0 && (s.el = Le.createElement(Zi(s.h, s.h[0]), this.options)), s);
     if (this._$AH?._$AD === o) this._$AH.p(n);
     else {
-      const a = new Dn(o, this), l = a.u(this.options);
+      const a = new In(o, this), l = a.u(this.options);
       a.p(n), this.T(l), this._$AH = a;
     }
   }
@@ -427,7 +427,7 @@ class Fe {
     Zt(this._$AH) || (this._$AH = [], this._$AR());
     const n = this._$AH;
     let s, o = 0;
-    for (const a of i) o === n.length ? n.push(s = new Fe(this.O(Ie()), this.O(Ie()), this, this.options)) : s = n[o], s._$AI(a), o++;
+    for (const a of i) o === n.length ? n.push(s = new Fe(this.O(De()), this.O(De()), this, this.options)) : s = n[o], s._$AI(a), o++;
     o < n.length && (this._$AR(s && s._$AB.nextSibling, o), n.length = o);
   }
   _$AR(i = this._$AA.nextSibling, n) {
@@ -453,11 +453,11 @@ class at {
   _$AI(i, n = this, s, o) {
     const a = this.strings;
     let l = !1;
-    if (a === void 0) i = we(this, i, n, 0), l = !De(i) || i !== this._$AH && i !== xe, l && (this._$AH = i);
+    if (a === void 0) i = we(this, i, n, 0), l = !Ie(i) || i !== this._$AH && i !== xe, l && (this._$AH = i);
     else {
       const h = i;
       let m, c;
-      for (i = a[0], m = 0; m < a.length - 1; m++) c = we(this, h[s + m], n, m), c === xe && (c = this._$AH[m]), l ||= !De(c) || c !== this._$AH[m], c === O ? i = O : i !== O && (i += (c ?? "") + a[m + 1]), this._$AH[m] = c;
+      for (i = a[0], m = 0; m < a.length - 1; m++) c = we(this, h[s + m], n, m), c === xe && (c = this._$AH[m]), l ||= !Ie(c) || c !== this._$AH[m], c === O ? i = O : i !== O && (i += (c ?? "") + a[m + 1]), this._$AH[m] = c;
     }
     l && !o && this.j(i);
   }
@@ -512,7 +512,7 @@ const Un = (t, i, n) => {
   let o = s._$litPart$;
   if (o === void 0) {
     const a = n?.renderBefore ?? null;
-    s._$litPart$ = o = new Fe(i.insertBefore(Ie(), a), a, void 0, n ?? {});
+    s._$litPart$ = o = new Fe(i.insertBefore(De(), a), a, void 0, n ?? {});
   }
   return o._$AI(t), o;
 };
@@ -677,19 +677,19 @@ function Qn() {
       m.push(c.index), h.push(c.index + c[0].length), o.position <= c.index && p < 0 && (p = h.length - 2);
     p < 0 && (p = h.length - 1);
     let y = "";
-    const C = Math.min(o.line + a.linesAfter, m.length).toString().length, I = a.maxLength - (a.indent + C + 3);
+    const C = Math.min(o.line + a.linesAfter, m.length).toString().length, D = a.maxLength - (a.indent + C + 3);
     for (let P = 1; P <= a.linesBefore && !(p - P < 0); P++) {
       const z = i(
         o.buffer,
         h[p - P],
         m[p - P],
         o.position - (h[p] - h[p - P]),
-        I
+        D
       );
       y = t.repeat(" ", a.indent) + n((o.line - P + 1).toString(), C) + " | " + z.str + `
 ` + y;
     }
-    const F = i(o.buffer, h[p], m[p], o.position, I);
+    const F = i(o.buffer, h[p], m[p], o.position, D);
     y += t.repeat(" ", a.indent) + n((o.line + 1).toString(), C) + " | " + F.str + `
 `, y += t.repeat("-", a.indent + C + 3 + F.pos) + `^
 `;
@@ -699,7 +699,7 @@ function Qn() {
         h[p + P],
         m[p + P],
         o.position - (h[p] - h[p + P]),
-        I
+        D
       );
       y += t.repeat(" ", a.indent) + n((o.line + P + 1).toString(), C) + " | " + z.str + `
 `;
@@ -955,24 +955,24 @@ function on() {
     const p = c.length;
     let y = 0, C = !1;
     if (!p) return !1;
-    let I = c[y];
-    if ((I === "-" || I === "+") && (I = c[++y]), I === "0") {
+    let D = c[y];
+    if ((D === "-" || D === "+") && (D = c[++y]), D === "0") {
       if (y + 1 === p) return !0;
-      if (I = c[++y], I === "b") {
+      if (D = c[++y], D === "b") {
         for (y++; y < p; y++) {
-          if (I = c[y], I !== "0" && I !== "1") return !1;
+          if (D = c[y], D !== "0" && D !== "1") return !1;
           C = !0;
         }
         return C && isFinite(l(c));
       }
-      if (I === "x") {
+      if (D === "x") {
         for (y++; y < p; y++) {
           if (!n(c.charCodeAt(y))) return !1;
           C = !0;
         }
         return C && isFinite(l(c));
       }
-      if (I === "o") {
+      if (D === "o") {
         for (y++; y < p; y++) {
           if (!s(c.charCodeAt(y))) return !1;
           C = !0;
@@ -1128,7 +1128,7 @@ function cn() {
     const p = +c[1], y = +c[2] - 1, C = +c[3];
     if (!c[4])
       return new Date(Date.UTC(p, y, C));
-    const I = +c[4], F = +c[5], P = +c[6];
+    const D = +c[4], F = +c[5], P = +c[6];
     if (c[7]) {
       for (h = c[7].slice(0, 3); h.length < 3; )
         h += "0";
@@ -1138,7 +1138,7 @@ function cn() {
       const le = +c[10], G = +(c[11] || 0);
       m = (le * 60 + G) * 6e4, c[9] === "-" && (m = -m);
     }
-    const z = new Date(Date.UTC(p, y, C, I, F, P, h));
+    const z = new Date(Date.UTC(p, y, C, D, F, P, h));
     return m && z.setTime(z.getTime() - m), z;
   }
   function a(l) {
@@ -1152,22 +1152,22 @@ function cn() {
     represent: a
   }), Rt;
 }
-var It, Ei;
+var Dt, Ei;
 function un() {
-  if (Ei) return It;
+  if (Ei) return Dt;
   Ei = 1;
   const t = j();
   function i(n) {
     return n === "<<" || n === null;
   }
-  return It = new t("tag:yaml.org,2002:merge", {
+  return Dt = new t("tag:yaml.org,2002:merge", {
     kind: "scalar",
     resolve: i
-  }), It;
+  }), Dt;
 }
-var Dt, Ti;
+var It, Ti;
 function dn() {
-  if (Ti) return Dt;
+  if (Ti) return It;
   Ti = 1;
   const t = j(), i = `ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=
 \r`;
@@ -1188,8 +1188,8 @@ function dn() {
     const h = l.replace(/[\r\n=]/g, ""), m = h.length, c = i;
     let p = 0;
     const y = [];
-    for (let I = 0; I < m; I++)
-      I % 4 === 0 && I && (y.push(p >> 16 & 255), y.push(p >> 8 & 255), y.push(p & 255)), p = p << 6 | c.indexOf(h.charAt(I));
+    for (let D = 0; D < m; D++)
+      D % 4 === 0 && D && (y.push(p >> 16 & 255), y.push(p >> 8 & 255), y.push(p & 255)), p = p << 6 | c.indexOf(h.charAt(D));
     const C = m % 4 * 6;
     return C === 0 ? (y.push(p >> 16 & 255), y.push(p >> 8 & 255), y.push(p & 255)) : C === 18 ? (y.push(p >> 10 & 255), y.push(p >> 2 & 255)) : C === 12 && y.push(p >> 4 & 255), new Uint8Array(y);
   }
@@ -1204,13 +1204,13 @@ function dn() {
   function a(l) {
     return Object.prototype.toString.call(l) === "[object Uint8Array]";
   }
-  return Dt = new t("tag:yaml.org,2002:binary", {
+  return It = new t("tag:yaml.org,2002:binary", {
     kind: "scalar",
     resolve: n,
     construct: s,
     predicate: a,
     represent: o
-  }), Dt;
+  }), It;
 }
 var Lt, Oi;
 function hn() {
@@ -1297,9 +1297,9 @@ function fn() {
     construct: s
   }), Ft;
 }
-var Pt, Ii;
+var Pt, Di;
 function Xt() {
-  return Ii || (Ii = 1, Pt = ln().extend({
+  return Di || (Di = 1, Pt = ln().extend({
     implicit: [
       cn(),
       un()
@@ -1312,11 +1312,11 @@ function Xt() {
     ]
   })), Pt;
 }
-var Di;
+var Ii;
 function Xn() {
-  if (Di) return Xe;
-  Di = 1;
-  const t = Pe(), i = qe(), n = Qn(), s = Xt(), o = Object.prototype.hasOwnProperty, a = 1, l = 2, h = 3, m = 4, c = 1, p = 2, y = 3, C = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x84\x86-\x9F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/, I = /[\x85\u2028\u2029]/, F = /[,\[\]{}]/, P = /^(?:!|!!|![0-9A-Za-z-]+!)$/, z = /^(?:!|[^,\[\]{}])(?:%[0-9a-f]{2}|[0-9a-z\-#;/?:@&=+$,_.!~*'()\[\]])*$/i;
+  if (Ii) return Xe;
+  Ii = 1;
+  const t = Pe(), i = qe(), n = Qn(), s = Xt(), o = Object.prototype.hasOwnProperty, a = 1, l = 2, h = 3, m = 4, c = 1, p = 2, y = 3, C = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x84\x86-\x9F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/, D = /[\x85\u2028\u2029]/, F = /[,\[\]{}]/, P = /^(?:!|!!|![0-9A-Za-z-]+!)$/, z = /^(?:!|[^,\[\]{}])(?:%[0-9a-f]{2}|[0-9a-z\-#;/?:@&=+$,_.!~*'()\[\]])*$/i;
   function le(e) {
     return Object.prototype.toString.call(e);
   }
@@ -1883,7 +1883,7 @@ function Xn() {
       }
       x !== 0 && ge(e), o.call(ze, A) ? ze[A](e, A, r) : fe(e, 'unknown document directive "' + A + '"');
     }
-    if (H(e, !0, -1), e.lineIndent === 0 && e.input.charCodeAt(e.position) === 45 && e.input.charCodeAt(e.position + 1) === 45 && e.input.charCodeAt(e.position + 2) === 45 ? (e.position += 3, H(e, !0, -1)) : g && T(e, "directives end mark is expected"), ie(e, e.lineIndent - 1, m, !1, !0), H(e, !0, -1), e.checkLineBreaks && I.test(e.input.slice(u, e.position)) && fe(e, "non-ASCII line breaks are interpreted as content"), e.documents.push(e.result), e.position === e.lineStart && ye(e)) {
+    if (H(e, !0, -1), e.lineIndent === 0 && e.input.charCodeAt(e.position) === 45 && e.input.charCodeAt(e.position + 1) === 45 && e.input.charCodeAt(e.position + 2) === 45 ? (e.position += 3, H(e, !0, -1)) : g && T(e, "directives end mark is expected"), ie(e, e.lineIndent - 1, m, !1, !0), H(e, !0, -1), e.checkLineBreaks && D.test(e.input.slice(u, e.position)) && fe(e, "non-ASCII line breaks are interpreted as content"), e.documents.push(e.result), e.position === e.lineStart && ye(e)) {
       e.input.charCodeAt(e.position) === 46 && (e.position += 3, H(e, !0, -1));
       return;
     }
@@ -1921,7 +1921,7 @@ var qt = {}, Li;
 function er() {
   if (Li) return qt;
   Li = 1;
-  const t = Pe(), i = qe(), n = Xt(), s = Object.prototype.toString, o = Object.prototype.hasOwnProperty, a = 65279, l = 9, h = 10, m = 13, c = 32, p = 33, y = 34, C = 35, I = 37, F = 38, P = 39, z = 42, le = 44, G = 45, J = 58, B = 61, re = 62, lt = 63, ct = 64, Ue = 91, _e = 93, ut = 96, $e = 123, He = 124, Ae = 125, Y = {};
+  const t = Pe(), i = qe(), n = Xt(), s = Object.prototype.toString, o = Object.prototype.hasOwnProperty, a = 65279, l = 9, h = 10, m = 13, c = 32, p = 33, y = 34, C = 35, D = 37, F = 38, P = 39, z = 42, le = 44, G = 45, J = 58, B = 61, re = 62, lt = 63, ct = 64, Ue = 91, _e = 93, ut = 96, $e = 123, He = 124, Ae = 125, Y = {};
   Y[0] = "\\0", Y[7] = "\\a", Y[8] = "\\b", Y[9] = "\\t", Y[10] = "\\n", Y[11] = "\\v", Y[12] = "\\f", Y[13] = "\\r", Y[27] = "\\e", Y[34] = '\\"', Y[92] = "\\\\", Y[133] = "\\N", Y[160] = "\\_", Y[8232] = "\\L", Y[8233] = "\\P";
   const Ye = [
     "y",
@@ -2020,7 +2020,7 @@ function er() {
     // “-” | “?” | “:” | “,” | “[” | “]” | “{” | “}”
     r !== G && r !== lt && r !== J && r !== le && r !== Ue && r !== _e && r !== $e && r !== Ae && // | “#” | “&” | “*” | “!” | “|” | “=” | “>” | “'” | “"”
     r !== C && r !== F && r !== z && r !== p && r !== He && r !== B && r !== re && r !== P && r !== y && // | “%” | “@” | “`”)
-    r !== I && r !== ct && r !== ut;
+    r !== D && r !== ct && r !== ut;
   }
   function ye(r) {
     return !W(r) && r !== J;
@@ -2314,8 +2314,8 @@ const nr = /* @__PURE__ */ Vn(ir), {
   dump: or,
   YAMLException: Mr,
   types: Rr,
-  safeLoad: Ir,
-  safeLoadAll: Dr,
+  safeLoad: Dr,
+  safeLoadAll: Ir,
   safeDump: Lr
 } = nr, de = (t) => or(t, { schema: mn, noRefs: !0, lineWidth: -1 });
 function Oe(t, i = !1) {
@@ -2468,15 +2468,15 @@ const ne = (t, i) => new Intl.DateTimeFormat(void 0, {
   let p = !1;
   const y = /* @__PURE__ */ new Map();
   for (const C of s) {
-    const I = new Date(C.execute_at);
+    const D = new Date(C.execute_at);
     let F;
     if (C.status === "executing") F = "Running";
     else if (C.status === "paused") F = "Paused";
-    else if (I.getTime() < i.getTime()) F = "Overdue";
+    else if (D.getTime() < i.getTime()) F = "Overdue";
     else if (!p)
       F = "Next", p = !0;
     else {
-      const z = Pi(I, o);
+      const z = Pi(D, o);
       F = z === a ? "Later today" : z === c ? "Tomorrow" : "Later";
     }
     const P = y.get(F);
@@ -2570,9 +2570,9 @@ const Ki = {
   "input_boolean.turn_on": "input_boolean.turn_off",
   "media_player.media_play": "media_player.media_pause"
 };
-let D = class extends Re {
+let I = class extends Re {
   constructor() {
-    super(...arguments), this.jobs = [], this.summary = { pending: 0, paused: 0, failed: 0 }, this.tab = "Active", this.creationKind = "later", this.scheduleMode = "delay", this.narrow = !1, this.visualActions = [], this.resolutionEntities = [], this.actionYaml = "", this.conditionMode = "visual", this.visualConditions = [], this.conditionsYaml = "", this.conditionFailure = "skip", this.overduePolicy = "", this.overdueGraceMinutes = "", this.validUntil = "", this.editTime = "", this.runForTarget = {}, this.runForStart = "light.turn_on", this.runForEnd = "light.turn_off", this.jobKey = "", this.previewDelay = 20, this.previewUnit = "minutes", this.saving = !1, this.draftId = 0, this.operations = /* @__PURE__ */ new Set(), this.quarantined = 0, this.refreshAgain = !1, this.waitingForSocket = !1, this.onDisconnected = () => {
+    super(...arguments), this.jobs = [], this.summary = { pending: 0, paused: 0, failed: 0 }, this.tab = "Active", this.creationKind = "later", this.scheduleMode = "delay", this.narrow = !1, this.visualActions = [], this.resolutionEntities = [], this.actionYaml = "", this.conditionMode = "visual", this.visualConditions = [], this.conditionsYaml = "", this.conditionFailure = "skip", this.overduePolicy = "", this.overdueGraceMinutes = "", this.validUntil = "", this.editTime = "", this.runForTarget = {}, this.runForStart = "light.turn_on", this.runForEnd = "light.turn_off", this.jobKey = "", this.previewDelay = 20, this.previewUnit = "minutes", this.saving = !1, this.draftId = 0, this.operations = /* @__PURE__ */ new Set(), this.quarantined = 0, this.storageHealthy = !0, this.refreshAgain = !1, this.waitingForSocket = !1, this.onDisconnected = () => {
       this.resetSession(), this.waitingForSocket = !0;
     }, this.onReady = () => {
       this.waitingForSocket && (this.waitingForSocket = !1, this.initialize(this.connectionGeneration));
@@ -2679,7 +2679,7 @@ let D = class extends Re {
     try {
       const i = await Kn(this.hass);
       if (t !== this.connectionGeneration) return;
-      this.jobs = i.jobs, this.quarantined = i.quarantined ?? 0, this.selected && (this.selected = i.jobs.find((n) => n.id === this.selected?.id)), this.recalculate();
+      this.jobs = i.jobs, this.quarantined = i.quarantined ?? 0, this.storageHealthy = i.storage_healthy ?? !0, this.selected && (this.selected = i.jobs.find((n) => n.id === this.selected?.id)), this.recalculate();
     } catch (i) {
       t === this.connectionGeneration && this.setError(i);
     } finally {
@@ -2706,6 +2706,10 @@ let D = class extends Re {
   applyPush(t) {
     if (t.event === "history_cleaned") {
       this.refresh();
+      return;
+    }
+    if (t.event === "storage_health" && t.storage_healthy !== void 0) {
+      this.storageHealthy = t.storage_healthy;
       return;
     }
     if (t.event === "queue_summary" && t.summary) {
@@ -3503,15 +3507,15 @@ let D = class extends Re {
     const n = this.editor?.job, s = t.currentTarget, o = new FormData(s);
     try {
       if (!this.editor?.job && this.creationKind === "run_for") {
-        const I = Number(o.get("delay_value")), F = String(o.get("delay_unit"));
-        if (!Number.isFinite(I) || I <= 0)
+        const D = Number(o.get("delay_value")), F = String(o.get("delay_unit"));
+        if (!Number.isFinite(D) || D <= 0)
           throw new V("Duration must be greater than zero");
         if (!this.runForStart || !this.runForEnd || !Object.values(this.runForTarget).some((P) => P?.length))
           throw new V("Choose a target, start action, and end action");
         this.saving = !0, await Gn(this.hass, {
           name: String(o.get("name")),
           description: String(o.get("description") ?? "") || void 0,
-          duration: { [F]: I },
+          duration: { [F]: D },
           start_action: this.runForStart,
           end_action: this.runForEnd,
           target: this.runForTarget,
@@ -3529,7 +3533,7 @@ let D = class extends Re {
         description: n && y === (n.description ?? "").replace(/\r\n?/g, `
 `) ? n.description ?? null : y || null,
         job_key: this.jobKey === n?.job_key ? n.job_key : this.jobKey.trim() || null,
-        tags: n && p === n.tags.join(", ").replace(/[\r\n]/g, "") ? n.tags : p.split(",").map((I) => I.trim()).filter(Boolean),
+        tags: n && p === n.tags.join(", ").replace(/[\r\n]/g, "") ? n.tags : p.split(",").map((D) => D.trim()).filter(Boolean),
         target_entities: this.resolutionEntities,
         sequence: a,
         conditions: l,
@@ -3539,26 +3543,26 @@ let D = class extends Re {
         valid_until: c
       };
       if (this.saving = !0, n) {
-        const I = { ...n, target_entities: zt(n) }, F = Object.fromEntries(
+        const D = { ...n, target_entities: zt(n) }, F = Object.fromEntries(
           Object.entries(C).filter(
-            ([P, z]) => JSON.stringify(I[P] ?? null) !== JSON.stringify(z)
+            ([P, z]) => JSON.stringify(D[P] ?? null) !== JSON.stringify(z)
           )
         );
         this.editTime !== ve(n.execute_at, this.timeZone) && (F.execute_at = this.localWallTimeToIso(this.editTime)), n.needs_review && !Object.keys(F).length && (F.name = n.name), Object.keys(F).length && await Jn(this.hass, { job_id: n.id, expected_revision: n.revision, ...F });
       } else {
-        let I;
+        let D;
         if (this.scheduleMode === "absolute") {
           const F = String(o.get("date")), P = String(o.get("time"));
-          I = { execute_at: this.localWallTimeToIso(`${F}T${P}`) };
+          D = { execute_at: this.localWallTimeToIso(`${F}T${P}`) };
         } else {
           const F = Number(o.get("delay_value")), P = String(o.get("delay_unit"));
           if (!Number.isFinite(F) || F <= 0)
             throw new V("Delay must be greater than zero");
-          I = { delay: { [P]: F } };
+          D = { delay: { [P]: F } };
         }
         await jn(this.hass, {
           ...C,
-          ...I,
+          ...D,
           conflict_mode: String(o.get("conflict_mode") ?? "keep_all")
         });
       }
@@ -3854,6 +3858,10 @@ let D = class extends Re {
             <ha-icon icon="mdi:format-list-bulleted"></ha-icon>
           </button>
         </nav>
+        ${this.storageHealthy ? O : k`<p class="review" role="alert">
+              Deferred Actions can’t confirm storage writes. New runs are paused until storage recovers.
+              Check Home Assistant Repairs.
+            </p>`}
         ${this.quarantined ? k`<p class="review" role="status">
               ${this.quarantined} saved records need review. Check Home Assistant Repairs before restoring a
               backup.
@@ -3906,7 +3914,7 @@ let D = class extends Re {
     </ha-card>`;
   }
 };
-D.styles = xn`
+I.styles = xn`
     .heading {
       display: flex;
       align-items: center;
@@ -4804,121 +4812,124 @@ D.styles = xn`
   `;
 L([
   Qt({ attribute: !1 })
-], D.prototype, "hass", 2);
+], I.prototype, "hass", 2);
 L([
   N()
-], D.prototype, "jobs", 2);
+], I.prototype, "jobs", 2);
 L([
   N()
-], D.prototype, "summary", 2);
+], I.prototype, "summary", 2);
 L([
   N()
-], D.prototype, "tab", 2);
+], I.prototype, "tab", 2);
 L([
   N()
-], D.prototype, "selected", 2);
+], I.prototype, "selected", 2);
 L([
   N()
-], D.prototype, "editor", 2);
+], I.prototype, "editor", 2);
 L([
   N()
-], D.prototype, "creationKind", 2);
+], I.prototype, "creationKind", 2);
 L([
   N()
-], D.prototype, "scheduleMode", 2);
+], I.prototype, "scheduleMode", 2);
 L([
   Qt({ type: Boolean })
-], D.prototype, "narrow", 2);
+], I.prototype, "narrow", 2);
 L([
   N()
-], D.prototype, "nativeReady", 2);
+], I.prototype, "nativeReady", 2);
 L([
   N()
-], D.prototype, "visualActions", 2);
+], I.prototype, "visualActions", 2);
 L([
   N()
-], D.prototype, "resolutionEntities", 2);
+], I.prototype, "resolutionEntities", 2);
 L([
   N()
-], D.prototype, "actionYaml", 2);
+], I.prototype, "actionYaml", 2);
 L([
   N()
-], D.prototype, "conditionMode", 2);
+], I.prototype, "conditionMode", 2);
 L([
   N()
-], D.prototype, "visualConditions", 2);
+], I.prototype, "visualConditions", 2);
 L([
   N()
-], D.prototype, "conditionsYaml", 2);
+], I.prototype, "conditionsYaml", 2);
 L([
   N()
-], D.prototype, "conditionFailure", 2);
+], I.prototype, "conditionFailure", 2);
 L([
   N()
-], D.prototype, "overduePolicy", 2);
+], I.prototype, "overduePolicy", 2);
 L([
   N()
-], D.prototype, "overdueGraceMinutes", 2);
+], I.prototype, "overdueGraceMinutes", 2);
 L([
   N()
-], D.prototype, "validUntil", 2);
+], I.prototype, "validUntil", 2);
 L([
   N()
-], D.prototype, "editTime", 2);
+], I.prototype, "editTime", 2);
 L([
   N()
-], D.prototype, "runForTarget", 2);
+], I.prototype, "runForTarget", 2);
 L([
   N()
-], D.prototype, "runForStart", 2);
+], I.prototype, "runForStart", 2);
 L([
   N()
-], D.prototype, "runForEnd", 2);
+], I.prototype, "runForEnd", 2);
 L([
   N()
-], D.prototype, "jobKey", 2);
+], I.prototype, "jobKey", 2);
 L([
   N()
-], D.prototype, "previewDelay", 2);
+], I.prototype, "previewDelay", 2);
 L([
   N()
-], D.prototype, "previewUnit", 2);
+], I.prototype, "previewUnit", 2);
 L([
   N()
-], D.prototype, "confirmAction", 2);
+], I.prototype, "confirmAction", 2);
 L([
   N()
-], D.prototype, "errorDetails", 2);
+], I.prototype, "errorDetails", 2);
 L([
   N()
-], D.prototype, "menuJobId", 2);
+], I.prototype, "menuJobId", 2);
 L([
   N()
-], D.prototype, "quickDialog", 2);
+], I.prototype, "quickDialog", 2);
 L([
   N()
-], D.prototype, "error", 2);
+], I.prototype, "error", 2);
 L([
   N()
-], D.prototype, "saving", 2);
+], I.prototype, "saving", 2);
 L([
   N()
-], D.prototype, "backgroundError", 2);
+], I.prototype, "backgroundError", 2);
 L([
   N()
-], D.prototype, "operations", 2);
+], I.prototype, "operations", 2);
 L([
   N()
-], D.prototype, "quarantined", 2);
+], I.prototype, "quarantined", 2);
 L([
   N()
-], D.prototype, "search", 2);
+], I.prototype, "storageHealthy", 2);
 L([
   N()
-], D.prototype, "tagFilter", 2);
-D = L([
+], I.prototype, "search", 2);
+L([
+  N()
+], I.prototype, "tagFilter", 2);
+I = L([
   Yn("deferred-actions-panel")
-], D);
+], I);
 export {
-  D as DeferredActionsPanel
+  I as DeferredActionsPanel
 };

@@ -145,6 +145,7 @@ class DeferredActionsManager:
         self._activated_at = utc_now()
         self._review_required = False
         self._retry_delay = 0
+        self._storage_issue = False
         self._retry_at = 0.0
         self._unpublished: dict[str, str] = {}
 
@@ -347,6 +348,18 @@ class DeferredActionsManager:
                 self._listeners.discard(listener)
                 _LOGGER.exception("Removed a failed Deferred Actions subscription")
 
+    @callback
+    def _storage_health_changed(self) -> None:
+        # Sensor state is derived from the queue. Read it only once any
+        # optimistic mutation has been rolled back by the calling operation.
+        if self._unloaded:
+            return
+        try:
+            async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+        except Exception:
+            _LOGGER.exception("Could not update Deferred Actions storage health")
+        self._push({"event": "storage_health", "storage_healthy": not self._retry_delay})
+
     async def _save_and_schedule_locked(self, *, retry: bool = False) -> None:
         """Serialize verified writes under the manager lock and pause on failure."""
         if self._retry_delay and not retry:
@@ -356,6 +369,8 @@ class DeferredActionsManager:
         except asyncio.CancelledError:
             # An executor write can outlive cancellation. Reconcile the caller's
             # rollback before allowing another claim or side effect.
+            if not self._retry_delay:
+                self.hass.loop.call_soon(self._storage_health_changed)
             self._retry_delay = 1
             self._retry_at = self.hass.loop.time() + 1
             self._async_reschedule_locked()
@@ -363,6 +378,9 @@ class DeferredActionsManager:
         except (StorageError, OSError):
             if self.hass.state is not CoreState.stopping:
                 if not self._retry_delay:
+                    self.hass.loop.call_soon(self._storage_health_changed)
+                if not self._storage_issue:
+                    self._storage_issue = True
                     _LOGGER.exception("Pausing Deferred Actions until storage recovers")
                     ir.async_create_issue(
                         self.hass,
@@ -381,6 +399,8 @@ class DeferredActionsManager:
             self._review_legacy_jobs()
         if self._retry_delay:
             self._retry_delay = 0
+            self._storage_issue = False
+            self._storage_health_changed()
             ir.async_delete_issue(self.hass, DOMAIN, "storage_unavailable")
             # Executed actions must never be attempted again to fix a failed
             # completion write. Only retry their snapshot and publication.
@@ -1292,7 +1312,11 @@ class DeferredActionsManager:
                 return {"job": self.async_get(**filters)}
             result = self.async_list(**filters)
             if panel:
-                result.update(snapshot_id=self._snapshot_id, quarantined=len(self.invalid_records))
+                result.update(
+                    snapshot_id=self._snapshot_id,
+                    quarantined=len(self.invalid_records),
+                    storage_healthy=not self._retry_delay,
+                )
             return result
 
     def async_get(self, **selector: Any) -> dict[str, Any]:

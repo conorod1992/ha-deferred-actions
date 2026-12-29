@@ -1,5 +1,6 @@
 """Exercise rollback and bounded recovery above both HA Store failure modes."""
 
+import asyncio
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -85,7 +86,7 @@ async def test_recover_completion_without_repeating_action(hass, entry, recorded
     assert len(recorded) == 1
 
 
-async def test_failed_cleanup_and_recovery_publish_nothing(hass, entry):
+async def test_failed_cleanup_and_recovery_publish_no_job_events(hass, entry):
     manager = entry.runtime_data.manager
     job = await manager.async_create(**CREATE, overdue_policy="skip")
     pending = manager.jobs[job["id"]]
@@ -107,3 +108,49 @@ async def test_failed_cleanup_and_recovery_publish_nothing(hass, entry):
     assert not events
     await manager._async_retry_storage(utc_now())
     assert await manager.async_cleanup_history() == {"deleted_count": 1}
+
+
+async def test_storage_health_reaches_live_sensor_and_panel_after_rollback(hass, entry, recorded):
+    manager = entry.runtime_data.manager
+    pushes = []
+    manager.async_subscribe(pushes.append)
+
+    def sensor():
+        return next(
+            state
+            for state in hass.states.async_all("sensor")
+            if "storage_healthy" in state.attributes
+        )
+
+    assert sensor().state == "0" and sensor().attributes["storage_healthy"]
+    with patch.object(manager._storage._store, "async_save", side_effect=OSError("read only")):
+        with pytest.raises(StorageError):
+            await manager.async_create(**CREATE)
+        await hass.async_block_till_done()
+        assert sensor().state == "0" and not sensor().attributes["storage_healthy"]
+        assert not (await manager.async_read("list", panel=True))["storage_healthy"]
+        await manager._async_retry_storage(utc_now())
+        assert pushes == [{"event": "storage_health", "storage_healthy": False}]
+    await manager._async_retry_storage(utc_now())
+    await hass.async_block_till_done()
+    assert sensor().state == "0" and sensor().attributes["storage_healthy"]
+    assert (await manager.async_read("list", panel=True))["storage_healthy"]
+    assert pushes[-1] == {"event": "storage_health", "storage_healthy": True}
+    assert not recorded
+
+
+async def test_io_failure_after_cancelled_write_still_creates_a_repair(hass, entry, recorded):
+    manager = entry.runtime_data.manager
+    store = manager._storage._store
+    with (
+        patch.object(store, "async_save", side_effect=asyncio.CancelledError),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await manager.async_create(**CREATE)
+    assert not manager.jobs
+    with patch.object(store, "async_save", side_effect=OSError("still read only")):
+        await manager._async_retry_storage(utc_now())
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "storage_unavailable")
+    await manager._async_retry_storage(utc_now())
+    assert not ir.async_get(hass).async_get_issue(DOMAIN, "storage_unavailable")
+    assert not recorded

@@ -86,12 +86,14 @@ export interface QueueSummary {
 export interface ListResponse {
   snapshot_id?: string;
   quarantined?: number;
+  storage_healthy?: boolean;
   count: number;
   jobs: DeferredJob[];
   more: boolean;
 }
 export interface PushEvent {
   event: string;
+  storage_healthy?: boolean;
   job?: DeferredJob;
   job_id?: string;
   summary?: QueueSummary;

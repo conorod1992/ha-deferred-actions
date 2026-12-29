@@ -79,6 +79,7 @@ export class DeferredActionsPanel extends LitElement {
   private draftId = 0;
   @state() private operations = new Set<string>();
   @state() private quarantined = 0;
+  @state() private storageHealthy = true;
   private trackedConnection?: HomeAssistant["connection"];
   private refreshAgain = false;
   private retryPanel?: ReturnType<typeof setTimeout>;
@@ -276,6 +277,7 @@ export class DeferredActionsPanel extends LitElement {
       if (generation !== this.connectionGeneration) return;
       this.jobs = result.jobs;
       this.quarantined = result.quarantined ?? 0;
+      this.storageHealthy = result.storage_healthy ?? true;
       if (this.selected) this.selected = result.jobs.find((job) => job.id === this.selected?.id);
       this.recalculate();
     } catch (error) {
@@ -308,6 +310,10 @@ export class DeferredActionsPanel extends LitElement {
   private applyPush(event: PushEvent): void {
     if (event.event === "history_cleaned") {
       void this.refresh();
+      return;
+    }
+    if (event.event === "storage_health" && event.storage_healthy !== undefined) {
+      this.storageHealthy = event.storage_healthy;
       return;
     }
     if (event.event === "queue_summary" && event.summary) {
@@ -1806,6 +1812,12 @@ export class DeferredActionsPanel extends LitElement {
             <ha-icon icon="mdi:format-list-bulleted"></ha-icon>
           </button>
         </nav>
+        ${!this.storageHealthy
+          ? html`<p class="review" role="alert">
+              Deferred Actions can’t confirm storage writes. New runs are paused until storage recovers.
+              Check Home Assistant Repairs.
+            </p>`
+          : nothing}
         ${this.quarantined
           ? html`<p class="review" role="status">
               ${this.quarantined} saved records need review. Check Home Assistant Repairs before restoring a
