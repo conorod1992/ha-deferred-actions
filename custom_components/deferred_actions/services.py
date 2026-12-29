@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 import voluptuous as vol
@@ -396,7 +397,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             hass.services.async_register(
                 DOMAIN,
                 name,
-                lambda call, _hass=hass: _async_handle_service(_hass, call),
+                partial(_async_handle_service, hass),
                 schema=SERVICE_SCHEMAS[name],
                 supports_response=SupportsResponse.OPTIONAL,
             )
