@@ -3,7 +3,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { createJob, listJobs, operateJob, runFor, subscribeJobs, updateJob } from "./api";
 import { fromYaml, presentError, toYaml, UserFacingError, type EditorList, type VisualTarget } from "./editor-model";
 import { fallbackTarget, loadEditors, nativeEditor } from "./native-editors";
-import { buildJobPreview, effectiveOverdueLabel, groupActiveJobs, historyOutcome, isHistoryStatus, localDate, matchesJobSearch, relativeTime, resolutionHints, snoozePresets } from "./format";
+import { compareJobs, buildJobPreview, effectiveOverdueLabel, groupActiveJobs, historyOutcome, isHistoryStatus, localDate, matchesJobSearch, relativeTime, resolutionHints, snoozePresets } from "./format";
 import { isoToLocalInput, localInputToIso } from "./timezone";
 import type { DeferredJob, HomeAssistant, PushEvent, QueueSummary } from "./types";
 
@@ -54,7 +54,15 @@ export class DeferredActionsPanel extends LitElement {
   @state() private menuJobId?: string;
   @state() private quickDialog?: QuickDialog;
   @state() private error?: string;
-  @state() private busy = false;
+  @state() private saving = false;
+  @state() private operations = new Set<string>();
+  @state() private quarantined = 0;
+  private trackedConnection?: HomeAssistant["connection"];
+  private refreshAgain = false;
+  private readonly onReady = () => {
+    const generation = this.connectionGeneration;
+    queueMicrotask(() => { if (generation === this.connectionGeneration) this.bindConnection(); });
+  };
   @state() private search = "";
   @state() private tagFilter = "";
   private unsubscribe?: () => void;
@@ -66,15 +74,12 @@ export class DeferredActionsPanel extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
-    const generation = ++this.connectionGeneration;
     this.clock = window.setInterval(() => this.requestUpdate(), 1000);
-    if (this.hasUpdated) void this.initialize(generation);
+    if (this.hasUpdated) this.bindConnection();
   }
 
   disconnectedCallback(): void {
-    this.connectionGeneration += 1;
-    this.unsubscribe?.();
-    this.unsubscribe = undefined;
+    this.detachConnection();
     if (this.clock) window.clearInterval(this.clock);
     this.clock = undefined;
     window.clearTimeout(this.editorTimer);
@@ -82,7 +87,7 @@ export class DeferredActionsPanel extends LitElement {
   }
 
   protected firstUpdated(): void {
-    void this.initialize(this.connectionGeneration);
+    this.bindConnection();
     void this.prepareEditors();
   }
 
@@ -101,6 +106,7 @@ export class DeferredActionsPanel extends LitElement {
   }
 
   protected updated(changed: Map<PropertyKey, unknown>) {
+    if (changed.has("hass") && this.trackedConnection !== this.hass?.connection) this.bindConnection();
     if (!["editor", "creationKind", "conditionMode", "nativeReady"].some(key => changed.has(key))) return;
     window.clearTimeout(this.editorTimer);
     if (!this.editor || !this.nativeReady) return;
@@ -117,33 +123,69 @@ export class DeferredActionsPanel extends LitElement {
     }, 10000);
   }
 
+  private detachConnection(): void {
+    this.connectionGeneration += 1;
+    this.trackedConnection?.removeEventListener?.("ready", this.onReady);
+    this.trackedConnection = undefined;
+    if (this.unsubscribe) void Promise.resolve(this.unsubscribe()).catch(() => undefined);
+    this.unsubscribe = undefined;
+    this.refreshing = false;
+    this.refreshAgain = false;
+    this.bufferedPush = [];
+  }
+
+  private bindConnection(): void {
+    this.detachConnection();
+    if (!this.isConnected || !this.hass?.connection) return;
+    this.trackedConnection = this.hass.connection;
+    this.trackedConnection.addEventListener?.("ready", this.onReady);
+    void this.initialize(this.connectionGeneration);
+  }
+
   private async initialize(generation: number): Promise<void> {
-    if (!this.isConnected || this.unsubscribe) return;
+    this.refreshing = true;
     try {
-      const unsubscribe = await subscribeJobs(this.hass, (event) => this.handlePush(event));
-      if (!this.isConnected || generation !== this.connectionGeneration) {
-        unsubscribe();
+      const unsubscribe = await subscribeJobs(this.hass, event => {
+        if (generation === this.connectionGeneration) this.handlePush(event);
+      });
+      if (generation !== this.connectionGeneration) {
+        await unsubscribe();
         return;
       }
       this.unsubscribe = unsubscribe;
     } catch (error) {
-      if (this.isConnected && generation === this.connectionGeneration) this.setError(error);
+      if (generation === this.connectionGeneration) this.setError(error);
     }
-    if (this.isConnected && generation === this.connectionGeneration) await this.refresh();
+    if (generation !== this.connectionGeneration) return;
+    this.refreshing = false;
+    await this.refresh();
   }
 
   private async refresh(): Promise<void> {
-    if (this.refreshing) return;
+    if (this.refreshing) {
+      this.refreshAgain = true;
+      return;
+    }
     this.refreshing = true;
+    const generation = this.connectionGeneration;
     try {
       const result = await listJobs(this.hass);
+      if (generation !== this.connectionGeneration) return;
       this.jobs = result.jobs;
+      this.quarantined = result.quarantined ?? 0;
+      if (this.selected) this.selected = result.jobs.find(job => job.id === this.selected?.id);
       this.recalculate();
-    } catch (error) { this.setError(error); }
-    finally {
-      this.refreshing = false;
-      const buffered = this.bufferedPush.splice(0);
-      buffered.forEach((event) => this.applyPush(event));
+    } catch (error) {
+      if (generation === this.connectionGeneration) this.setError(error);
+    } finally {
+      if (generation === this.connectionGeneration) {
+        this.refreshing = false;
+        const buffered = this.bufferedPush.splice(0);
+        const again = this.refreshAgain || buffered.some(event => event.event === "history_cleaned");
+        this.refreshAgain = false;
+        for (const event of buffered) if (event.event !== "history_cleaned") this.applyPush(event);
+        if (again) void this.refresh();
+      }
     }
   }
 
@@ -164,9 +206,13 @@ export class DeferredActionsPanel extends LitElement {
       this.summary = event.summary;
       return;
     }
-    if (event.event === "job_deleted" && event.job_id) this.jobs = this.jobs.filter((job) => job.id !== event.job_id);
+    if (event.event === "job_deleted" && event.job_id) {
+      this.jobs = this.jobs.filter(job => job.id !== event.job_id);
+      if (this.selected?.id === event.job_id) this.selected = undefined;
+    }
     else if (event.job) {
       const index = this.jobs.findIndex((job) => job.id === event.job?.id);
+      if (index >= 0 && this.jobs[index]!.revision > event.job.revision) return;
       this.jobs = index < 0 ? [...this.jobs, event.job] : this.jobs.map((job) => job.id === event.job?.id ? event.job! : job);
       if (this.selected?.id === event.job.id) this.selected = event.job;
     }
@@ -192,14 +238,14 @@ export class DeferredActionsPanel extends LitElement {
       || (this.tab === "History" && isHistoryStatus(job.status)))
       .filter((job) => matchesJobSearch(job, this.search))
       .filter((job) => !this.tagFilter || job.tags.includes(this.tagFilter))
-      .sort((a, b) => a.execute_at.localeCompare(b.execute_at));
+      .sort(compareJobs);
   }
 
   private get timeZone(): string { return this.hass?.config?.time_zone ?? "UTC"; }
 
   private async operate(operation: string, job: DeferredJob, data: Record<string, unknown> = {}): Promise<void> {
     this.menuJobId = undefined;
-    if (["cancel", "delete", "execute_now"].includes(operation)) {
+    if (["cancel", "delete", "execute_now", "stop"].includes(operation)) {
       this.confirmAction = { operation, job };
       return;
     }
@@ -207,14 +253,20 @@ export class DeferredActionsPanel extends LitElement {
   }
 
   private async performOperation(operation: string, job: DeferredJob, data: Record<string, unknown> = {}): Promise<void> {
-    this.busy = true;
+    const key = operation + "/" + job.id;
+    if (this.operations.has(key)) return;
+    this.operations = new Set(this.operations).add(key);
     this.error = undefined;
     this.errorDetails = undefined;
     try {
       await operateJob(this.hass, operation, job.id, { ...data, expected_revision: job.revision });
       if (operation === "delete") this.selected = undefined;
     } catch (error) { this.setError(error); }
-    finally { this.busy = false; }
+    finally {
+      const active = new Set(this.operations);
+      active.delete(key);
+      this.operations = active;
+    }
   }
 
   private setError(error: unknown): void {
@@ -256,6 +308,7 @@ export class DeferredActionsPanel extends LitElement {
   }
 
   private primaryOperation(job: DeferredJob): { label: string; icon: string; operation: string } | undefined {
+    if (job.status === "executing") return { label: "Stop", icon: "mdi:stop", operation: "stop" };
     if (job.status === "pending") return { label: "Pause", icon: "mdi:pause", operation: "pause" };
     if (job.status === "paused") return { label: "Resume", icon: "mdi:play", operation: "resume" };
     if (["failed", "missed"].includes(job.status)) return { label: "Run now", icon: "mdi:play", operation: "execute_now" };
@@ -278,19 +331,30 @@ export class DeferredActionsPanel extends LitElement {
     </div>`;
   }
 
+  private renderTime(job: DeferredJob) {
+    if (job.status === "pending") return html`${localDate(job.execute_at, this.timeZone)} · ${relativeTime(job.execute_at)}`;
+    if (isHistoryStatus(job.status)) {
+      const timestamp = job.completed_at || job.modified_at;
+      return html`${job.completed_at ? "Finished" : "Last updated"} ${localDate(timestamp, this.timeZone)}`;
+    }
+    return html`Scheduled for ${localDate(job.execute_at, this.timeZone)}`;
+  }
+
   private renderJob(job: DeferredJob) {
     const primary = this.primaryOperation(job);
     return html`<article class="job" @click=${() => { this.selected = job; }}>
       <div class="job-icon"><ha-icon icon=${job.status === "failed" ? "mdi:alert-circle-outline" : "mdi:clock-outline"}></ha-icon></div>
       <div class="job-body">
         <div class="job-head"><h3>${job.name}</h3>${job.status !== "pending" ? html`<span class="status ${job.status}">${job.status}</span>` : nothing}</div>
-        <div class="time">${localDate(job.execute_at, this.timeZone)} · ${relativeTime(job.execute_at)}</div>
+        <div class="time">${this.renderTime(job)}</div>
+        ${job.needs_review && ["pending","paused"].includes(job.status) ? html`<p class="review">Review the actions and save to confirm who should run them.</p>` : nothing}
+        ${job.waiting_for_targets ? html`<p>Waiting for targets to become available</p>` : nothing}
         <p>${job.action_summary}</p>
         ${isHistoryStatus(job.status) || job.status === "failed" ? html`<p class="compact outcome">${historyOutcome(job)}</p>` : job.terminal_reason ? html`<p class="compact">${job.terminal_reason}</p>` : nothing}
         ${job.last_error ? html`<div class="error compact">${job.last_error}</div>` : nothing}
       </div>
       <div class="row-actions" @click=${(event: Event) => event.stopPropagation()}>
-        ${primary ? html`<button class="quiet" @click=${() => primary.operation === "duplicate" ? this.quickDialog = { job, kind: "duplicate" } : this.operate(primary.operation, job)}><ha-icon icon=${primary.icon}></ha-icon>${primary.label}</button>` : nothing}
+        ${primary ? html`<button class="quiet" ?disabled=${this.operations.has(primary.operation + "/" + job.id)} @click=${() => primary.operation === "duplicate" ? this.quickDialog = { job, kind: "duplicate" } : this.operate(primary.operation, job)}><ha-icon icon=${primary.icon}></ha-icon>${primary.label}</button>` : nothing}
         <div class="menu-wrap"><button class="icon" title="More actions" @click=${() => { this.menuJobId = this.menuJobId === job.id ? undefined : job.id; }}><ha-icon icon="mdi:dots-vertical"></ha-icon></button>${this.renderMenu(job)}</div>
       </div>
     </article>`;
@@ -299,7 +363,7 @@ export class DeferredActionsPanel extends LitElement {
   private renderDetails(job: DeferredJob) {
     return html`<div class="overlay" @click=${() => { this.selected = undefined; }}><section class="dialog wide" @click=${(e: Event) => e.stopPropagation()}>
       <header><div><h2>${job.name}</h2><span class="status ${job.status}">${job.status}</span></div><button class="icon" title="Close" @click=${() => { this.selected = undefined; }}><ha-icon icon="mdi:close"></ha-icon></button></header>
-      <section class="detail-summary"><div><span>Scheduled</span><strong>${localDate(job.execute_at, this.timeZone)}</strong><small>${relativeTime(job.execute_at)}</small></div><div><span>Outcome / action</span><strong>${isHistoryStatus(job.status) || job.status === "failed" ? historyOutcome(job) : job.action_summary}</strong></div></section>
+      <section class="detail-summary"><div><span>Scheduled</span><strong>${localDate(job.execute_at, this.timeZone)}</strong><small>${job.status === "pending" ? relativeTime(job.execute_at) : isHistoryStatus(job.status) ? this.renderTime(job) : ""}</small></div><div><span>Outcome / action</span><strong>${isHistoryStatus(job.status) || job.status === "failed" ? historyOutcome(job) : job.action_summary}</strong></div></section>
       ${!this.editor && !this.quickDialog && !this.confirmAction ? this.renderError() : nothing}
       <section class="preview"><ha-icon icon="mdi:eye-outline"></ha-icon><div><strong>What will happen</strong><span>${buildJobPreview({ sequence: job.sequence, when: `At ${localDate(job.execute_at, this.timeZone)}`, hasConditions: job.has_conditions, conditionFailure: job.condition_failure, overdue: effectiveOverdueLabel(job), validUntil: job.valid_until ? localDate(job.valid_until, this.timeZone) : undefined })}</span></div></section>
       ${job.description ? html`<p>${job.description}</p>` : nothing}
@@ -375,7 +439,7 @@ export class DeferredActionsPanel extends LitElement {
           </div>` : nothing}
         </div></details>
       </div>
-      <footer class="editor-footer"><div class="editor-footer-preview"><ha-icon icon="mdi:eye-outline"></ha-icon><div><strong>Summary</strong><span>${this.editorPreview(job)}</span></div></div><div class="footer-actions"><button type="button" @click=${() => { this.editor = undefined; }}>Cancel</button><button class="primary" ?disabled=${this.busy}>${job ? "Save" : "Create"}</button></div></footer>
+      <footer class="editor-footer"><div class="editor-footer-preview"><ha-icon icon="mdi:eye-outline"></ha-icon><div><strong>Summary</strong><span>${this.editorPreview(job)}</span></div></div><div class="footer-actions"><button type="button" @click=${() => { this.editor = undefined; }}>Cancel</button><button class="primary" ?disabled=${this.saving}>${job ? "Save" : "Create"}</button></div></footer>
     </form></div>`;
   }
 
@@ -466,7 +530,7 @@ export class DeferredActionsPanel extends LitElement {
         const unit = String(form.get("delay_unit"));
         if (!Number.isFinite(value) || value <= 0) throw new UserFacingError("Duration must be greater than zero");
         if (!this.runForStart || !this.runForEnd || !Object.values(this.runForTarget).some((ids) => ids?.length)) throw new UserFacingError("Choose a target, start action, and end action");
-        this.busy = true;
+        this.saving = true;
         await runFor(this.hass, {
           name: String(form.get("name")), description: String(form.get("description") ?? "") || undefined,
           duration: { [unit]: value },
@@ -498,7 +562,7 @@ export class DeferredActionsPanel extends LitElement {
         overdue_grace: grace === originalGrace ? job?.overdue_grace ?? null : grace ? { minutes: Number(grace) } : null,
         valid_until: cutoff,
       };
-      this.busy = true;
+      this.saving = true;
       if (job) {
         const previous: Record<string, unknown> = { ...job, target_entities: resolutionHints(job) };
         const changes: Record<string, unknown> = Object.fromEntries(
@@ -528,7 +592,7 @@ export class DeferredActionsPanel extends LitElement {
       }
       this.editor = undefined;
     } catch (error) { this.setError(error); }
-    finally { this.busy = false; }
+    finally { this.saving = false; }
   }
 
   private switchActionMode(): void {
@@ -614,7 +678,7 @@ export class DeferredActionsPanel extends LitElement {
     return html`<div class="overlay"><form class="dialog small" @submit=${(event: SubmitEvent) => this.submitQuickDialog(event)}><header><h2>${labels[dialog.kind]}</h2><button type="button" class="icon" @click=${() => { this.quickDialog = undefined; }}><ha-icon icon="mdi:close"></ha-icon></button></header>
       ${this.renderError()}
       ${dialog.kind === "reschedule" ? html`<small>${this.timeZone}</small><div class="two"><label>Date<input name="date" type="date" .value=${date} required></label><label>Time<input name="time" type="time" .value=${time} required></label></div>` : html`<label>${dialog.kind === "extend" ? "Minutes to add (negative reduces time)" : dialog.kind === "snooze" ? "Minutes to snooze" : "Run the copy in how many minutes?"}<input name="minutes" type="number" min=${dialog.kind === "extend" ? nothing : "1"} .value=${dialog.kind === "extend" ? "15" : "20"} required></label>`}
-      <footer><button type="button" @click=${() => { this.quickDialog = undefined; }}>Cancel</button><button class="primary">${dialog.kind === "duplicate" ? isHistoryStatus(dialog.job.status) ? "Schedule again" : "Duplicate" : "Apply"}</button></footer></form></div>`;
+      <footer><button type="button" @click=${() => { this.quickDialog = undefined; }}>Cancel</button><button class="primary" ?disabled=${this.operations.has(dialog.kind + "/" + dialog.job.id)}>${dialog.kind === "duplicate" ? isHistoryStatus(dialog.job.status) ? "Schedule again" : "Duplicate" : "Apply"}</button></footer></form></div>`;
   }
 
   private async submitQuickDialog(event: SubmitEvent): Promise<void> {
@@ -642,15 +706,16 @@ export class DeferredActionsPanel extends LitElement {
     if (!confirmation) return nothing;
     const isDelete = confirmation.operation === "delete";
     const isCancel = confirmation.operation === "cancel";
-    const title = isDelete ? "Delete this record permanently?" : isCancel ? "Cancel this deferred action?" : "Run this action now?";
-    const explanation = isDelete
+    const isStop = confirmation.operation === "stop";
+    const title = isStop ? "Stop this running action?" : isDelete ? "Delete this record permanently?" : isCancel ? "Cancel this deferred action?" : "Run this action now?";
+    const explanation = isStop ? "This stops the remaining steps. Earlier device changes will remain." : isDelete
       ? "This permanently removes the record and its history. This cannot be undone."
       : isCancel ? "The action will not run, but the cancelled record will remain in history." : "This bypasses the remaining delay. Conditions are checked again at run time; Run now does not bypass them.";
     return html`<div class="overlay" @click=${() => { this.confirmAction = undefined; }}><section class="dialog small confirmation" role="alertdialog" aria-modal="true" @click=${(event: Event) => event.stopPropagation()}>
       <header><h2>${title}</h2><button class="icon" title="Close" @click=${() => { this.confirmAction = undefined; }}><ha-icon icon="mdi:close"></ha-icon></button></header>
       ${this.renderError()}
       <p><strong>${confirmation.job.name}</strong></p><p>${explanation}</p>
-      <footer><button @click=${() => { this.confirmAction = undefined; }}>Keep it</button><button class=${isDelete ? "danger" : isCancel ? "warning" : "primary"} ?disabled=${this.busy} @click=${async () => { const current = this.confirmAction; this.confirmAction = undefined; if (current) await this.performOperation(current.operation, current.job); }}>${isDelete ? "Delete permanently" : isCancel ? "Cancel action" : "Run now"}</button></footer>
+      <footer><button @click=${() => { this.confirmAction = undefined; }}>Keep it</button><button class=${isDelete ? "danger" : isCancel ? "warning" : "primary"} ?disabled=${this.operations.has(confirmation.operation + "/" + confirmation.job.id)} @click=${async () => { const current = this.confirmAction; this.confirmAction = undefined; if (current) await this.performOperation(current.operation, current.job); }}>${isStop ? "Stop" : isDelete ? "Delete permanently" : isCancel ? "Cancel action" : "Run now"}</button></footer>
     </section></div>`;
   }
 
@@ -672,6 +737,7 @@ export class DeferredActionsPanel extends LitElement {
       <header class="top"><h1>Deferred Actions</h1><div class="create-actions"><button @click=${() => this.openRunFor()}><ha-icon icon="mdi:timer-play-outline"></ha-icon>Run for a while</button><button class="primary" @click=${() => this.openEditor()}><ha-icon icon="mdi:clock-plus-outline"></ha-icon>Do something later</button></div></header>
       ${!this.editor && !this.quickDialog && !this.selected && !this.confirmAction ? this.renderError() : nothing}
       <nav>${(["Pending", "Paused", "Failed", "History"] as Tab[]).map((tab) => html`<button class=${this.tab === tab ? "active" : ""} @click=${() => { this.tab = tab; }}>${tab}<span>${tab === "Pending" ? this.summary.pending : tab === "Paused" ? this.summary.paused : tab === "Failed" ? this.summary.failed : ""}</span></button>`)}<button class=${this.tab === "All" ? "active" : ""} title="All actions" @click=${() => { this.tab = "All"; }}><ha-icon icon="mdi:format-list-bulleted"></ha-icon></button></nav>
+      ${this.quarantined ? html`<p class="review" role="status">${this.quarantined} saved records need review. Check Home Assistant Repairs before restoring a backup.</p>` : nothing}
       <section class="next"><ha-icon icon="mdi:clock-outline"></ha-icon><span>Next:</span><strong>${this.summary.next_job_name ?? "No pending actions"}</strong>${this.summary.next_execution_local ? html`<small>${localDate(this.summary.next_execution_local, this.timeZone)} · ${relativeTime(this.summary.next_execution_local)}</small>` : nothing}</section>
       <section class="queue-tools"><label><ha-icon icon="mdi:magnify"></ha-icon><input type="search" placeholder="Search name, key, tags, or targets" .value=${this.search} @input=${(event: InputEvent) => { this.search = (event.currentTarget as HTMLInputElement).value; }}></label><select aria-label="Filter by tag" .value=${this.tagFilter} @change=${(event: Event) => { this.tagFilter = (event.currentTarget as HTMLSelectElement).value; }}><option value="">All tags</option>${tags.map((tag) => html`<option value=${tag}>${tag}</option>`)}</select></section>
       <main>${visible.length ? html`${groups.map((group) => html`<section class="queue-group"><h2>${group.label}<span>${group.jobs.length}</span></h2>${group.jobs.map((job) => this.renderJob(job))}</section>`)}${inactive.length ? html`<section class="queue-group">${active.length ? html`<h2>${this.tab === "History" ? "History" : "Other"}<span>${inactive.length}</span></h2>` : nothing}${inactive.map((job) => this.renderJob(job))}</section>` : nothing}` : html`<div class="empty"><ha-icon icon="mdi:calendar-check"></ha-icon><p>No matching ${this.tab.toLowerCase()} deferred actions.</p></div>`}</main>
@@ -680,6 +746,7 @@ export class DeferredActionsPanel extends LitElement {
   }
 
   static styles = css`
+    .review {color: var(--warning-color); font-weight: 500}
     .dialog .banner {flex: 1 0 100%; max-height: 23vh; overflow: auto; overflow-wrap: anywhere; box-sizing: border-box}
     .dialog .banner code {white-space: pre-wrap}
     .dialog .editor-header {flex-wrap: wrap}

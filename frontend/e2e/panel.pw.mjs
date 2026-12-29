@@ -1,8 +1,11 @@
+import { readFile } from "node:fs/promises";
 import { test, expect, login, command } from "./fixtures.mjs";
 
 test("cold direct panel visit uses the production module", async ({ panel, page }) => {
   const assets = await page.evaluate(() => performance.getEntriesByType("resource").map(item => item.name));
-  expect(assets.some(url => url.includes("/deferred_actions_frontend/deferred-actions-panel.js"))).toBeTruthy();
+  const { version } = JSON.parse(await readFile(new URL("../../custom_components/deferred_actions/manifest.json", import.meta.url), "utf8"));
+  const asset = assets.find(url => url.includes("/deferred_actions_frontend/deferred-actions-panel.js"));
+  expect(new URL(asset).searchParams.get("v")).toBe(version);
   await panel.getByRole("button", { name: "Do something later" }).click();
   await expect(panel.getByRole("heading", { name: "Do something later" })).toBeVisible();
   expect(await command(page, "list")).toHaveProperty("jobs");

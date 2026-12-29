@@ -3,7 +3,22 @@ import type { DeferredJob, HomeAssistant, ListResponse, PushEvent } from "./type
 const command = <T>(hass: HomeAssistant, operation: string, data: Record<string, unknown> = {}): Promise<T> =>
   hass.callWS<T>({ type: `deferred_actions/${operation}`, data });
 
-export const listJobs = (hass: HomeAssistant): Promise<ListResponse> => command(hass, "list", { limit: null });
+export async function listJobs(hass: HomeAssistant): Promise<ListResponse> {
+  const page = (offset: number) => command<ListResponse>(hass, "list", { limit: 200, offset });
+  const first = await page(0);
+  if (!first.more) return first;
+  const jobs = [...first.jobs];
+  while (jobs.length < first.count) {
+    const next = await page(jobs.length);
+    // Offsets can shift during a mutation. Fall back once to a single
+    // locked snapshot instead of mixing revisions or retrying indefinitely.
+    if (!first.snapshot_id || next.snapshot_id !== first.snapshot_id || !next.jobs.length) {
+      return command(hass, "list", { limit: null });
+    }
+    jobs.push(...next.jobs);
+  }
+  return { ...first, jobs, more: false };
+}
 export const createJob = (hass: HomeAssistant, data: Record<string, unknown>): Promise<{ job: DeferredJob }> => command(hass, "create", data);
 export const runFor = (hass: HomeAssistant, data: Record<string, unknown>): Promise<unknown> =>
   hass.callService("deferred_actions", "run_for", data, undefined, true, true);

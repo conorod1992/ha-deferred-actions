@@ -364,6 +364,9 @@ async def async_dispatch(
     if {"attribution", "actor", "linkage", "restricted_user"} & data.keys():
         raise ValueError("Attribution is assigned by Home Assistant")
     if panel:
+        offset = data.pop("offset", 0) if operation == "list" else 0
+        if type(offset) is not int or offset < 0:
+            raise ValueError("Invalid snapshot offset")
         full_snapshot = operation == "list" and "limit" in data and data["limit"] is None
         if full_snapshot:
             del data["limit"]
@@ -373,6 +376,8 @@ async def async_dispatch(
             raise ValueError(str(err)) from err
         if full_snapshot:
             data["limit"] = None
+        if offset:
+            data["offset"] = offset
     origin = "frontend" if panel else "service"
     if operation == "create":
         label = data.pop("source", origin)
@@ -398,10 +403,8 @@ async def async_dispatch(
                 context=context,
             )
         }
-    if operation == "get":
-        return {"job": manager.async_get(**data)}
-    if operation == "list":
-        return manager.async_list(**data)
+    if operation in {"get", "list"}:
+        return await manager.async_read(operation, panel=panel, **data)
     if operation in {"cancel_all", "delete_history", "cleanup_history"}:
         return await getattr(manager, f"async_{operation}")(**data)
     if operation in {"update", "duplicate", "execute_now"}:

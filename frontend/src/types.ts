@@ -9,6 +9,8 @@ export interface HomeAssistant {
   callWS<T>(message: Record<string, unknown>): Promise<T>;
   callService<T = unknown>(domain: string, service: string, serviceData?: Record<string, unknown>, target?: Record<string, unknown>, notifyOnError?: boolean, returnResponse?: boolean): Promise<T>;
   connection: {
+    addEventListener?(event: "ready", callback: () => void): void;
+    removeEventListener?(event: "ready", callback: () => void): void;
     subscribeMessage<T>(callback: (event: T) => void, message: Record<string, unknown>): Promise<() => void>;
   };
 }
@@ -44,6 +46,7 @@ export interface DeferredJob {
   valid_until?: string;
   valid_until_local?: string;
   needs_review?: boolean;
+  waiting_for_targets?: boolean;
   attribution: Record<string, unknown>;
   linkage: Record<string, unknown>;
   last_error?: string;
@@ -59,5 +62,5 @@ export interface QueueSummary {
   next_execution_local?: string;
 }
 
-export interface ListResponse { count: number; jobs: DeferredJob[]; more: boolean }
+export interface ListResponse { snapshot_id?: string; quarantined?: number; count: number; jobs: DeferredJob[]; more: boolean }
 export interface PushEvent { event: string; job?: DeferredJob; job_id?: string; summary?: QueueSummary }

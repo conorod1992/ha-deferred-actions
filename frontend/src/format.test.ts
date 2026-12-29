@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildJobPreview, effectiveOverdueLabel, groupActiveJobs, historyOutcome, isHistoryStatus, matchesJobSearch, relativeTime, resolutionHints, sequenceSummary, snoozePresets } from "./format";
+import { compareJobs, buildJobPreview, effectiveOverdueLabel, groupActiveJobs, historyOutcome, isHistoryStatus, matchesJobSearch, relativeTime, resolutionHints, sequenceSummary, snoozePresets } from "./format";
 import type { DeferredJob } from "./types";
 
 describe("relativeTime", () => {
@@ -97,4 +97,20 @@ describe("whole-job preview", () => {
   it("describes Run For as start then end", () => {
     expect(buildJobPreview({ sequence: [], when: "Now", runFor: { start: "light.turn_on", end: "light.turn_off", duration: "15 minutes" } })).toBe("Now: Run light.turn_on, then light.turn_off after 15 minutes.");
   });
+});
+
+it("orders finished jobs by completion, modification and stable id", () => {
+  const job = {status:"completed", execute_at:"2025-01-01", modified_at:"2026-03-01"} as DeferredJob;
+  const rows = [
+    { ...job, id: "c", completed_at:"2026-01-01" },
+    { ...job, id: "b" },
+    { ...job, id: "a" },
+    { ...job, id: "d", completed_at:"2026-11-02" },
+  ];
+  expect(rows.sort(compareJobs).map(item => item.id)).toEqual(["d","a","b","c"]);
+});
+
+it("retains warnings and distinguishes Stop from a cancelled timer", () => {
+  expect(historyOutcome({status:"cancelled",terminal_reason:"Stopped by request"} as DeferredJob)).toBe("Stopped by request");
+  expect(historyOutcome({status:"completed",terminal_reason:"Partial targets"} as DeferredJob)).toBe("Partial targets");
 });

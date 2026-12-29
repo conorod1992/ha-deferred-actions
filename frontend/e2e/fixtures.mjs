@@ -8,8 +8,9 @@ import { test as base, expect } from "@playwright/test";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
-async function start(profile) {
+async function start(profile, restart = false) {
   const child = spawn(process.env.HA_PYTHON || "python", ["scripts/ha_harness.py", profile], {
+    env: { ...process.env, HA_RESTART_PROBE: restart ? "1" : "" },
     cwd: root, stdio: ["pipe", "ignore", "inherit", "pipe"],
   });
   const exit = once(child, "exit");
@@ -42,7 +43,7 @@ export const test = base.extend({
         restart: async () => {
           await instance.stop();
           instance = undefined;
-          instance = await start(profile);
+          instance = await start(profile, true);
         },
       });
     } finally {
@@ -52,6 +53,17 @@ export const test = base.extend({
   }, { scope: "worker", timeout: 120_000 }],
   panel: async ({ page, server }, use, testInfo) => {
     const failures = [];
+    // The restart test deliberately takes the browser offline. HA lazy-loads
+    // its own disconnect dialog at that point. Match its exact failed URL,
+    // keeping the console attachment and failing on any panel exception.
+    const unavailable = new Set();
+    const origin = server.current.url;
+    page.on("requestfailed", request => {
+      if (request.failure()?.errorText === "net::ERR_INTERNET_DISCONNECTED" &&
+          request.url().startsWith(origin + "/frontend_latest/")) {
+        unavailable.add("Failed to fetch dynamically imported module: " + request.url());
+      }
+    });
     page.on("websocket", socket => {
       const requests = new Map();
       socket.on("framesent", ({payload}) => {
@@ -82,7 +94,7 @@ export const test = base.extend({
     await expect(panel.locator("h1")).toHaveText("Deferred Actions", {timeout: 30_000});
     await use(panel);
     if (log.length) await testInfo.attach("console errors", { body: log.join("\n"), contentType: "text/plain" });
-    expect(failures, log.join("\n")).toEqual([]);
+    expect(failures.filter(message => !unavailable.has(message)), log.join("\n")).toEqual([]);
     expect(log.filter(text => /deferred.actions/i.test(text))).toEqual([]);
   },
 });

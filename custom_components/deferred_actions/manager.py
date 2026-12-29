@@ -119,6 +119,7 @@ class DeferredActionsManager:
         self.invalid_records: list[dict[str, Any]] = []
         self._storage = DeferredActionsStorage(hass)
         self._lock = asyncio.Lock()
+        self._snapshot_id = uuid4().hex
         self._cancel_next: Callable[[], None] | None = None
         self._listeners: set[Callable[[dict[str, Any]], None]] = set()
         self._execution_tasks: set[asyncio.Task[Any]] = set()
@@ -279,6 +280,7 @@ class DeferredActionsManager:
     def _event_data(self, job: DeferredJob) -> dict[str, Any]:
         data = {
             "job_id": job.id,
+            "revision": job.revision,
             "name": job.name,
             "status": job.status.value,
             "execute_at": job.execute_at.isoformat(),
@@ -296,16 +298,23 @@ class DeferredActionsManager:
         payload = {"event": event, **data}
         if job:
             payload["job"] = self._public(job)
-        for listener in tuple(self._listeners):
-            listener(payload)
+        self._push(payload)
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
         if job and event.startswith("job_"):
             self.hass.bus.async_fire(
                 EVENT_PREFIX + event.removeprefix("job_"), self._event_data(job)
             )
         summary_event = {"event": "queue_summary", "summary": self.summary()}
+        self._push(summary_event)
+
+    @callback
+    def _push(self, payload: dict[str, Any]) -> None:
         for listener in tuple(self._listeners):
-            listener(summary_event)
+            try:
+                listener(payload)
+            except Exception:
+                self._listeners.discard(listener)
+                _LOGGER.exception("Removed a failed Deferred Actions subscription")
 
     async def _save_and_schedule_locked(self, *, retry: bool = False) -> None:
         """Serialize verified writes under the manager lock and pause on failure."""
@@ -336,6 +345,7 @@ class DeferredActionsManager:
                 self._retry_at = self.hass.loop.time() + self._retry_delay
                 self._async_reschedule_locked()
             raise
+        self._snapshot_id = uuid4().hex
         if self._review_required:
             self._review_legacy_jobs()
         if self._retry_delay:
@@ -1253,6 +1263,16 @@ class DeferredActionsManager:
             )
         return matches[0]
 
+    async def async_read(self, operation: str, *, panel: bool, **filters: Any) -> dict[str, Any]:
+        """Do not publish an in-flight mutation that may still roll back."""
+        async with self._lock:
+            if operation == "get":
+                return {"job": self.async_get(**filters)}
+            result = self.async_list(**filters)
+            if panel:
+                result.update(snapshot_id=self._snapshot_id, quarantined=len(self.invalid_records))
+            return result
+
     def async_get(self, **selector: Any) -> dict[str, Any]:
         return self._public(self.resolve(**selector))
 
@@ -1270,6 +1290,7 @@ class DeferredActionsManager:
         target_entity: str | None = None,
         include_history: bool = True,
         limit: int | None = 100,
+        offset: int = 0,
         descending: bool = False,
     ) -> dict[str, Any]:
         jobs = list(self.jobs.values())
@@ -1302,15 +1323,15 @@ class DeferredActionsManager:
                 if target_entity in j.target_entities or target_entity in j.condition_entities
             ]
         jobs.sort(
-            key=lambda j: (j.status != JobStatus.PENDING, j.execute_at, j.created_at),
+            key=lambda j: (j.status != JobStatus.PENDING, j.execute_at, j.created_at, j.id),
             reverse=descending,
         )
         total = len(jobs)
-        selected = jobs if limit is None else jobs[:limit]
+        selected = jobs[offset:] if limit is None else jobs[offset : offset + limit]
         return {
             "count": total,
             "jobs": [self._public(j) for j in selected],
-            "more": False if limit is None else total > limit,
+            "more": offset + len(selected) < total,
         }
 
     async def async_update(

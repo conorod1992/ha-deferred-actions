@@ -49,10 +49,10 @@ export const matchesJobSearch = (job: DeferredJob, query: string): boolean => {
 };
 
 export const historyOutcome = (job: DeferredJob): string => {
-  if (job.status === "completed") return "Completed successfully";
-  if (job.status === "cancelled") return /replac/i.test(job.terminal_reason ?? "") ? "Replaced by another scheduled action" : "Cancelled before it ran";
-  if (job.status === "missed") return "Missed while Home Assistant was unavailable";
-  if (job.status === "skipped") return /condition/i.test(job.terminal_reason ?? "") ? "Skipped because conditions were not met" : "Skipped by its overdue policy";
+  if (job.status === "completed") return job.terminal_reason || "Script finished";
+  if (job.status === "cancelled") return /replac/i.test(job.terminal_reason ?? "") ? "Replaced by another scheduled action" : job.terminal_reason || "Cancelled before it ran";
+  if (job.status === "missed") return job.terminal_reason || "Missed its run window";
+  if (job.status === "skipped") return /condition/i.test(job.terminal_reason ?? "") ? "Skipped because conditions were not met" : job.terminal_reason || "Skipped";
   if (job.status === "expired") return "Expired after its ‘don’t run after’ time";
   if (job.status === "failed") return /interrupt|restart|shutdown/i.test(`${job.terminal_reason ?? ""} ${job.last_error ?? ""}`) ? "Interrupted while running" : "Failed while running";
   return job.status;
@@ -82,7 +82,7 @@ export const snoozePresets = [5, 15, 30, 60] as const;
 export const resolutionHints = (job?: DeferredJob): string[] => job?.explicit_target_entities ?? [];
 
 export const isHistoryStatus = (status: JobStatus): boolean =>
-  ["completed", "cancelled", "missed", "skipped", "expired"].includes(status);
+  ["completed", "cancelled", "failed", "missed", "skipped", "expired"].includes(status);
 
 export const effectiveOverdueLabel = (job: DeferredJob): string => {
   const inherited = job.overdue_policy ? "job override" : "inherited";
@@ -92,3 +92,13 @@ export const effectiveOverdueLabel = (job: DeferredJob): string => {
   return `${job.effective_overdue_policy === "execute" ? "Run when Home Assistant comes back" : "Don’t run"} (${inherited})`;
 };
 import type { DeferredJob, JobStatus } from "./types";
+
+
+export function compareJobs(a: DeferredJob, b: DeferredJob): number {
+  const historyA = isHistoryStatus(a.status);
+  const historyB = isHistoryStatus(b.status);
+  if (historyA !== historyB) return historyA ? 1 : -1;
+  const time = (job: DeferredJob) => Date.parse(job.completed_at || job.modified_at || job.execute_at);
+  const order = historyA ? time(b) - time(a) : Date.parse(a.execute_at) - Date.parse(b.execute_at);
+  return order || a.id.localeCompare(b.id);
+}

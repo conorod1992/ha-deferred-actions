@@ -14,6 +14,7 @@ from homeassistant.core import HassJob, HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.start import async_at_started
+from homeassistant.loader import async_get_integration
 
 from .const import (
     CONF_PANEL_ENABLED,
@@ -79,6 +80,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DeferredActionsConfigEnt
                     [StaticPathConfig("/deferred_actions_frontend", str(frontend_dir), False)]
                 )
                 hass.data[static_marker] = True
+            integration = await async_get_integration(hass, DOMAIN)
             frontend.async_register_built_in_panel(
                 hass,
                 component_name="custom",
@@ -88,7 +90,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DeferredActionsConfigEnt
                 config={
                     "_panel_custom": {
                         "name": PANEL_COMPONENT,
-                        "module_url": PANEL_JS_URL,
+                        "module_url": f"{PANEL_JS_URL}?v={integration.version}",
                         "embed_iframe": False,
                         "trust_external": False,
                     }

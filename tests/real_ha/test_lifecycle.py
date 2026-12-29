@@ -38,3 +38,44 @@ async def test_real_panel_and_reload(hass, entry, recorded, hass_ws_client):
     assert not recorded
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert all(not hass.services.has_service(DOMAIN, name) for name in SERVICE_NAMES)
+
+
+async def test_consistent_snapshot_paging_and_disconnected_listener(
+    hass, entry, recorded, hass_ws_client
+):
+    manager = entry.runtime_data.manager
+    good = []
+
+    def lost_connection(event):
+        raise ConnectionError
+
+    manager.async_subscribe(lost_connection)
+    manager.async_subscribe(good.append)
+    for index in range(3):
+        await hass.services.async_call(
+            DOMAIN,
+            "create",
+            {
+                "name": f"Page {index}",
+                "sequence": {"action": "probe.record"},
+                "delay": {"minutes": index + 10},
+            },
+            blocking=True,
+        )
+    assert sum(e["event"] == "job_created" for e in good) == 3
+    client = await hass_ws_client(hass)
+
+    async def page(index, offset):
+        await client.send_json(
+            {"id": index, "type": f"{DOMAIN}/list", "data": {"limit": 2, "offset": offset}}
+        )
+        return await client.receive_json()
+
+    first = (await page(1, 0))["result"]
+    last = (await page(2, 2))["result"]
+    assert first["snapshot_id"] == last["snapshot_id"]
+    assert first["more"] and not last["more"]
+    assert len({job["id"] for job in first["jobs"] + last["jobs"]}) == 3
+    await manager.async_cancel(first["jobs"][0]["id"])
+    assert (await page(3, 0))["result"]["snapshot_id"] != first["snapshot_id"]
+    assert not (await page(4, -1))["success"]

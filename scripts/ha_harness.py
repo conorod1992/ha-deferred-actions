@@ -169,6 +169,17 @@ async def session(hass, port):
 async def serve(profile: Path, port: int):
     hass, _, _ = await boot(profile, port)
     try:
+        if os.environ.get("HA_RESTART_PROBE"):
+            await hass.services.async_call(
+                DOMAIN,
+                "create",
+                {
+                    "name": "Added while offline",
+                    "delay": "01:00:00",
+                    "sequence": {"action": "probe.record"},
+                },
+                blocking=True,
+            )
         # Dedicated pipe to the Playwright worker. Do not log access tokens.
         with os.fdopen(3, "w") as pipe:
             json.dump(await session(hass, port), pipe)
