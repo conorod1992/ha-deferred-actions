@@ -207,3 +207,20 @@ async def test_empty_bulk_filter_does_not_broaden_a_mutation(hass, entry, call, 
             DOMAIN, operation, {"confirm_bulk": True, **filters}, blocking=True
         )
     assert (await call("get", job_id=original["id"]))["status"] == original["status"]
+
+
+@pytest.mark.parametrize("cutoff", [False, True])
+async def test_last_utc_hour_round_trips_when_local_year_would_overflow(call, hass, entry, cutoff):
+    await hass.config.async_set_time_zone("Pacific/Kiritimati")
+    data = {k: v for k, v in CREATE.items() if k != "delay"}
+    last = "9999-12-31T23:59:59Z"
+    field = "valid_until" if cutoff else "execute_at"
+    if cutoff:
+        data["delay"] = "01:00:00"
+    job = await call("create", **data, **{field: last})
+    assert job[field] == last
+    assert datetime.fromisoformat(job[field + "_local"]) == datetime.fromisoformat(last)
+    assert entry.runtime_data.manager.summary()["next_job_id"] == job["id"]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert (await call("get", job_id=job["id"]))[field] == last
+    assert (await call("cancel", job_id=job["id"]))["status"] == "cancelled"

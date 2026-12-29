@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from enum import StrEnum
 from typing import Any
 
@@ -113,6 +113,16 @@ def validate_json(value: Any) -> None:
 def utc_now() -> datetime:
     """Return an aware UTC timestamp."""
     return datetime.now(UTC)
+
+
+def local_isoformat(value: datetime, zone: tzinfo) -> str:
+    """Keep the original UTC offset when local time is outside years 1 through 9999."""
+    try:
+        return value.astimezone(zone).isoformat()
+    except OverflowError:
+        # A valid UTC cutoff can cross the calendar boundary when displayed.
+        # Publishing a response must never invalidate a committed transaction.
+        return value.isoformat()
 
 
 def ensure_utc(value: datetime, field_name: str = "execute_at") -> datetime:
@@ -300,12 +310,12 @@ class DeferredJob:
         current = now or utc_now()
         data = self.to_storage()
         data["execute_at"] = self.execute_at.isoformat().replace("+00:00", "Z")
-        data["execute_at_local"] = self.execute_at.astimezone(local_tz).isoformat()
+        data["execute_at_local"] = local_isoformat(self.execute_at, local_tz)
         data["valid_until"] = (
             self.valid_until.isoformat().replace("+00:00", "Z") if self.valid_until else None
         )
         data["valid_until_local"] = (
-            self.valid_until.astimezone(local_tz).isoformat() if self.valid_until else None
+            local_isoformat(self.valid_until, local_tz) if self.valid_until else None
         )
         data["seconds_remaining"] = max(0, int((self.execute_at - current).total_seconds()))
         data["action_summary"] = summarize_sequence(self.sequence)

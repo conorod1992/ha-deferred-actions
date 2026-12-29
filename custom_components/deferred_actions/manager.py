@@ -83,6 +83,7 @@ from .models import (
     UnsafeActionError,
     ensure_utc,
     extract_entity_ids,
+    local_isoformat,
     merge_entity_ids,
     normalize_entity_ids,
     utc_now,
@@ -1893,7 +1894,7 @@ class DeferredActionsManager:
             "next_execution": next_job.execute_at.isoformat().replace("+00:00", "Z")
             if next_job
             else None,
-            "next_execution_local": next_job.execute_at.astimezone(local_tz).isoformat()
+            "next_execution_local": local_isoformat(next_job.execute_at, local_tz)
             if next_job
             else None,
         }
