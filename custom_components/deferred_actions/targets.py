@@ -165,26 +165,35 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
         # data_template and data. A custom service may use these keys as
         # ordinary payload, so only infer them for HA entity components.
         entity_service = uses_entity_targets(hass, action)
-        target = {}
-        if entity_service:
-            for field in ("data", "data_template"):
-                data = step.get(field)
-                if isinstance(data, dict):
-                    target.update({key: data[key] for key in TARGET_KEYS if key in data})
+        data_targets = {}
+        for data_key in ("data", "data_template"):
+            data = step.get(data_key)
+            if isinstance(data, dict):
+                data_targets.update({key: data[key] for key in TARGET_KEYS if key in data})
+        target = data_targets.copy() if entity_service else {}
         if "entity_id" in step:
             target["entity_id"] = step["entity_id"]
         target.update(explicit)
         if is_template_string(str(target)):
             continue
+        domain, _, service = action.lower().partition(".")
+        # A helper with no registered service may not have an EntityComponent
+        # yet. Wait for its registration before interpreting service data.
+        # Once loaded, custom payloads must not become entity requirements.
+        possible = target or data_targets
+        if (
+            service
+            and any(possible.get(key) for key in TARGET_KEYS)
+            and not hass.services.has_service(domain, service)
+            and not is_template_string(str(possible))
+        ):
+            status.missing_services.add((domain, service))
         if not any(target.get(key) for key in TARGET_KEYS):
             if entity_service and any(key in target for key in TARGET_KEYS):
                 status.unresolved = True
             continue
         if target.get("entity_id") in ("all", "none"):
             continue
-        domain, _, service = action.lower().partition(".")
-        if service and not hass.services.has_service(domain, service):
-            status.missing_services.add((domain, service))
         selected = _select(hass, action, target)
         if selected is None:
             status.unresolved = True

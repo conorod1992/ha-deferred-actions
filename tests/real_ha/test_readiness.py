@@ -359,3 +359,45 @@ async def test_readiness_watchers_are_removed_on_every_exit(hass, entry, recorde
         assert await manager.async_unload()
     assert listener_counts() == before and not manager._readiness
     assert not recorded
+
+
+@pytest.mark.parametrize("kind", ["data", "data_template", "payload"])
+async def test_wait_for_late_service_before_interpreting_its_data(hass, entry, recorded, kind):
+    from homeassistant.setup import async_setup_component
+
+    manager = entry.runtime_data.manager
+    if kind == "payload":
+        step = {"action": "late.report", "data": {"entity_id": "sensor.removed"}}
+    else:
+        step = {
+            "action": "input_number.set_value",
+            kind: {"entity_id": "input_number.volume", "value": 7},
+        }
+    job = await manager.async_create(
+        name="Late service", sequence=[step], delay={"minutes": 10}, overdue_policy="execute"
+    )
+    pending = manager.jobs[job["id"]]
+    pending.execute_at = utc_now() - timedelta(seconds=5)
+    manager._startup_pending[pending.id] = pending.revision
+    completed = asyncio.Event()
+    manager.async_subscribe(lambda ev: completed.set() if ev["event"] == "job_completed" else None)
+    await manager._async_due_callback(utc_now())
+    assert pending.status == "pending" and pending.id in manager._readiness
+    if kind == "payload":
+
+        async def report(call):
+            recorded.append(call)
+
+        hass.services.async_register("late", "report", report)
+    else:
+        assert await async_setup_component(
+            hass, "input_number", {"input_number": {"volume": {"min": 0, "max": 10}}}
+        )
+    async with asyncio.timeout(5):
+        await completed.wait()
+    assert pending.status == "completed" and not pending.terminal_reason
+    if kind == "payload":
+        assert len(recorded) == 1 and recorded[0].data["entity_id"] == "sensor.removed"
+    else:
+        assert float(hass.states.get("input_number.volume").state) == 7
+    assert not manager._readiness
