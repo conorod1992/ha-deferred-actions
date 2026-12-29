@@ -918,6 +918,17 @@ class DeferredActionsManager:
         key = candidate.job_key
         if not key:
             return []
+        # A run_for timer is hidden during its start script but already
+        # owns the key. Only two unrestricted keep_all calls can coexist.
+        if (
+            mode != CONFLICT_KEEP_ALL
+            or candidate.attribution.get("restricted")
+            or key in self._create_reservations
+        ) and any(
+            intent.id != candidate.id and intent.job_key == key
+            for intent in self._start_intents.values()
+        ):
+            raise ConflictError("A run_for start already uses that job key")
         matches = []
         for existing in self.jobs.values():
             if existing.job_key != key:
@@ -1017,6 +1028,12 @@ class DeferredActionsManager:
         async with self._lock:
             if self._unloaded:
                 raise ManagerUnavailableError("Deferred Actions is unloading")
+            key = prepared.job.job_key
+            if key and self._create_reservations.get(key) != prepared.reservation_token:
+                raise ConflictError("Another create is in progress for that job key")
+            matches = self._key_matches(prepared.job, prepared.conflict_mode)
+            if matches and prepared.conflict_mode == CONFLICT_REJECT:
+                raise ConflictError("An active job already uses that job key")
             intent = deepcopy(prepared.job)
             intent.status = JobStatus.EXECUTING
             intent.linkage.update(phase="starting", recovery=recovery, incomplete=incomplete)
@@ -1488,7 +1505,14 @@ class DeferredActionsManager:
                 )
             if "job_key" in changes:
                 new_job_key = changes["job_key"]
-                if new_job_key in self._create_reservations:
+                if (
+                    new_job_key
+                    and new_job_key != job.job_key
+                    and (
+                        new_job_key in self._create_reservations
+                        or any(j.job_key == new_job_key for j in self._start_intents.values())
+                    )
+                ):
                     raise ConflictError("A create is in progress for that job_key")
                 if new_job_key is not None and new_job_key != job.job_key:
                     conflict = next(

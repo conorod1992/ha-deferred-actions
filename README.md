@@ -457,7 +457,7 @@ data:
         entity_id: switch.office_heater
 ```
 
-A running script cannot be replaced or cancelled by a key conflict. Stop it explicitly before using that key with a conflict policy. Administrators can use `keep_all` for concurrent jobs and select each by ID.
+A running script cannot be replaced or cancelled by a key conflict. Stop it explicitly before using that key with a conflict policy. The key is protected while a `run_for` start script is running, even before its end timer appears in the queue. Administrators can use `keep_all` on both calls for concurrent jobs and select each by ID.
 
 Available conflict modes include the following.
 
