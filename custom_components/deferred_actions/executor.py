@@ -15,7 +15,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .access import execution_context
 from .const import DOMAIN
-from .models import DeferredJob, InvalidActionError, InvalidConditionError
+from .models import DeferredJob, InvalidActionError, InvalidConditionError, normalize_conditions
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -59,8 +59,9 @@ async def async_validate_conditions(
     """Validate normal Home Assistant conditions while persisting JSON-safe input."""
     if conditions is None:
         return []
-    await _async_compile_conditions(hass, conditions)
-    return deepcopy(conditions)
+    normalized = normalize_conditions(conditions)
+    await _async_compile_conditions(hass, normalized)
+    return deepcopy(normalized)
 
 
 def _variables(job: DeferredJob) -> dict[str, Any]:

@@ -49,6 +49,7 @@ def _read_queue(path: Path) -> dict[str, Any]:
     ):
         raise ValueError("Invalid Deferred Actions queue")
     if minor < STORAGE_MINOR_VERSION:
+        raw["_upgrade"] = True
         # Keep the original contents, including quarantined records, before
         # converting older rows. Never replace a previous upgrade backup.
         backup = path.with_name(f"{path.name}.v{STORAGE_VERSION}.{minor}.bak")
@@ -112,6 +113,12 @@ class DeferredActionsStorage:
                 )
                 invalid.append({"error": type(err).__name__, "record_id": record_id})
         self._loaded = True
+        if raw.get("_upgrade"):
+            try:
+                await self.async_save(jobs)
+            except StorageError as err:
+                self._loaded = False
+                raise ConfigEntryNotReady("Could not save upgraded queue") from err
         return jobs, invalid
 
     def _data(self, jobs: dict[str, DeferredJob]) -> dict[str, Any]:

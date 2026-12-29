@@ -77,6 +77,7 @@ from .models import (
     ensure_utc,
     extract_entity_ids,
     merge_entity_ids,
+    normalize_entity_ids,
     utc_now,
 )
 from .storage import DeferredActionsStorage
@@ -126,8 +127,19 @@ class DeferredActionsManager:
         """Load storage, recover overdue jobs, and start scheduling."""
         self.jobs, self.invalid_records = await self._storage.async_load()
         self._loaded = True
-        self._review_required = False
         self._review_legacy_jobs()
+        if self.invalid_records:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                "invalid_records",
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="invalid_records",
+                translation_placeholders={"count": str(len(self.invalid_records))},
+            )
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, "invalid_records")
         await self.async_cleanup_history()
         await self._async_recover_overdue()
         async with self._lock:
@@ -606,11 +618,7 @@ class DeferredActionsManager:
             raise ValueError("job_key must be a string or null")
         if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
             raise ValueError("tags must be a list of strings")
-        if not isinstance(target_entities, list) or not all(
-            isinstance(entity_id, str) and valid_entity_id(entity_id)
-            for entity_id in target_entities
-        ):
-            raise ValueError("target_entities must be a list of valid entity IDs")
+        target_entities = normalize_entity_ids(target_entities)
         if conflict_mode not in CONFLICT_MODES:
             raise ValueError(f"conflict_mode must be one of {', '.join(CONFLICT_MODES)}")
         return name.strip(), list(tags), list(target_entities)
@@ -1082,14 +1090,8 @@ class DeferredActionsManager:
             or not all(isinstance(tag, str) for tag in changes["tags"])
         ):
             raise ValueError("tags must be a list of strings")
-        if "target_entities" in changes and (
-            not isinstance(changes["target_entities"], list)
-            or not all(
-                isinstance(entity_id, str) and valid_entity_id(entity_id)
-                for entity_id in changes["target_entities"]
-            )
-        ):
-            raise ValueError("target_entities must be a list of valid entity IDs")
+        if "target_entities" in changes:
+            changes["target_entities"] = normalize_entity_ids(changes["target_entities"])
         if "sequence" in changes:
             changes["sequence"] = await async_validate_sequence(self.hass, changes["sequence"])
         if "conditions" in changes:
@@ -1498,6 +1500,7 @@ class DeferredActionsManager:
             "failed": counts["failed"],
             "counts": dict(counts),
             "storage_healthy": not self._retry_delay,
+            "invalid_records": len(self.invalid_records),
             "next_job_id": next_job.id if next_job else None,
             "next_job_name": next_job.name if next_job else None,
             "next_execution": next_job.execute_at.isoformat().replace("+00:00", "Z")

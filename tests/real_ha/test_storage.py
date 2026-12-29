@@ -116,3 +116,68 @@ async def test_duplicate_ids_retained_without_running_and_backup_preserved(hass)
     assert json.loads(await hass.async_add_executor_job(path.read_bytes))["data"]["jobs"] == rows
     backup = path.with_name(f"{path.name}.v1.1.bak")
     assert await hass.async_add_executor_job(backup.read_bytes) == original
+
+
+async def test_upgrade_v181_rebuilds_indexes_preserves_input_and_quarantine(hass):
+    store = DeferredActionsStorage(hass)
+    path = Path(store._store.path)
+    target = "Switch.Kitchen, switch.hall"
+    template = "{{ is_state('switch.probe', 'on') }}"
+    row = {
+        **_valid_record(),
+        "status": "paused",
+        "target_entities": [target],
+        "explicit_target_entities": ["SWITCH.Manual", "switch.manual"],
+        "sequence": [
+            {
+                "action": "switch.turn_off",
+                "target": {"entity_id": target},
+                "data": {"message": "Switch.Kitchen, switch.hall"},
+            }
+        ],
+        "conditions": [
+            template,
+            {"condition": "state", "entity_id": "SWITCH.PROBE", "state": "on"},
+        ],
+    }
+    bad = {"id": "bad", "secret": "must not appear in diagnostics"}
+    original = await hass.async_add_executor_job(_write_store, path, [row, bad], 3)
+    for _ in range(2):
+        manager = DeferredActionsManager(hass, {})
+        await manager.async_initialize()
+        restored = manager.jobs["valid"]
+        assert restored.conditions[0] == {"condition": "template", "value_template": template}
+        assert restored.sequence == row["sequence"]
+        assert restored.target_entities == ["switch.kitchen", "switch.hall", "switch.manual"]
+        assert restored.condition_entities == ["switch.probe"]
+        assert manager.summary()["invalid_records"] == 1
+        assert "secret" not in str(manager.invalid_records)
+        assert await manager.async_unload()
+    saved = json.loads(await hass.async_add_executor_job(path.read_bytes))
+    assert saved["minor_version"] == STORAGE_MINOR_VERSION
+    assert saved["data"]["jobs"][-1] == bad
+    backup = path.with_name(f"{path.name}.v1.3.bak")
+    assert await hass.async_add_executor_job(backup.read_bytes) == original
+
+
+async def test_create_and_update_with_mixed_case_and_csv(hass, entry, recorded):
+    manager = entry.runtime_data.manager
+    job = await manager.async_create(
+        name="Multi",
+        delay={"minutes": 5},
+        sequence=[
+            {"action": "probe.record", "target": {"entity_id": "Switch.PROBE, switch.second"}}
+        ],
+        conditions=["{{ is_state('switch.probe','on') }}"],
+        target_entities=["switch.SECOND, switch.Extra"],
+    )
+    assert job["target_entities"] == ["switch.probe", "switch.second", "switch.extra"]
+    assert job["conditions"][0]["condition"] == "template"
+    await manager.async_update(job["id"], target_entities=["switch.PROBE"])
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    manager = entry.runtime_data.manager
+    assert manager.jobs[job["id"]].target_entities == ["switch.probe", "switch.second"]
+    hass.states.async_set("switch.second", "off")
+    result = await manager.async_execute_now(job["id"])
+    assert result["status"] == "completed", result["last_error"]
+    assert recorded[0].data["entity_id"] == ["switch.probe", "switch.second"]

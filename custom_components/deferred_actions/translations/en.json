@@ -24,6 +24,10 @@
   },
   "entity": {"sensor": {"deferred_actions": {"name": "Deferred Actions"}}},
   "issues": {
+    "invalid_records": {
+      "title": "Deferred Actions could not load {count} saved records",
+      "description": "These records are preserved but cannot run. Back up the queue and review the original storage file before attempting recovery."
+    },
     "review_legacy": {
       "title": "Review older Deferred Actions panel jobs",
       "description": "Older panel jobs have no recorded creator and still run as Home Assistant. Review their actions and conditions, then save them as an administrator or cancel any unexpected schedules."

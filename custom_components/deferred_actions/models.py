@@ -178,13 +178,15 @@ class DeferredJob:
                 isinstance(item, str) for item in values[key]
             ):
                 raise ValueError(f"Stored {key} is invalid")
-        for key in ("target_entities", "explicit_target_entities", "condition_entities"):
-            if not all(valid_entity_id(item) for item in values[key]):
-                raise ValueError(f"Stored {key} contains an invalid entity ID")
-        if not isinstance(values["conditions"], list) or not all(
-            isinstance(item, dict) for item in values["conditions"]
-        ):
-            raise ValueError("Stored conditions are invalid")
+        # These are indexes, not the action itself. Rebuild stale legacy
+        # indexes rather than quarantining an otherwise valid job.
+        values["conditions"] = normalize_conditions(values["conditions"])
+        explicit = normalize_entity_ids(values["explicit_target_entities"])
+        values["explicit_target_entities"] = explicit
+        values["target_entities"] = merge_entity_ids(
+            extract_entity_ids(values["sequence"]), explicit
+        )
+        values["condition_entities"] = extract_entity_ids(values["conditions"])
         if values.get("description") is not None and not isinstance(values["description"], str):
             raise ValueError("Stored description is invalid")
         if values.get("job_key") is not None and not isinstance(values["job_key"], str):
@@ -244,13 +246,39 @@ class DeferredJob:
         return data
 
 
-def _literal_entities(value: Any) -> list[str]:
-    """Return literal entity IDs without attempting to render templates."""
+def normalize_conditions(conditions: Any) -> list[dict[str, Any]]:
+    """Expand HA template shorthand to the portable dictionary form."""
+    if not isinstance(conditions, list):
+        raise InvalidConditionError("conditions must be a list")
+    result = []
+    for item in conditions:
+        if isinstance(item, str) and ("{{" in item or "{%" in item):
+            item = {"condition": "template", "value_template": item}
+        if not isinstance(item, dict):
+            raise InvalidConditionError("Expected a condition or a template")
+        result.append(item)
+    return result
+
+
+def normalize_entity_ids(values: list[str]) -> list[str]:
+    """Normalize explicit hints strictly, never dropping invalid selections."""
+    if not isinstance(values, list) or not all(isinstance(item, str) for item in values):
+        raise ValueError("target_entities must be a list of valid entity IDs")
+    entities = [part.strip().lower() for item in values for part in item.split(",")]
+    if not all(valid_entity_id(entity) for entity in entities):
+        raise ValueError("target_entities must be a list of valid entity IDs")
+    return list(dict.fromkeys(entities))
+
+
+def literal_entities(value: Any) -> list[str]:
+    """Extract valid literal references without modifying templates or arbitrary data."""
     candidates = [value] if isinstance(value, str) else value if isinstance(value, list) else []
     return [
-        item
+        entity
         for item in candidates
-        if isinstance(item, str) and "." in item and "{{" not in item and "{%" not in item
+        if isinstance(item, str) and "{{" not in item and "{%" not in item
+        for part in item.split(",")
+        if valid_entity_id(entity := part.strip().lower())
     ]
 
 
@@ -262,7 +290,7 @@ def extract_entity_ids(config: Any) -> list[str]:
         if isinstance(value, dict):
             for key, child in value.items():
                 if key == "entity_id":
-                    for entity_id in _literal_entities(child):
+                    for entity_id in literal_entities(child):
                         found.setdefault(entity_id, None)
                 else:
                     visit(child)
