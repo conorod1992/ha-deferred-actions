@@ -19,7 +19,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.storage import Store
 
 from .const import STORAGE_KEY, STORAGE_MINOR_VERSION, STORAGE_VERSION
-from .models import DeferredActionsError, DeferredJob, StorageError
+from .models import DeferredActionsError, DeferredJob, StorageError, validate_json
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ def _finite_number(value: str) -> float:
     return number
 
 
-def _read_queue(path: Path) -> dict[str, Any]:
+def _read_queue(path: Path, *, initial: bool = True) -> dict[str, Any]:
     """Read the HA envelope before a migration can write or discard anything.
 
     Store.async_load may turn corrupt or empty files into a first install, or
@@ -73,7 +73,10 @@ def _read_queue(path: Path) -> dict[str, Any]:
         or not isinstance(raw.get("jobs"), list)
     ):
         raise ValueError("Invalid Deferred Actions queue")
-    if minor < STORAGE_MINOR_VERSION:
+    if initial:
+        # Even quarantined rows have to survive subsequent HA Store writes.
+        validate_json(raw)
+    if initial and minor < STORAGE_MINOR_VERSION:
         raw["_upgrade"] = True
         # Keep the original contents, including quarantined records, before
         # converting older rows. Never replace a previous upgrade backup.
@@ -89,6 +92,11 @@ def _read_queue(path: Path) -> dict[str, Any]:
                     "A different upgrade backup exists. Preserve it and move it aside"
                 ) from None
     return raw
+
+
+def _verify_queue(path: Path, snapshot: dict[str, Any]) -> bool:
+    """Compare the complete generated snapshot off the event loop."""
+    return _read_queue(path, initial=False) == snapshot
 
 
 class DeferredActionsStorage:
@@ -112,7 +120,7 @@ class DeferredActionsStorage:
         self._loaded = False
         try:
             raw = await self._hass.async_add_executor_job(_read_queue, Path(self._store.path))
-        except (OSError, ValueError) as err:
+        except (OSError, ValueError, RecursionError) as err:
             raise ConfigEntryNotReady(f"Cannot safely read {STORAGE_KEY}: {err}") from err
         jobs: dict[str, DeferredJob] = {}
         invalid: list[dict[str, Any]] = []
@@ -170,18 +178,20 @@ class DeferredActionsStorage:
             # marker for recovery instead of claiming synchronous success.
             raise StorageError("Home Assistant is stopping")
         snapshot = self._data(jobs)
-        generation = snapshot["generation"] = uuid4().hex
+        snapshot["generation"] = uuid4().hex
         write = self._hass.async_create_task(
             self._store.async_save(snapshot), "Write deferred queue"
         )
         try:
             await asyncio.shield(write)
-            written = await self._hass.async_add_executor_job(_read_queue, Path(self._store.path))
+            verified = await self._hass.async_add_executor_job(
+                _verify_queue, Path(self._store.path), snapshot
+            )
         except asyncio.CancelledError:
             with suppress(Exception):
                 await write
             raise
         except Exception as err:
             raise StorageError("Could not save the Deferred Actions queue") from err
-        if written.get("generation") != generation:
+        if not verified:
             raise StorageError("Deferred Actions write could not be verified")

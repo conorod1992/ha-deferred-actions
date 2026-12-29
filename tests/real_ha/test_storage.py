@@ -11,7 +11,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from custom_components.deferred_actions.const import STORAGE_KEY, STORAGE_MINOR_VERSION
 from custom_components.deferred_actions.diagnostics import async_get_config_entry_diagnostics
 from custom_components.deferred_actions.manager import DeferredActionsManager
-from custom_components.deferred_actions.models import DeferredJob
+from custom_components.deferred_actions.models import DeferredJob, InvalidActionError, StorageError
 from custom_components.deferred_actions.storage import DeferredActionsStorage
 
 
@@ -260,3 +260,83 @@ async def test_quarantine_diagnostics_report_categories_without_record_data(hass
     assert report["invalid_stored_record_count"] == 3
     assert report["invalid_stored_record_reasons"] == {"duplicate_id": 2, "invalid_condition": 1}
     assert "private_" not in json.dumps(report)
+
+
+@pytest.mark.parametrize(
+    "value", [2**90, {2: "numeric key", "2": "string key"}, ("tuple",), chr(0xD800)]
+)
+async def test_unpersistable_action_payload_rejected_before_claim_or_write(
+    hass, entry, recorded, value
+):
+
+    manager = entry.runtime_data.manager
+    job = await manager.async_create(
+        name="Original", sequence=[{"action": "probe.record"}], delay={"hours": 1}
+    )
+    path = Path(manager._storage._store.path)
+    before = await hass.async_add_executor_job(path.read_bytes)
+    with pytest.raises(InvalidActionError):
+        await manager.async_update(
+            job["id"], sequence=[{"action": "probe.record", "data": {"payload": value}}]
+        )
+    assert await hass.async_add_executor_job(path.read_bytes) == before
+    assert manager.summary()["storage_healthy"]
+    assert (await manager.async_execute_now(job["id"]))["status"] == "completed"
+    assert len(recorded) == 1
+
+
+@pytest.mark.parametrize("value", [2**90, chr(0xD800)])
+async def test_unwriteable_stored_values_preserve_original_even_in_quarantine(hass, value):
+    storage = DeferredActionsStorage(hass)
+    path = Path(storage._store.path)
+    original = await hass.async_add_executor_job(
+        _write_store, path, [_valid_record(), {"bad": value}]
+    )
+    with pytest.raises(ConfigEntryNotReady):
+        await storage.async_load()
+    with pytest.raises(RuntimeError):
+        await storage.async_save({})
+    assert await hass.async_add_executor_job(path.read_bytes) == original
+
+
+async def test_verify_queue_contents_as_well_as_generation(hass, entry, recorded, monkeypatch):
+
+    manager = entry.runtime_data.manager
+    store = manager._storage._store
+    real_save = store.async_save
+
+    async def lose_jobs(snapshot):
+        await real_save({**snapshot, "jobs": []})
+
+    with monkeypatch.context() as change:
+        change.setattr(store, "async_save", lose_jobs)
+        with pytest.raises(StorageError):
+            await manager.async_create(
+                name="Probe", sequence=[{"action": "probe.record"}], delay={"hours": 1}
+            )
+    assert not manager.jobs and not recorded
+
+
+async def test_invalid_unicode_in_metadata_or_action_errors_cannot_block_queue(
+    hass, entry, recorded
+):
+    manager = entry.runtime_data.manager
+    bad = chr(0xD800)
+    data = {"name": "Probe", "sequence": [{"action": "probe.record"}], "delay": {"minutes": 3}}
+    with pytest.raises(ValueError):
+        await manager.async_create(**data, description=bad)
+    job = await manager.async_create(**data)
+    with pytest.raises(ValueError):
+        await manager.async_update(job["id"], tags=[bad])
+
+    async def fail(call):
+        raise RuntimeError("Device error " + bad)
+
+    hass.services.async_register("probe", "fail", fail)
+    broken = await manager.async_create(**{**data, "sequence": [{"action": "probe.fail"}]})
+    assert (await manager.async_execute_now(broken["id"]))["status"] == "failed"
+    assert manager.summary()["storage_healthy"]
+    assert (await manager.async_execute_now(job["id"]))["status"] == "completed"
+    jobs, invalid = await DeferredActionsStorage(hass).async_load()
+    assert not invalid and len(jobs) == 2
+    assert len(recorded) == 1

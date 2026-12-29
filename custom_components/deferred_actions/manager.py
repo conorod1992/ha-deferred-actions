@@ -86,6 +86,7 @@ from .models import (
     merge_entity_ids,
     normalize_entity_ids,
     utc_now,
+    validate_json,
 )
 from .run_for import confirmed_off
 from .storage import DeferredActionsStorage
@@ -751,7 +752,9 @@ class DeferredActionsManager:
         except Exception as err:  # Home Assistant action errors are heterogeneous
             _LOGGER.exception("Deferred action %s failed", job.id)
             status = JobStatus.FAILED
-            last_error = str(err)[:500] or type(err).__name__
+            # Arbitrary integrations can return non-UTF-8 device error text.
+            # Keep one bad error from preventing the terminal queue write.
+            last_error = str(err)[:500].encode("utf-8", "replace").decode() or type(err).__name__
             terminal_reason = None
             event = "job_failed"
         else:
@@ -1037,6 +1040,17 @@ class DeferredActionsManager:
             valid_until=cutoff,
             attribution=dict(attribution or {}),
             linkage=dict(linkage or {}),
+        )
+        validate_json(
+            [
+                job.name,
+                job.description,
+                job.job_key,
+                job.tags,
+                job.source,
+                job.attribution,
+                job.linkage,
+            ]
         )
         reservation_token = None
         async with self._lock:
@@ -1443,6 +1457,7 @@ class DeferredActionsManager:
             or not all(isinstance(tag, str) for tag in changes["tags"])
         ):
             raise ValueError("tags must be a list of strings")
+        validate_json([changes.get(field) for field in ("name", "description", "job_key", "tags")])
         if "target_entities" in changes:
             changes["target_entities"] = normalize_entity_ids(changes["target_entities"])
         if "sequence" in changes:

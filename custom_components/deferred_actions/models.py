@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
 from homeassistant.core import valid_entity_id
+from homeassistant.helpers.json import json_dumps
 
 from .const import INVERSE_ACTIONS
 
@@ -92,6 +94,20 @@ class StorageError(DeferredActionsError):
 
 class ManagerUnavailableError(DeferredActionsError):
     code = "not_loaded"
+
+
+def validate_json(value: Any) -> None:
+    """Require the same data after encoding with HA's actual JSON encoder.
+
+    Python's default encoder permits oversized integers, isolated surrogates
+    and keys that collide after conversion to strings. These can prevent all
+    subsequent Store writes or silently change an action across a restart.
+    """
+    try:
+        if json.loads(json_dumps(value)) != value:
+            raise ValueError("JSON encoding changes a value or field name")
+    except (ValueError, TypeError, RecursionError, OverflowError) as err:
+        raise ValueError("Use JSON values Home Assistant can store without conversion") from err
 
 
 def utc_now() -> datetime:

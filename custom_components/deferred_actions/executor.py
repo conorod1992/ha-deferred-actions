@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Callable
 from copy import deepcopy
@@ -23,6 +22,7 @@ from .models import (
     InvalidActionError,
     InvalidConditionError,
     normalize_conditions,
+    validate_json,
 )
 from .targets import inspect_targets
 
@@ -36,7 +36,7 @@ async def async_compile_sequence(
     if not isinstance(sequence, list) or not sequence:
         raise InvalidActionError("sequence must contain at least one action")
     try:
-        json.dumps(sequence, allow_nan=False)
+        validate_json(sequence)
         actions = cv.SCRIPT_SCHEMA(deepcopy(sequence))
         return await async_validate_actions_config(hass, actions)
     except Exception as err:
@@ -55,7 +55,7 @@ async def _async_compile_conditions(hass: HomeAssistant, conditions: list[Config
     if not isinstance(conditions, list):
         raise InvalidConditionError("conditions must be a list")
     try:
-        json.dumps(conditions, allow_nan=False)
+        validate_json(conditions)
         parsed = cv.CONDITIONS_SCHEMA(deepcopy(conditions))
         return await condition.async_validate_conditions_config(hass, parsed)
     except Exception as err:
