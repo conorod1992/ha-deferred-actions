@@ -22,7 +22,7 @@ jobs:
           - {ha: "2024.12.5", python: "3.12", browser: true}
           - {ha: "2026.11.3", python: "3.14"}
           - {ha: "2026.12.4", python: "3.14", browser: true}
-          - {ha: "2027.1.0.dev0", python: "3.14", dev: "d5d8a002d1351b700e32f33828687431a18d8143"}
+          - {ha: "2027.1.0.dev0", python: "3.14", browser: true, dev: "d5d8a002d1351b700e32f33828687431a18d8143"}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,6 +55,10 @@ jobs:
           python -m pip install -r "$RUNNER_TEMP/ha-extras.txt"
           python -m pip check
           python -c "import os, homeassistant.const as ha; assert ha.__version__ == os.environ['HA_VERSION'], ha.__version__"
+      - name: Build HA English strings for the development checkout
+        if: matrix.dev
+        working-directory: .ha-dev
+        run: python -m script.translations develop --all > "$RUNNER_TEMP/ha-translations.log"
       - name: Exercise upgrades, storage failures, execution and recovery
         run: python scripts/ha_smoke.py
       - uses: actions/setup-node@v4
