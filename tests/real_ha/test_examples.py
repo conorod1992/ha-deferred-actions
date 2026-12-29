@@ -1,6 +1,7 @@
 """Run the documented packages through HA. Never address a real device or phone."""
 
 import asyncio
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -94,7 +95,7 @@ async def test_sun_voice_tomorrow_and_execution_time_guard(hass, entry, schedule
 
 
 async def test_notification_example_binds_buttons_to_caller_and_revision(
-    hass, entry, phone, hass_admin_user, hass_read_only_user, recorded
+    hass, entry, phone, hass_admin_user, hass_read_only_user, recorded, monkeypatch
 ):
     manager = entry.runtime_data.manager
     messages = asyncio.Queue()
@@ -108,21 +109,23 @@ async def test_notification_example_binds_buttons_to_caller_and_revision(
     await hass.async_block_till_done()
     assert len(hass.states.async_entity_ids("automation")) == 2
 
-    async def message():
-        async with asyncio.timeout(5):
-            item = await messages.get()
-        for _ in range(10):
-            await asyncio.sleep(0)
-        return item
+    action_event = "mobile_app_notification_action"
 
-    async def click(button, user):
+    async def buttons_for(job):
+        async with asyncio.timeout(5):
+            buttons = (await messages.get())["data"]["actions"]
+            # The notification is sent before HA attaches both wait triggers.
+            # HA exposes the listener count but no listener-ready event.
+            while hass.bus.async_listeners().get(action_event, 0) < 2:  # noqa: ASYNC110
+                await asyncio.sleep(0)
+        for button in buttons:
+            assert f"_{job['id']}_{job['revision']}_" in button["action"]
+        return buttons
+
+    def click(button, user):
         hass.bus.async_fire(
-            "mobile_app_notification_action",
-            {"action": button["action"]},
-            context=Context(user_id=user.id),
+            action_event, {"action": button["action"]}, context=Context(user_id=user.id)
         )
-        for _ in range(20):
-            await asyncio.sleep(0)
 
     job = await manager.async_create(
         name="Phone test",
@@ -130,28 +133,43 @@ async def test_notification_example_binds_buttons_to_caller_and_revision(
         delay={"minutes": 4},
         sequence=[{"action": "probe.record"}],
     )
-    buttons = (await message())["data"]["actions"]
-    await click(buttons[1], hass_read_only_user)
-    assert manager.async_get(job_id=job["id"])["revision"] == job["revision"]
-    snoozed = asyncio.Event()
-    release = manager.async_subscribe(
-        lambda event: snoozed.set() if event["event"] == "job_updated" else None
-    )
-    await click(buttons[0], hass_admin_user)
+    buttons = await buttons_for(job)
+    # Snoozing restarts the reminder. Wait for its actual list response
+    # before rescheduling. Otherwise two runs can both read the new time
+    # and issue different button tokens for the very same revision.
+    reads = asyncio.Queue()
+    read = manager.async_read
+
+    async def observe_read(operation, **filters):
+        result = await read(operation, **filters)
+        if operation == "list":
+            reads.put_nowait(result["jobs"])
+        return result
+
+    monkeypatch.setattr(manager, "async_read", observe_read)
+    click(buttons[1], hass_read_only_user)
+    click(buttons[0], hass_admin_user)
     async with asyncio.timeout(5):
-        await snoozed.wait()
-    release()
-    await manager.async_reschedule(job["id"], delay={"minutes": 3})
-    fresh = (await message())["data"]["actions"]
-    assert fresh != buttons
-    await click(buttons[1], hass_admin_user)
-    assert manager.async_get(job_id=job["id"])["status"] == "pending"
-    await click(fresh[1], hass_admin_user)
+        (snoozed,) = await reads.get()
+    assert snoozed["revision"] == job["revision"] + 1
+    assert snoozed["status"] == "pending"
+    assert datetime.fromisoformat(snoozed["execute_at"]) == datetime.fromisoformat(
+        job["execute_at"]
+    ) + timedelta(minutes=10)
+
+    updated = await manager.async_reschedule(job["id"], delay={"minutes": 3})
+    fresh = await buttons_for(updated)
+    assert reads.get_nowait()[0]["revision"] == updated["revision"]
+    click(buttons[0], hass_admin_user)
+    click(fresh[1], hass_admin_user)
+    async with asyncio.timeout(5):
+        assert await reads.get() == []
     await hass.async_block_till_done()
     assert manager.async_get(job_id=job["id"])["status"] == "cancelled"
     for status in ("missed", "failed"):
         hass.bus.async_fire(EVENT_PREFIX + status, {"status": status})
-        assert status in (await message())["message"]
+        async with asyncio.timeout(5):
+            assert status in (await messages.get())["message"]
     assert not recorded
 
 
