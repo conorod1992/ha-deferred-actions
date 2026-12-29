@@ -75,7 +75,12 @@ def _freeze(hass: HomeAssistant, sequence: list[dict]) -> list[dict]:
                 raise InvalidActionError("A paired device action needs an explicit target")
             else:
                 continue
-        if not isinstance(target, dict) or not target or set(target) - set(TARGET_KEYS):
+        if not isinstance(target, dict) or set(target) - set(TARGET_KEYS):
+            raise InvalidActionError("Choose a specific run_for target")
+        # A picker can retain empty lists for unused selector types. Preserve
+        # any populated selections, but never turn an empty target into all.
+        target = {key: value for key, value in target.items() if value != []}
+        if not target:
             raise InvalidActionError("Choose a specific run_for target")
         for value in target.values():
             items = [value] if isinstance(value, str) else value

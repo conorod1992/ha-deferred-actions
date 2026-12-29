@@ -2,6 +2,7 @@
 
 import pytest
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -208,3 +209,54 @@ async def test_merge_legacy_service_selectors_with_explicit_target(hass, helper)
     assert result["status"] == "completed" and hass.states.is_state(helper.entity_id, "on")
     assert "unresolved selection" in result["terminal_reason"]
     assert "obsolete" not in result["terminal_reason"]
+
+
+@pytest.mark.parametrize("paired", [False, True])
+async def test_empty_optional_lists_leave_selected_area_intact(hass, helper, paired):
+    area = ar.async_get(hass).async_create("Office")
+    er.async_get(hass).async_update_entity(helper.entity_id, area_id=area.id)
+    await hass.async_block_till_done()
+    target = {"entity_id": [], "device_id": [], "area_id": [area.id]}
+    if paired:
+        job = await service(
+            hass,
+            "run_for",
+            duration="00:05:00",
+            start_action="input_boolean.turn_on",
+            target=target,
+        )
+        assert hass.states.is_state(helper.entity_id, "on")
+        assert job["sequence"][0]["target"] == {"entity_id": [helper.entity_id]}
+    else:
+        job = await service(
+            hass,
+            "create",
+            name="Office",
+            delay="00:05:00",
+            sequence={"action": "input_boolean.turn_on", "target": target},
+        )
+    result = await service(hass, "execute_now", job_id=job["id"])
+    assert result["status"] == "completed" and not result["terminal_reason"]
+    assert hass.states.is_state(helper.entity_id, "off" if paired else "on")
+
+
+async def test_empty_explicit_lists_cannot_report_success_or_start_a_pair(hass, helper):
+    target = {"entity_id": [], "device_id": []}
+    job = await service(
+        hass,
+        "create",
+        name="No selection",
+        delay="00:05:00",
+        sequence={"action": "input_boolean.turn_on", "target": target},
+    )
+    result = await service(hass, "execute_now", job_id=job["id"])
+    assert result["status"] == "failed"
+    with pytest.raises(ServiceValidationError):
+        await service(
+            hass,
+            "run_for",
+            duration="00:05:00",
+            start_action="input_boolean.turn_on",
+            target=target,
+        )
+    assert hass.states.is_state(helper.entity_id, "off")

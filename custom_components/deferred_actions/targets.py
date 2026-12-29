@@ -68,7 +68,7 @@ def _select(hass: HomeAssistant, action: str, target: dict[str, Any]) -> Selecte
         # for ordinary jobs and once at creation for both halves of run_for.
         raw = selection["entity_id"]
         items = [raw] if isinstance(raw, str) else raw
-        if not isinstance(items, list) or not items:
+        if not isinstance(items, list):
             return None
         entities = []
         for item in items:
@@ -161,7 +161,11 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
         if "entity_id" in step:
             target["entity_id"] = step["entity_id"]
         target.update(explicit)
-        if not any(target.get(key) for key in TARGET_KEYS) or is_template_string(str(target)):
+        if is_template_string(str(target)):
+            continue
+        if not any(target.get(key) for key in TARGET_KEYS):
+            if entity_service and any(key in target for key in TARGET_KEYS):
+                status.unresolved = True
             continue
         if target.get("entity_id") in ("all", "none"):
             continue
