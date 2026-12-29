@@ -95,7 +95,12 @@ def _read_queue(path: Path, *, initial: bool = True) -> dict[str, Any]:
 
 def _verify_queue(path: Path, snapshot: dict[str, Any]) -> bool:
     """Compare the complete generated snapshot off the event loop."""
-    return _read_queue(path, initial=False) == snapshot
+    # Comparing Python mappings would silently equate True with 1 and
+    # integers with floats. Compare JSON types too, ignoring object order.
+    saved = _read_queue(path, initial=False)
+    return json.dumps(saved, sort_keys=True, ensure_ascii=False) == json.dumps(
+        snapshot, sort_keys=True, ensure_ascii=False
+    )
 
 
 class DeferredActionsStorage:

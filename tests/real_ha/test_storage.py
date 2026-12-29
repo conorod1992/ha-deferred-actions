@@ -364,3 +364,31 @@ async def test_recovery_markers_cannot_resume_as_arbitrary_or_unjournaled_jobs(h
     assert not jobs and len(rejected) == len(rows)
     await store.async_save(jobs)
     assert json.loads(await hass.async_add_executor_job(path.read_bytes))["data"]["jobs"] == rows
+
+
+@pytest.mark.parametrize(("intended", "stored"), [(True, 1), (False, 0), (1, 1.0)])
+async def test_verify_queue_detects_type_changes_in_service_data(
+    hass, entry, recorded, monkeypatch, intended, stored
+):
+    """Python equality alone conflates JSON numbers and booleans."""
+    manager = entry.runtime_data.manager
+    store = manager._storage._store
+    real_save = store.async_save
+
+    async def coerce(snapshot):
+        altered = json.loads(json.dumps(snapshot))
+        altered["jobs"][0]["sequence"][0]["data"]["value"] = stored
+        await real_save(altered)
+
+    with monkeypatch.context() as change:
+        change.setattr(store, "async_save", coerce)
+        with pytest.raises(StorageError):
+            await manager.async_create(
+                name="Typed value",
+                sequence=[{"action": "probe.record", "data": {"value": intended}}],
+                delay={"hours": 1},
+            )
+    assert not manager.jobs and not recorded
+    assert not manager.summary()["storage_healthy"]
+    await manager._async_retry_storage(datetime.now(UTC))
+    assert await DeferredActionsStorage(hass).async_load() == ({}, [])
