@@ -168,3 +168,112 @@ async def test_custom_script_not_replayed_on_uncertain_start(hass, entry, record
     job = manager.jobs[prepared.job.id]
     assert job.status == "failed" and "Check the target" in job.last_error
     assert not recorded
+
+
+@pytest.mark.parametrize("separate_end", [False, True])
+async def test_multiple_pairs_are_compensated_after_a_late_failure(
+    hass, entry, switches, separate_end
+):
+    async def fail(call):
+        raise HomeAssistantError("after both effects")
+
+    hass.services.async_register("probe", "fail", fail)
+    hass.states.async_set("switch.pump", "off")
+    data = pair()
+    data["start_sequence"].insert(
+        1, {"action": "switch.turn_on", "target": {"entity_id": "switch.pump"}}
+    )
+    if separate_end:
+        data["end_sequence"].append(
+            {"action": "switch.turn_off", "target": {"entity_id": "switch.pump"}}
+        )
+    else:
+        data["end_sequence"][0]["target"]["entity_id"] = ["switch.heater", "switch.pump"]
+    with pytest.raises(HomeAssistantError, match="after both effects"):
+        await run(hass, data)
+    assert hass.states.is_state("switch.pump", "off")
+    assert hass.states.is_state("switch.heater", "off")
+    assert not entry.runtime_data.manager.jobs
+
+
+async def test_incomplete_compensation_keeps_review_record(hass, entry, switches):
+    async def fail(call):
+        raise HomeAssistantError("after both effects")
+
+    hass.services.async_register("probe", "fail", fail)
+    hass.states.async_set("switch.pump", "unknown")
+    data = pair()
+    for key in ("start_sequence", "end_sequence"):
+        data[key][0]["target"]["entity_id"] = ["switch.heater", "switch.pump"]
+    with pytest.raises(HomeAssistantError, match="after both effects"):
+        await run(hass, data)
+    assert hass.states.is_state("switch.heater", "off")
+    assert hass.states.is_state("switch.pump", "on")
+    (failed,) = entry.runtime_data.manager.jobs.values()
+    assert failed.status == "failed" and failed.linkage["phase"] == "review"
+    jobs, invalid = await DeferredActionsStorage(hass).async_load()
+    assert not invalid and jobs[failed.id].status == "failed"
+
+
+async def test_partial_recovery_after_restart_requires_review(hass, entry, switches):
+    manager = entry.runtime_data.manager
+    hass.states.async_set("switch.pump", "unknown")
+    journal = {}
+
+    async def turn_on(call):
+        saved, invalid = await DeferredActionsStorage(hass).async_load()
+        assert not invalid
+        journal.update(saved)
+        for entity in call.data["entity_id"]:
+            hass.states.async_set(entity, "on")
+
+    hass.services.async_register("switch", "turn_on", turn_on)
+    result = await run(
+        hass,
+        {
+            "start_action": "switch.turn_on",
+            "target": {"entity_id": ["switch.heater", "switch.pump"]},
+            "duration": "00:20:00",
+        },
+    )
+    job_id = result["job"]["id"]
+    assert "incomplete" not in result["job"]["linkage"]
+    await manager._storage.async_save(journal)
+    done = asyncio.Event()
+
+    @callback
+    def failed(event):
+        if event.data["job_id"] == job_id:
+            done.set()
+
+    hass.bus.async_listen(f"{DOMAIN}_job_failed", failed)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    async with asyncio.timeout(5):
+        await done.wait()
+    assert hass.states.is_state("switch.pump", "on")
+    assert hass.states.is_state("switch.heater", "off")
+    assert switches == ["turn_off"]
+    stored, invalid = await DeferredActionsStorage(hass).async_load()
+    assert not invalid and stored[job_id].status == "failed"
+    assert "complete recovery" in stored[job_id].last_error
+
+
+async def test_do_not_compensate_unreached_actions_after_custom_step(hass, entry, switches):
+    async def fail(call):
+        # A separate user has turned the pump on during the custom step.
+        hass.states.async_set("switch.pump", "on")
+        raise HomeAssistantError("stopped before second action")
+
+    hass.states.async_set("switch.pump", "off")
+    hass.services.async_register("probe", "fail", fail)
+    data = pair()
+    data["start_sequence"].append(
+        {"action": "switch.turn_on", "target": {"entity_id": "switch.pump"}}
+    )
+    data["end_sequence"][0]["target"]["entity_id"] = ["switch.heater", "switch.pump"]
+    with pytest.raises(HomeAssistantError, match="stopped before second"):
+        await run(hass, data)
+    assert hass.states.is_state("switch.pump", "on")
+    assert hass.states.is_state("switch.heater", "off")
+    (review,) = entry.runtime_data.manager.jobs.values()
+    assert review.status == "failed"

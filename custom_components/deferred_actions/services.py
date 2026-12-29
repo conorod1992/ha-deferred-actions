@@ -16,7 +16,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from .access import async_authorize, attribution
 from .const import DOMAIN
 from .models import DeferredActionsError, InvalidActionError, JobSelector
-from .run_for import TARGET_KEYS, build_sequences, recovery_sequence
+from .run_for import TARGET_KEYS, build_sequences, confirmed_off, recovery_sequence
 from .targets import inspect_targets
 
 _LOGGER = logging.getLogger(__name__)
@@ -301,8 +301,6 @@ async def async_run_for(
     start_targets = inspect_targets(manager.hass, start_sequence)
     if start_targets.warning and not start_targets.ready:
         raise InvalidActionError(start_targets.warning)
-    recovery = recovery_sequence(manager.hass, start_sequence, end_sequence)
-    recovery_runtime = await async_compile_sequence(manager.hass, recovery) if recovery else None
     prepared = await manager.async_prepare_create(
         name=data.get("name", "Run for timer"),
         description=data.get("description"),
@@ -321,7 +319,11 @@ async def async_run_for(
     )
 
     async def start_and_arm() -> dict[str, Any]:
-        await manager.async_record_start(prepared, recovery)
+        recovery, incomplete = recovery_sequence(manager.hass, start_sequence, end_sequence)
+        recovery_runtime = (
+            await async_compile_sequence(manager.hass, recovery) if recovery else None
+        )
+        await manager.async_record_start(prepared, recovery, incomplete=incomplete)
         try:
             start_script = Script(
                 manager.hass, start_runtime, "Deferred Actions run-for start", DOMAIN
@@ -341,10 +343,7 @@ async def async_run_for(
                     )
                     async with asyncio.timeout(10):
                         await async_run_script(manager.hass, end_script, context=context)
-                    compensated = all(
-                        manager.hass.states.is_state(entity, "off")
-                        for entity in recovery[0]["target"]["entity_id"]
-                    )
+                    compensated = not incomplete and confirmed_off(manager.hass, recovery)
                 except (Exception, asyncio.CancelledError):
                     _LOGGER.exception("Failed to compensate run-for operation")
             await manager.async_fail_start(prepared, compensated=compensated)

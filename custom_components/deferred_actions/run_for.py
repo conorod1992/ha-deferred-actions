@@ -8,7 +8,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from .const import INVERSE_ACTIONS
-from .models import InvalidActionError, normalize_entity_ids
+from .models import InvalidActionError, normalize_entity_ids, paired_end_targets
 from .targets import resolve_targets
 
 TARGET_KEYS = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
@@ -105,22 +105,47 @@ def build_sequences(hass: HomeAssistant, data: dict[str, Any]) -> tuple[list[dic
     return start_steps, end_steps
 
 
-def recovery_sequence(hass: HomeAssistant, start: list[dict], end: list[dict]) -> list[dict]:
-    """Only turn off devices known to be off before a matching turn-on pair."""
-    first = start[0]
-    begin = _action(first)
-    finish = _action(end[0])
-    if (
-        len(end) != 1
-        or not begin
-        or not begin.endswith(".turn_on")
-        or INVERSE_ACTIONS.get(begin) != finish
-        or not finish
-        or first.get("enabled", True) is not True
-        or end[0].get("enabled", True) is not True
-    ):
-        return []
-    started = set(first.get("target", {}).get("entity_id", []))
-    ended = set(end[0].get("target", {}).get("entity_id", []))
-    off = sorted(entity for entity in started & ended if hass.states.is_state(entity, "off"))
-    return [{"action": finish, "target": {"entity_id": off}}] if off else []
+def recovery_sequence(
+    hass: HomeAssistant, start: list[dict], end: list[dict]
+) -> tuple[list[dict], bool]:
+    """Pair the initial direct turn-on steps with known, literal turn-off targets.
+
+    Never cross a delay, condition or arbitrary action to infer further effects.
+    A partial rollback still requires a visible record for manual review.
+    """
+    allowed = paired_end_targets(end)
+    recovery: dict[str, set[str]] = {}
+    direct = True
+    incomplete = False
+    for step in start:
+        action = _action(step)
+        inverse = INVERSE_ACTIONS.get(action)
+        if (
+            not inverse
+            or not inverse.endswith(".turn_off")
+            or step.get("enabled", True) is not True
+        ):
+            direct = False
+            continue
+        for entity in step["target"]["entity_id"]:
+            if (
+                direct
+                and entity in allowed.get(inverse, ())
+                and hass.states.is_state(entity, "off")
+            ):
+                recovery.setdefault(inverse, set()).add(entity)
+            else:
+                incomplete = True
+    return [
+        {"action": action, "target": {"entity_id": sorted(entities)}}
+        for action, entities in recovery.items()
+    ], incomplete
+
+
+def confirmed_off(hass: HomeAssistant, sequence: list[dict]) -> bool:
+    """Check all paired targets, including those in a different service domain."""
+    return all(
+        hass.states.is_state(entity, "off")
+        for step in sequence
+        for entity in step["target"]["entity_id"]
+    )

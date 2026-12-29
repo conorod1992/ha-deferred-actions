@@ -73,6 +73,7 @@ from .models import (
     BulkConfirmationError,
     ConflictError,
     DeferredJob,
+    ExecutionFailedError,
     InvalidConditionError,
     InvalidStatusError,
     InvalidTimeError,
@@ -89,6 +90,7 @@ from .models import (
     normalize_entity_ids,
     utc_now,
 )
+from .run_for import confirmed_off
 from .storage import DeferredActionsStorage
 from .targets import inspect_targets
 
@@ -685,6 +687,14 @@ class DeferredActionsManager:
             conditions_pass = await async_conditions_pass(self.hass, job)
             if conditions_pass:
                 warning = await async_execute_job(self.hass, job, before_run=check_window)
+                if job.linkage.get("phase") == "recovering" and (
+                    job.linkage.get("incomplete")
+                    or warning
+                    or not confirmed_off(self.hass, job.sequence)
+                ):
+                    raise ExecutionFailedError(
+                        "Interrupted run_for start. Could not confirm complete recovery. Check the devices"
+                    )
         except _WindowClosed as err:
             status = err.status
             last_error = None
@@ -1000,14 +1010,16 @@ class DeferredActionsManager:
                 self._create_reservations[job_key] = reservation_token
         return _PreparedCreate(job, mode, reservation_token)
 
-    async def async_record_start(self, prepared: _PreparedCreate, recovery: list[dict]) -> None:
+    async def async_record_start(
+        self, prepared: _PreparedCreate, recovery: list[dict], *, incomplete: bool = False
+    ) -> None:
         """Journal an in-progress start, without exposing an armed timer."""
         async with self._lock:
             if self._unloaded:
                 raise ManagerUnavailableError("Deferred Actions is unloading")
             intent = deepcopy(prepared.job)
             intent.status = JobStatus.EXECUTING
-            intent.linkage.update(phase="starting", recovery=recovery)
+            intent.linkage.update(phase="starting", recovery=recovery, incomplete=incomplete)
             self._start_intents[intent.id] = intent
             try:
                 await self._save_and_schedule_locked()

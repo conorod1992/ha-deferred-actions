@@ -133,7 +133,7 @@ Create a normal deferred action, choose a 20-minute delay, select `switch.turn_o
 
 Deferred Actions validates both sequences and saves a start record before running the first action. The duration begins when the start sequence finishes. For directly targeted actions, an area or device selection is resolved to the matching entities at creation. Later changes in area membership do not change that list. Choose specific targets. Empty selections, `all` and templates in these selectors are rejected.
 
-If starting fails, the integration can attempt to turn off entities that were known to be off before a matching turn-on and turn-off pair. This also helps recover an interrupted start after a restart. For other cases, check the failure record and the device. An arbitrary end script could cause new side effects, so it is never run automatically to undo an uncertain start. Use independent safety controls on equipment that needs them.
+If starting fails or HA restarts during the start, the integration can attempt to turn off devices that were known to be off beforehand. Recovery covers consecutive, directly targeted turn-on steps at the beginning of the start sequence. The end sequence must consist of matching, enabled turn-off steps. A delay, condition or other action ends the set of starts eligible for automatic recovery. If only some of the devices can be recovered, the job is marked failed so you can review it and check the equipment. An arbitrary end script could cause new side effects, so it is never run automatically to undo an uncertain start. Use independent safety controls on equipment that needs them.
 
 For common actions, Deferred Actions can suggest a sensible opposite action automatically, including:
 

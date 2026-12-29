@@ -254,31 +254,28 @@ class DeferredJob:
     def _validate_recovery(self) -> None:
         """Only a literal subset of the recorded end targets can be auto-recovered."""
         steps = self.linkage["recovery"]
-        end = self.sequence[0]
-        action = end.get("action") or end.get("service")
-        target = end.get("target")
         if (
             self.status != JobStatus.EXECUTING
             or self.linkage.get("operation") != "run_for"
-            or len(self.sequence) != 1
-            or end.get("enabled", True) is not True
-            or action not in INVERSE_ACTIONS.values()
-            or not action.endswith(".turn_off")
-            or not isinstance(target, dict)
             or not isinstance(steps, list)
-            or len(steps) != 1
-            or not isinstance(steps[0], dict)
-            or not isinstance(steps[0].get("target"), dict)
         ):
             raise InvalidActionError("Invalid run_for recovery marker")
-        entities = normalize_entity_ids(steps[0]["target"].get("entity_id"))
-        if (
-            not entities
-            or steps != [{"action": action, "target": {"entity_id": entities}}]
-            or not set(entities).issubset(normalize_entity_ids(target.get("entity_id")))
-            or any(entity.partition(".")[0] != action.partition(".")[0] for entity in entities)
-        ):
-            raise InvalidActionError("Invalid run_for recovery targets")
+        allowed = paired_end_targets(self.sequence)
+        seen = set()
+        for step in steps:
+            if not isinstance(step, dict) or not isinstance(step.get("target"), dict):
+                raise InvalidActionError("Invalid run_for recovery step")
+            action = step.get("action")
+            entities = normalize_entity_ids(step["target"].get("entity_id"))
+            if (
+                not entities
+                or action not in allowed
+                or action in seen
+                or step != {"action": action, "target": {"entity_id": entities}}
+                or not set(entities).issubset(allowed[action])
+            ):
+                raise InvalidActionError("Invalid run_for recovery targets")
+            seen.add(action)
 
     def public_dict(self, local_tz: Any, now: datetime | None = None) -> dict[str, Any]:
         """Return JSON-safe public data with UTC and local time."""
@@ -320,6 +317,29 @@ def normalize_entity_ids(values: list[str]) -> list[str]:
     if not all(valid_entity_id(entity) for entity in entities):
         raise ValueError("target_entities must be a list of valid entity IDs")
     return list(dict.fromkeys(entities))
+
+
+def paired_end_targets(sequence: list[dict]) -> dict[str, set[str]]:
+    """Only direct, enabled turn-off steps can authorize automatic recovery."""
+    allowed: dict[str, set[str]] = {}
+    for step in sequence:
+        action = step.get("action") or step.get("service")
+        target = step.get("target")
+        if (
+            action not in INVERSE_ACTIONS.values()
+            or not action.endswith(".turn_off")
+            or step.get("enabled", True) is not True
+            or not isinstance(target, dict)
+            or set(target) != {"entity_id"}
+        ):
+            return {}
+        entities = normalize_entity_ids(target["entity_id"])
+        if not entities or any(
+            entity.partition(".")[0] != action.partition(".")[0] for entity in entities
+        ):
+            return {}
+        allowed.setdefault(action, set()).update(entities)
+    return allowed
 
 
 def literal_entities(value: Any) -> list[str]:
