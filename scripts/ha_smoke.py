@@ -1,0 +1,325 @@
+"""Exercise the actual integration across HA processes in throwaway profiles.
+
+Run as an ordinary Linux user in a checkout with the v1.8.1 commit available.
+Never accept a config path or run against an existing Home Assistant instance.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import logging
+import multiprocessing
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+from contextlib import contextmanager, suppress
+from datetime import timedelta
+from importlib.metadata import version
+from pathlib import Path
+
+from ha_harness import DOMAIN, ROOT, boot, prepare
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import __version__
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.util import dt as dt_util
+
+PREVIOUS = "55330c9973b504c7478d1ba17d6cc6d65b73cc17"
+QUEUE = ".storage/deferred_actions.jobs"
+LEGACY_JOBS = {"Pending timer": "pending", "Paused timer": "paused", "History": "cancelled"}
+
+
+def snapshot(profile: Path) -> dict:
+    return json.loads((profile / QUEUE).read_bytes())
+
+
+def statuses(profile: Path) -> dict[str, str]:
+    return {item["name"]: item["status"] for item in snapshot(profile)["data"]["jobs"]}
+
+
+async def call(hass: HomeAssistant, action: str, **data) -> dict:
+    result = await hass.services.async_call(
+        DOMAIN, action, data, blocking=True, return_response=True
+    )
+    return result["job"]
+
+
+async def seed(manager):
+    # The v1.8.1 service dispatcher is broken. Use the same entry point as its
+    # working panel, including genuine v1.8.1 serialization and immediate saves.
+    for name, state in LEGACY_JOBS.items():
+        job = await manager.async_create(
+            name=name,
+            delay={"hours": 24},
+            source="frontend",
+            sequence=[{"action": "probe.record", "data": {"event": name}}],
+        )
+        if state == "paused":
+            await manager.async_pause(job["id"])
+        elif state == "cancelled":
+            await manager.async_cancel(job["id"])
+
+
+@contextmanager
+def restricted(path: Path, permissions: int):
+    """Simulate actual filesystem failures only within the new disposable profile."""
+    previous = stat.S_IMODE(path.stat().st_mode)
+    path.chmod(permissions)
+    try:
+        yield
+    finally:
+        path.chmod(previous)
+
+
+async def unavailable_read(hass, entry, path):
+    before = path.read_bytes()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    with restricted(path, 0):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        assert entry.state is ConfigEntryState.SETUP_RETRY, entry.state
+        assert not hass.services.has_service(DOMAIN, "create")
+    assert path.read_bytes() == before
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.manager.available
+
+
+async def storage_outage(hass, manager, path, calls):
+    """Force a refused create, then an unavailable disk at the instant a job is due."""
+    sequence = {"action": "probe.record", "data": {"event": "recovered"}}
+    before = path.read_bytes()
+    with restricted(path.parent, 0o500):
+        try:
+            await call(hass, "create", name="Rejected", delay="00:20:00", sequence=sequence)
+        except ServiceValidationError as err:
+            assert err.translation_key == "storage_unavailable", err
+        else:
+            raise AssertionError("An unconfirmed write was acknowledged")
+        assert path.read_bytes() == before
+        assert manager._retry_delay == 5
+    await manager._async_retry_storage(dt_util.utcnow())
+    assert not manager._retry_delay
+    job = await call(hass, "create", name="Outage", delay="00:00:02", sequence=sequence)
+    committed = path.read_bytes()
+    done = asyncio.Event()
+    release = manager.async_subscribe(
+        lambda event: done.set() if event["event"] == "job_completed" else None
+    )
+    with restricted(path.parent, 0o500):
+        # Wait for the real timer. Any busy loop will change the retry state,
+        # publish events, or cause the outer timeout to fire.
+        for _ in range(160):
+            if manager._retry_delay:
+                break
+            await asyncio.sleep(0.05)
+        assert manager._retry_delay == 5, manager._retry_delay
+        retry = manager._cancel_next
+        assert retry
+        await asyncio.sleep(0.35)
+        assert manager._cancel_next is retry
+        assert path.read_bytes() == committed
+        assert not calls
+        assert manager.async_get(job_id=job["id"])["status"] == "pending"
+    async with asyncio.timeout(12):
+        await done.wait()
+    release()
+    assert not manager._retry_delay
+    assert calls == [{"event": "recovered"}]
+    assert all(j.name != "Rejected" for j in manager.jobs.values())
+
+
+async def exercise(hass, entry, profile, calls):
+    manager = entry.runtime_data.manager
+    assert statuses(profile) == LEGACY_JOBS
+    assert snapshot(profile)["minor_version"] == 4
+    assert manager.async_get(name="Pending timer")["needs_review"]
+    domain, describe = hass.data["logbook"].external_events["deferred_actions_job_created"]
+    assert domain == DOMAIN
+    assert describe(None) == {"name": "Deferred Actions", "message": "scheduled an action"}
+
+    path = profile / QUEUE
+    await unavailable_read(hass, entry, path)
+    assert not manager.available
+    manager = entry.runtime_data.manager
+    # Let HA flush its one-second config entry and auth saves first, so that
+    # taking .storage offline exercises the queue in isolation.
+    await asyncio.sleep(1.5)
+    assert (path.parent / "core.config_entries").is_file()
+    await storage_outage(hass, manager, path, calls)
+
+    job = await call(
+        hass,
+        "create",
+        name="Templates",
+        delay="00:20:00",
+        conditions=[{"condition": "time", "after": "00:00:00"}],
+        sequence={"action": "probe.record", "data": {"value": "{{ states('switch.heater') }}"}},
+    )
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert manager._cancel_next is None and not manager.available
+    manager = entry.runtime_data.manager
+    result = await call(hass, "execute_now", job_id=job["id"])
+    assert result["status"] == "completed", result
+    assert calls.pop() == {"value": "off"}
+
+    timer = await call(
+        hass,
+        "run_for",
+        name="Area switch",
+        start_action="switch.turn_on",
+        target={"area_id": "kitchen"},
+        duration="00:20:00",
+    )
+    assert hass.states.is_state("switch.heater", "on")
+    assert timer["target_entities"] == ["switch.heater"]
+    await call(hass, "execute_now", job_id=timer["id"])
+    assert hass.states.is_state("switch.heater", "off")
+
+    # Simulate the timer being delivered well past a 30-minute grace period.
+    late = await call(
+        hass,
+        "create",
+        name="Sleep",
+        delay="00:00:30",
+        overdue_grace={"minutes": 30},
+        sequence={"action": "probe.record"},
+    )
+    await manager._async_due_callback(dt_util.utcnow() + timedelta(hours=3))
+    assert manager.async_get(job_id=late["id"])["status"] == "missed"
+    assert calls == [{"event": "recovered"}]
+
+
+async def interrupt(hass, profile, calls, name):
+    """Interrupt a real HA script between two distinct actions."""
+    job = await call(
+        hass,
+        "create",
+        name=name,
+        delay="01:00:00",
+        sequence=[
+            {"action": "probe.record", "data": {"event": "first"}},
+            {"delay": "00:25:00"},
+            {"action": "probe.record", "data": {"event": "never"}},
+        ],
+    )
+    task = hass.async_create_background_task(
+        call(hass, "execute_now", job_id=job["id"]), "Smoke test immediate execution"
+    )
+    for _ in range(500):
+        if calls and calls[-1] == {"event": "first"}:
+            break
+        if task.done():
+            raise AssertionError(task.result())
+        await asyncio.sleep(0.01)
+    assert calls[-1] == {"event": "first"}
+    assert statuses(profile)[name] == "executing"
+    if name == "Abrupt exit":
+        # The parent validates the durable marker before and after the next boot.
+        os._exit(0)
+    await hass.async_stop()
+    with suppress(asyncio.CancelledError):
+        await task
+    assert not any(c.get("event") == "never" for c in calls)
+    assert statuses(profile)[name] == "failed"
+
+
+async def run_stage(profile: Path, phase: str):
+    hass, entry, calls = await boot(profile, prepare(profile))
+    manager = entry.runtime_data.manager
+    if phase == "seed":
+        await seed(manager)
+    elif phase == "upgrade":
+        await exercise(hass, entry, profile, calls)
+        await interrupt(hass, profile, calls, "Shutdown")
+        return
+    elif phase == "crash":
+        assert manager.async_get(name="Shutdown")["status"] == "failed"
+        assert not calls
+        await interrupt(hass, profile, calls, "Abrupt exit")
+        raise AssertionError("Expected the process to exit")
+    elif phase == "recover":
+        for _ in range(500):
+            if manager.async_get(name="Abrupt exit")["status"] == "failed":
+                break
+            await asyncio.sleep(0.01)
+        assert manager.async_get(name="Abrupt exit")["status"] == "failed"
+        assert manager.async_get(name="Shutdown")["status"] == "failed"
+        assert manager.async_get(name="Outage")["status"] == "completed"
+        assert not manager.invalid_records
+    elif phase == "rollback":
+        assert not manager.invalid_records
+        assert {j.name: j.status.value for j in manager.jobs.values()} == LEGACY_JOBS
+    else:
+        raise ValueError(phase)
+    assert not calls
+    await hass.async_stop()
+
+
+def worker(profile: Path, phase: str):
+    logging.basicConfig(level=logging.WARNING)
+    asyncio.run(run_stage(profile, phase))
+
+
+def run(profile: Path, phase: str):
+    print(f"HA {__version__} | {phase}", flush=True)
+    child = multiprocessing.get_context("spawn").Process(target=worker, args=(profile, phase))
+    child.start()
+    child.join(120)
+    if child.is_alive():
+        child.kill()
+        child.join()
+        raise TimeoutError(phase)
+    if child.exitcode:
+        raise RuntimeError(f"Child failed during {phase}")
+
+
+def main():
+    if not sys.platform.startswith("linux") or os.geteuid() == 0:
+        raise RuntimeError("The permission checks require an unprivileged Linux user")
+    print(f"Testing HA {__version__}, frontend {version('home-assistant-frontend')}", flush=True)
+    with (
+        tempfile.TemporaryDirectory(prefix="deferred-ha-") as old,
+        tempfile.TemporaryDirectory(prefix="deferred-ha-") as new,
+        tempfile.TemporaryDirectory(prefix="deferred-src-") as source,
+    ):
+        previous, profile = Path(old), Path(new)
+        # Pin the exact baseline under test. Only materialize its custom component.
+        archive = subprocess.check_output(
+            ["git", "archive", PREVIOUS, f"custom_components/{DOMAIN}"], cwd=ROOT
+        )
+        with tarfile.open(fileobj=io.BytesIO(archive)) as files:
+            files.extractall(source, filter="data")
+        prepare(previous, source=Path(source))
+        prepare(profile)
+        run(previous, "seed")
+        assert statuses(previous) == LEGACY_JOBS
+        assert snapshot(previous)["minor_version"] == 3
+        original = (previous / QUEUE).read_bytes()
+        shutil.copyfile(previous / QUEUE, profile / QUEUE)
+        run(profile, "upgrade")
+        backup = profile / (QUEUE + ".v1.3.bak")
+        assert backup.read_bytes() == original
+        assert not backup.stat().st_mode & 0o077
+        assert statuses(profile)["Shutdown"] == "failed"
+        run(profile, "crash")
+        assert statuses(profile)["Abrupt exit"] == "executing"
+        run(profile, "recover")
+        assert statuses(profile)["Abrupt exit"] == "failed"
+        assert backup.read_bytes() == original
+        # Both processes have stopped. Restore the original snapshot and boot
+        # the previous integration on the same release of HA.
+        shutil.copyfile(backup, previous / QUEUE)
+        run(previous, "rollback")
+        assert statuses(previous) == LEGACY_JOBS
+    print(f"PASS HA {__version__}: upgrade, I/O, actions, restart and rollback", flush=True)
+
+
+if __name__ == "__main__":
+    main()

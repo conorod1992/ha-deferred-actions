@@ -828,24 +828,49 @@ These implementation details are not required for normal use.
 
 ## Development
 
-Python 3.12 or newer is used with Ruff and pytest.
+Use a separate Linux virtual environment for each HA version. The pytest plugins pin their own HA releases. The suite includes fast unit tests and `tests/real_ha`, which loads the integration through HA, calls registered actions and WebSocket commands, and uses real files in temporary config directories.
 
-The frontend uses Lit, TypeScript, ESLint, Vitest and Vite.
-
-```text
+```sh
+# Python 3.14 and HA 2026.10.4
+python -m pip install -r requirements_test.txt
+python scripts/set_release_version.py --check
 python -m ruff format --check .
 python -m ruff check .
 python -m pytest
 
+# In another environment with Python 3.12 and HA 2024.12.5
+python -m pip install -r requirements_test_min.txt
+python -m pytest
+```
+
+The frontend uses Lit, TypeScript, ESLint, Vitest and Vite. CI checks the committed bundle for drift. Build it before running browser tests.
+
+```sh
 cd frontend
 npm ci
 npm run typecheck
 npm run lint
 npm test
 npm run build
+cd ..
 ```
 
-CI also runs HACS and Hassfest validation and verifies that a clean frontend build produces no diff from the committed bundle.
+### Full Home Assistant tests
+
+The [runtime matrix](.github/workflows/ha-runtime.yml) runs HA 2024.12.5, 2026.11.3, 2026.12.4 and 2027.1.0.dev0 at [d5d8a00](https://github.com/home-assistant/core/commit/d5d8a002d1351b700e32f33828687431a18d8143). Chromium runs against the oldest and latest stable versions in this matrix. HA supplies each version's matching frontend. CI also runs HACS and Hassfest.
+
+Use a separate environment with the chosen HA release and no pytest plugin. This example uses Python 3.14. Run as a regular Linux user in a checkout containing commit `55330c9`. The tests use loopback, disposable HA profiles and simulated entities. They do not connect to your home.
+
+```sh
+python -m pip install homeassistant==2026.12.4
+python scripts/ha_requirements.py | python -m pip install -r /dev/stdin
+python scripts/ha_smoke.py
+cd frontend
+npx playwright install --with-deps chromium
+HA_PYTHON="$(command -v python)" npm run test:browser
+```
+
+The smoke test boots v1.8.1 to produce a populated queue, upgrades it, denies read and write access temporarily, interrupts scripts, terminates a test process and restores the original backup. Permission errors during the outage and recorder warnings after that abrupt exit are expected. Check for the final `PASS` line. Keep browser traces local because they can include credentials for the temporary HA session.
 
 ---
 

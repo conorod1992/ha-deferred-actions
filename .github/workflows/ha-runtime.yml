@@ -1,0 +1,78 @@
+name: Home Assistant runtime
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    name: HA ${{ matrix.ha }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {ha: "2024.12.5", python: "3.12", browser: true}
+          - {ha: "2026.11.3", python: "3.14"}
+          - {ha: "2026.12.4", python: "3.14", browser: true}
+          - {ha: "2027.1.0.dev0", python: "3.14", dev: "d5d8a002d1351b700e32f33828687431a18d8143"}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          # The rollback test also boots the v1.8.1 integration from git.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: scripts/ha_requirements.py
+      - uses: actions/checkout@v4
+        if: matrix.dev
+        with:
+          repository: home-assistant/core
+          ref: ${{ matrix.dev }}
+          path: .ha-dev
+          persist-credentials: false
+      - name: Install HA and its matching integrations
+        env:
+          HA_VERSION: ${{ matrix.ha }}
+        run: |
+          if [ -d .ha-dev ]; then
+            python -m pip install --editable .ha-dev
+          else
+            python -m pip install "homeassistant==$HA_VERSION"
+          fi
+          python scripts/ha_requirements.py > "$RUNNER_TEMP/ha-extras.txt"
+          python -m pip install -r "$RUNNER_TEMP/ha-extras.txt"
+          python -m pip check
+          python -c "import os, homeassistant.const as ha; assert ha.__version__ == os.environ['HA_VERSION'], ha.__version__"
+      - name: Exercise upgrades, storage failures, execution and recovery
+        run: python scripts/ha_smoke.py
+      - uses: actions/setup-node@v4
+        if: matrix.browser
+        with: {node-version: 22, cache: npm, cache-dependency-path: frontend/package-lock.json}
+      - name: Test the committed panel in real HA
+        if: matrix.browser
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run test:browser
+      - name: Preserve browser failure screenshots
+        if: failure() && matrix.browser
+        uses: actions/upload-artifact@v4
+        with:
+          name: panel-screenshots-${{ matrix.ha }}
+          # Traces include short-lived credentials for the disposable server.
+          path: frontend/test-results/**/*.png
+          retention-days: 7
+          if-no-files-found: ignore

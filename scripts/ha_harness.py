@@ -12,6 +12,7 @@ import sys
 import tempfile
 from datetime import timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from homeassistant import bootstrap, loader
 from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_READ_ONLY
@@ -37,9 +38,6 @@ def prepare(profile: Path, *, source: Path = ROOT) -> int:
         return int(marker.read_text())
     if any(profile.iterdir()):
         raise ValueError("Test config must be empty")
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
     shutil.copytree(source / "custom_components" / DOMAIN, profile / "custom_components" / DOMAIN)
     probe = profile / "custom_components" / "probe"
     probe.mkdir()
@@ -64,12 +62,37 @@ def prepare(profile: Path, *, source: Path = ROOT) -> int:
         )
     )
     (profile / "configuration.yaml").touch()
-    marker.write_text(str(port))
-    return port
+    marker.write_text("0")
+    return 0
 
 
 async def boot(profile: Path, port: int):
-    hass = HomeAssistant(str(profile))
+    """Hold the loopback socket until HA takes ownership, even in parallel CI."""
+    loop = asyncio.get_running_loop()
+    create_server = loop.create_server
+    with socket.socket() as reserved:
+        # A browser restart needs to rebind the same port after disconnecting.
+        reserved.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        reserved.bind(("127.0.0.1", port))
+        reserved.listen()
+        selected = reserved.getsockname()[1]
+        (profile / ".test-port").write_text(str(selected))
+
+        async def loopback_only(factory, host, port, **kwargs):
+            if port != selected or host not in (["127.0.0.1"], "127.0.0.1"):
+                raise AssertionError("Unexpected server address in the isolated HA test")
+            return await create_server(factory, sock=reserved.dup(), **kwargs)
+
+        with patch.object(loop, "create_server", loopback_only):
+            hass = HomeAssistant(str(profile))
+            try:
+                return await _boot_reserved(hass, selected)
+            except BaseException:
+                await hass.async_stop()
+                raise
+
+
+async def _boot_reserved(hass: HomeAssistant, port: int):
     loader.async_setup(hass)
     hass.config.skip_pip = True
     config = {
@@ -96,9 +119,18 @@ async def boot(profile: Path, port: int):
     assert {"frontend", "recorder", "logbook"} <= hass.config.components
     # Some HA versions require confirmation of the initial test HTTP settings.
     # Check that our isolated loopback port is listening before keeping them.
-    _, writer = await asyncio.open_connection("127.0.0.1", port)
-    writer.close()
-    await writer.wait_closed()
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    try:
+        # Complete a request before shutdown so the peer has drained its
+        # transport too, even on a short seed or rollback boot.
+        writer.write(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        await writer.drain()
+        async with asyncio.timeout(10):
+            response = await reader.read()
+        assert response.startswith(b"HTTP/1.1 200"), response[:80]
+    finally:
+        writer.close()
+        await writer.wait_closed()
     if hasattr(http, "async_get_and_load_store"):
         store = await http.async_get_and_load_store(hass)
         if store.pending:
@@ -186,7 +218,7 @@ async def serve(profile: Path, port: int):
             )
         # Dedicated pipe to the Playwright worker. Do not log access tokens.
         with os.fdopen(3, "w") as pipe:
-            json.dump(await session(hass, port), pipe)
+            json.dump(await session(hass, prepare(profile)), pipe)
         await hass.async_add_executor_job(sys.stdin.readline)
     finally:
         await hass.async_stop()
