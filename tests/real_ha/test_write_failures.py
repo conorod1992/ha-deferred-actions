@@ -96,8 +96,10 @@ async def test_failed_cleanup_and_recovery_publish_no_job_events(hass, entry):
     with patch.object(manager._storage._store, "async_save"), pytest.raises(StorageError):
         await manager._async_due_callback(utc_now())
     assert manager.jobs[job["id"]].status == "pending"
-    assert not events
+    await hass.async_block_till_done()
+    assert events == [{"event": "storage_health", "storage_healthy": False}]
     await manager._async_retry_storage(utc_now())
+    assert events[-1] == {"event": "storage_health", "storage_healthy": True}
     await manager._async_due_callback(utc_now())
     assert manager.jobs[job["id"]].status == "missed"
     events.clear()
@@ -105,8 +107,12 @@ async def test_failed_cleanup_and_recovery_publish_no_job_events(hass, entry):
     with patch.object(manager._storage._store, "async_save"), pytest.raises(StorageError):
         await manager.async_cleanup_history()
     assert manager.jobs[job["id"]].status == "missed"
-    assert not events
+    # Health pushes are scheduled after rollback. Drain them before
+    # retrying so a late callback cannot observe the next operation.
+    await hass.async_block_till_done()
+    assert events == [{"event": "storage_health", "storage_healthy": False}]
     await manager._async_retry_storage(utc_now())
+    assert events[-1] == {"event": "storage_health", "storage_healthy": True}
     assert await manager.async_cleanup_history() == {"deleted_count": 1}
 
 
