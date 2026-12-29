@@ -9,6 +9,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
+from custom_components.deferred_actions import services
 from custom_components.deferred_actions.const import DOMAIN
 from custom_components.deferred_actions.models import utc_now
 from custom_components.deferred_actions.storage import DeferredActionsStorage
@@ -664,13 +665,24 @@ async def test_progressive_journal_preserves_service_responses_and_context(hass,
     )
 
 
-@pytest.mark.parametrize("change", ["write_error", "new_state"])
+@pytest.mark.parametrize(
+    "change", ["write_error", "new_state", "cancel_after_save", "repair_error"]
+)
 async def test_second_journal_failure_compensates_only_the_first_call(
     hass, entry, switches, monkeypatch, change
 ):
     hass.states.async_set("switch.pump", "off")
     manager = entry.runtime_data.manager
     save = manager._storage._store.async_save
+
+    checking = asyncio.Event()
+    authorize = services.async_authorize
+
+    async def after_save(*args, **kwargs):
+        if change == "cancel_after_save" and hass.states.is_state("switch.pump", "on"):
+            checking.set()
+            await asyncio.Event().wait()
+        return await authorize(*args, **kwargs)
 
     async def during_second_save(data):
         if data["jobs"] and manager._start_intents:
@@ -679,16 +691,45 @@ async def test_second_journal_failure_compensates_only_the_first_call(
                 if change == "write_error":
                     raise OSError("second write failed")
                 hass.states.async_set("switch.pump", "on")
+            elif change == "repair_error" and hass.states.is_state("switch.pump", "on"):
+                raise OSError("rollback journal is read-only")
         await save(data)
 
+    disk_targets = []
+
+    async def inspect_rollback(call):
+        saved, rejected = await DeferredActionsStorage(hass).async_load()
+        assert not rejected
+        marker = next(iter(saved.values())).linkage["recovery"]
+        disk_targets.extend(marker[0]["target"]["entity_id"])
+        switches.append(call.service)
+        for entity in call.data["entity_id"]:
+            hass.states.async_set(entity, "off")
+
+    hass.services.async_register("switch", "turn_off", inspect_rollback)
     monkeypatch.setattr(manager._storage._store, "async_save", during_second_save)
-    with pytest.raises(HomeAssistantError):
-        await run(hass, two_switches())
+    if change == "cancel_after_save":
+        monkeypatch.setattr(services, "async_authorize", after_save)
+        pending = asyncio.create_task(run(hass, two_switches()))
+        async with asyncio.timeout(5):
+            try:
+                await checking.wait()
+            finally:
+                pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+    else:
+        with pytest.raises(HomeAssistantError):
+            await run(hass, two_switches())
+    if change != "repair_error":
+        assert disk_targets == ["switch.heater"]
+    else:
+        assert manager._storage_issue and manager._retry_delay
     assert switches == ["turn_on", "turn_off"]
     assert hass.states.is_state("switch.heater", "off")
-    assert hass.states.is_state("switch.pump", "on" if change == "new_state" else "off")
+    assert hass.states.is_state("switch.pump", "off" if change == "write_error" else "on")
     assert not manager._create_reservations and not manager._start_intents
-    if change == "write_error":
+    if change in {"write_error", "repair_error"}:
         await manager._async_retry_storage(utc_now())
     assert await DeferredActionsStorage(hass).async_load() == ({}, [])
 

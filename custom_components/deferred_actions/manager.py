@@ -1112,6 +1112,24 @@ class DeferredActionsManager:
                     await self._restore_cancelled_start_locked()
                 raise
 
+    async def async_restrict_start_recovery(
+        self, prepared: _PreparedCreate, recovery: list[dict], *, incomplete: bool
+    ) -> None:
+        """Drop a checkpoint that failed its final checks before dispatch."""
+        async with self._lock:
+            intent = self._start_intents.get(prepared.job.id)
+            if intent is None or intent.linkage["recovery"] == recovery:
+                return
+            # Compensation itself can block. A restart during that interval
+            # must only consider the steps that actually reached dispatch.
+            intent.linkage.update(recovery=recovery, incomplete=incomplete)
+            try:
+                await self._save_and_schedule_locked()
+            except (StorageError, OSError):
+                # The normal retry will use the corrected in-memory snapshot.
+                # Still attempt the eligible turn-offs during an outage.
+                pass
+
     async def async_fail_start(self, prepared: _PreparedCreate, *, compensated: bool) -> None:
         """Retain unfinished end actions for review, never as runnable timers."""
         async with self._lock:

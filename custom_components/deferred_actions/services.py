@@ -367,6 +367,9 @@ async def async_run_for(
         async def finish_failure() -> None:
             compensated = not started
             if recovery_runtime:
+                await manager.async_restrict_start_recovery(
+                    prepared, recovery, incomplete=incomplete
+                )
                 try:
                     async with asyncio.timeout(10):
                         await async_run_recovery(manager.hass, recovery_runtime, context)
