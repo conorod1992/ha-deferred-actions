@@ -105,3 +105,40 @@ async def test_partially_available_targets_warn_without_blocking(hass, entry, re
     result = await manager.async_execute_now(job["id"])
     assert result["status"] == "completed" and "switch.away" in result["terminal_reason"]
     assert len(recorded) == 1
+
+
+async def test_changing_wait_replaces_deadline_and_zero_releases_it(hass, entry, recorded, freezer):
+    manager = entry.runtime_data.manager
+    job = await prepare(manager, "missing")
+    manager.update_options({"target_ready_timeout": 5})
+    now = manager._activated_at
+    job.execute_at = now - timedelta(seconds=2)
+    manager._startup_pending[job.id] = job.revision
+    await manager._async_due_callback(now)
+    assert manager._readiness[job.id].deadline == now + timedelta(seconds=5)
+    manager.update_options({"target_ready_timeout": 30})
+    freezer.move_to(now + timedelta(seconds=6))
+    # Simulate delivery of the previously armed timer. It must not be rearmed
+    # with a past deadline while the newly configured wait is still in effect.
+    await manager._async_due_callback(utc_now())
+    assert manager._readiness[job.id].deadline == now + timedelta(seconds=30)
+    done = asyncio.Event()
+    manager.async_subscribe(lambda ev: done.set() if ev["event"] == "job_failed" else None)
+    manager.update_options({"target_ready_timeout": 0})
+    async with asyncio.timeout(3):
+        await done.wait()
+    assert job.status == "failed"
+    assert not manager._readiness and not recorded
+
+
+async def test_grace_cannot_overflow_and_block_other_due_jobs(hass, entry, recorded):
+    manager = entry.runtime_data.manager
+    waiting = await prepare(manager, "waiting", overdue_grace={"days": 9999999})
+    ready = await prepare(manager, "probe")
+    for job in manager.jobs.values():
+        job.execute_at = utc_now() - timedelta(minutes=5)
+        manager._startup_pending[job.id] = job.revision
+    await manager._async_due_callback(utc_now())
+    assert waiting.id in manager._readiness
+    assert ready.status == "completed" and len(recorded) == 1
+    await manager.async_cancel(waiting.id)

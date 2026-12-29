@@ -249,7 +249,18 @@ class DeferredActionsManager:
         return True
 
     def update_options(self, options: dict[str, Any]) -> None:
+        previous = self.options
         self.options = {**DEFAULT_OPTIONS, **options}
+        # A previously armed deadline can now be too early (busy loop) or
+        # too late. Re-evaluate the pending jobs under the normal queue lock.
+        if self._readiness and any(
+            previous[key] != self.options[key]
+            for key in (CONF_READY_TIMEOUT, CONF_OVERDUE_POLICY, CONF_OVERDUE_GRACE_MINUTES)
+        ):
+            for wait in self._readiness.values():
+                wait.unsubscribe()
+            self._readiness.clear()
+            self._async_timer(utc_now())
 
     @callback
     def async_subscribe(self, listener: Callable[[dict[str, Any]], None]) -> Callable[[], None]:
@@ -477,8 +488,10 @@ class DeferredActionsManager:
         """Leave recovered work pending and editable while devices come online."""
         deadline = self._activated_at + timedelta(seconds=self.options[CONF_READY_TIMEOUT])
         policy, grace = self._effective_overdue(job)
-        if policy == OVERDUE_GRACE:
-            deadline = min(deadline, job.execute_at + grace + timedelta(microseconds=1))
+        # Compare durations first. A valid timedelta can extend beyond year
+        # 9999, even though the readiness wait itself is at most ten minutes.
+        if policy == OVERDUE_GRACE and grace < deadline - job.execute_at:
+            deadline = job.execute_at + grace + timedelta(microseconds=1)
         if job.valid_until:
             deadline = min(deadline, job.valid_until)
         if now >= deadline:
