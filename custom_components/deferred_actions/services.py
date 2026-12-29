@@ -25,6 +25,7 @@ from .run_for import (
     validate_end_services,
 )
 from .targets import TARGET_KEYS, inspect_targets
+from .tasks import async_wait_for_task
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -362,6 +363,18 @@ async def async_run_for(
         recovery_runtime = None
         incomplete = journaled = started = False
         variables = None
+
+        async def finish_failure() -> None:
+            compensated = not started
+            if recovery_runtime:
+                try:
+                    async with asyncio.timeout(10):
+                        await async_run_recovery(manager.hass, recovery_runtime, context)
+                    compensated = not incomplete and confirmed_off(manager.hass, recovery)
+                except (Exception, asyncio.CancelledError):
+                    _LOGGER.exception("Failed to compensate run-for operation")
+            await manager.async_fail_start(prepared, compensated=compensated)
+
         try:
             for segment in start_segments(start_sequence, end_sequence):
                 steps = start_sequence[segment]
@@ -399,15 +412,12 @@ async def async_run_for(
         except BaseException:
             if not journaled:
                 raise
-            compensated = not started
-            if recovery_runtime:
-                try:
-                    async with asyncio.timeout(10):
-                        await async_run_recovery(manager.hass, recovery_runtime, context)
-                    compensated = not incomplete and confirmed_off(manager.hass, recovery)
-                except (Exception, asyncio.CancelledError):
-                    _LOGGER.exception("Failed to compensate run-for operation")
-            await manager.async_fail_start(prepared, compensated=compensated)
+            # A caller or unload can stop the start script. Once recovery
+            # begins, finish it and settle its journal before propagating a
+            # later cancellation, even if the caller is cancelled twice.
+            await async_wait_for_task(
+                manager.hass.async_create_task(finish_failure(), "Settle failed run_for start")
+            )
             raise
 
     try:
@@ -415,7 +425,12 @@ async def async_run_for(
     except ScriptAborted as err:
         raise InvalidActionError(str(err)) from err
     finally:
-        await manager.async_abort_create(prepared)
+        if prepared.reservation_token is not None:
+            await async_wait_for_task(
+                manager.hass.async_create_task(
+                    manager.async_abort_create(prepared), "Release run_for key"
+                )
+            )
 
 
 async def async_dispatch(
