@@ -48,31 +48,31 @@ test("History puts the most recently finished job first and has no overdue text"
   await expect(panel.locator(".dialog.wide")).not.toContainText("overdue by");
 });
 
-test("open tab recovers the missed snapshot and live events after HA restarts", async ({
-  panel,
-  page,
-  server,
-}) => {
-  test.setTimeout(150_000);
-  await page.evaluate(() => {
-    window.restartCheck = "same page";
-  });
-  await expect.poll(() => panel.evaluate((element) => element.nativeReady)).toBe(true);
-  await page.waitForLoadState("networkidle");
-  await page.context().setOffline(true);
-  try {
-    await server.restart();
-  } finally {
-    await page.context().setOffline(false);
-  }
-  await expect(panel.locator("article.job").filter({ hasText: "Added while offline" })).toHaveCount(1, {
-    timeout: 75_000,
-  });
-  expect(await page.evaluate(() => window.restartCheck)).toBe("same page");
-  await command(page, "create", {
-    name: "Live after restart",
-    delay: "00:20:00",
-    sequence: { action: "probe.record" },
-  });
-  await expect(panel.locator("article.job").filter({ hasText: "Live after restart" })).toHaveCount(1);
-});
+test(
+  "open tab recovers the missed snapshot and live events after HA restarts",
+  { tag: "@offline" },
+  async ({ panel, page, server }) => {
+    test.setTimeout(150_000);
+    await page.evaluate(() => {
+      window.restartCheck = "same page";
+    });
+    await expect.poll(() => panel.evaluate((element) => element.nativeReady)).toBe(true);
+    await page.waitForLoadState("networkidle");
+    await page.context().setOffline(true);
+    try {
+      await server.restart();
+    } finally {
+      await page.context().setOffline(false);
+    }
+    await expect(panel.locator("article.job").filter({ hasText: "Added while offline" })).toHaveCount(1, {
+      timeout: 75_000,
+    });
+    expect(await page.evaluate(() => window.restartCheck)).toBe("same page");
+    await command(page, "create", {
+      name: "Live after restart",
+      delay: "00:20:00",
+      sequence: { action: "probe.record" },
+    });
+    await expect(panel.locator("article.job").filter({ hasText: "Live after restart" })).toHaveCount(1);
+  },
+);

@@ -65,8 +65,9 @@ jobs:
         working-directory: frontend
         run: |
           npm ci
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium webkit
           npm run test:browser
+          npm run test:browser -- --browser=webkit
       - name: Preserve browser failure screenshots
         if: failure() && matrix.browser
         uses: actions/upload-artifact@v4

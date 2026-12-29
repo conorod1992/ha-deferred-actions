@@ -60,7 +60,7 @@ export const test = base.extend({
     },
     { scope: "worker", timeout: 120_000 },
   ],
-  panel: async ({ page, server }, use, testInfo) => {
+  panel: async ({ page, server, browserName }, use, testInfo) => {
     const failures = [];
     // The restart test deliberately takes the browser offline. HA lazy-loads
     // its own disconnect dialog at that point. Match its exact failed URL,
@@ -68,11 +68,19 @@ export const test = base.extend({
     const unavailable = new Set();
     const origin = server.current.url;
     page.on("requestfailed", (request) => {
-      if (
-        request.failure()?.errorText === "net::ERR_INTERNET_DISCONNECTED" &&
-        request.url().startsWith(origin + "/frontend_latest/")
-      ) {
+      if (!testInfo.tags.includes("@offline") || !request.url().startsWith(origin + "/frontend_latest/"))
+        return;
+      const failure = request.failure()?.errorText;
+      if (failure === "net::ERR_INTERNET_DISCONNECTED") {
         unavailable.add("Failed to fetch dynamically imported module: " + request.url());
+      } else if (
+        browserName === "webkit" &&
+        request.resourceType() === "script" &&
+        failure === "WebKit encountered an internal error"
+      ) {
+        // WebKit's pageerror has no URL. Only allow it when we saw the
+        // corresponding failed HA shell module during the offline test.
+        unavailable.add("TypeError: Importing a module script failed.");
       }
     });
     // HA 2024.12 ha-sidebar also unsubscribes its old persistent notification
@@ -83,6 +91,7 @@ export const test = base.extend({
     const panelSubscriptions = [];
     page.on("websocket", (socket) => {
       const requests = new Map();
+      const previousNotifications = new Set(notificationIds);
       const sidebarUnsubscribes = new Set();
       let subscribed = false;
       socket.on("framesent", ({ payload }) => {
@@ -90,7 +99,13 @@ export const test = base.extend({
         const { id, type, subscription } = JSON.parse(payload);
         if (!id) return;
         if (type === "persistent_notification/subscribe") notificationIds.add(id);
-        if (type === "unsubscribe_events" && notificationIds.has(subscription) && !requests.has(subscription))
+        // IDs restart on each socket. An old sidebar ID may now belong
+        // to an unrelated one-off request such as frontend/get_translations.
+        if (
+          type === "unsubscribe_events" &&
+          previousNotifications.has(subscription) &&
+          requests.get(subscription) !== "deferred_actions/subscribe"
+        )
           sidebarUnsubscribes.add(id);
         if (type === "deferred_actions/subscribe") {
           if (subscribed) failures.push("Duplicate panel subscription");

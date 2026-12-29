@@ -859,7 +859,7 @@ cd ..
 
 ### Full Home Assistant tests
 
-The [runtime matrix](.github/workflows/ha-runtime.yml) runs HA 2024.12.5, 2026.11.3, 2026.12.4 and 2027.1.0.dev0 at [d5d8a00](https://github.com/home-assistant/core/commit/d5d8a002d1351b700e32f33828687431a18d8143). Chromium runs against the oldest and latest stable versions in this matrix. HA supplies each version's matching frontend. CI also runs HACS and Hassfest.
+The [runtime matrix](.github/workflows/ha-runtime.yml) runs HA 2024.12.5, 2026.11.3, 2026.12.4 and 2027.1.0.dev0 at [d5d8a00](https://github.com/home-assistant/core/commit/d5d8a002d1351b700e32f33828687431a18d8143). Chromium and WebKit run against the oldest and latest stable versions in this matrix. HA supplies each version's matching frontend. CI also runs HACS and Hassfest.
 
 Use a separate environment with the chosen HA release and no pytest plugin. This example uses Python 3.14. Run as a regular Linux user in a checkout containing commit `55330c9`. The tests use loopback, disposable HA profiles and simulated entities. They do not connect to your home.
 
@@ -868,8 +868,10 @@ python -m pip install homeassistant==2026.12.4
 python scripts/ha_requirements.py | python -m pip install -r /dev/stdin
 python scripts/ha_smoke.py
 cd frontend
-npx playwright install --with-deps chromium
-HA_PYTHON="$(command -v python)" npm run test:browser
+npx playwright install --with-deps chromium webkit
+export HA_PYTHON="$(command -v python)"
+npm run test:browser
+npm run test:browser -- --browser=webkit
 ```
 
 The smoke test boots v1.8.1 to produce a populated queue, upgrades it, denies read and write access temporarily, interrupts scripts, terminates a test process and restores the original backup. Permission errors during the outage and recorder warnings after that abrupt exit are expected. Check for the final `PASS` line. Keep browser traces local because they can include credentials for the temporary HA session.
