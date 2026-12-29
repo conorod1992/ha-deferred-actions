@@ -291,31 +291,31 @@ let be = class extends HTMLElement {
   }
 };
 be.elementStyles = [], be.shadowRootOptions = { mode: "open" }, be[Re("elementProperties")] = /* @__PURE__ */ new Map(), be[Re("finalized")] = /* @__PURE__ */ new Map(), On?.({ ReactiveElement: be }), (at.reactiveElementVersions ??= []).push("2.1.2");
-const Wt = globalThis, si = (t) => t, st = Wt.trustedTypes, ai = st ? st.createPolicy("lit-html", { createHTML: (t) => t }) : void 0, Ji = "$lit$", ae = `lit$${Math.random().toFixed(9).slice(2)}$`, Wi = "?" + ae, Mn = `<${Wi}>`, pe = document, De = () => pe.createComment(""), Le = (t) => t === null || typeof t != "object" && typeof t != "function", Zt = Array.isArray, Rn = (t) => Zt(t) || typeof t?.[Symbol.iterator] == "function", vt = `[ \t
+const Wt = globalThis, si = (t) => t, st = Wt.trustedTypes, ai = st ? st.createPolicy("lit-html", { createHTML: (t) => t }) : void 0, Ji = "$lit$", ae = `lit$${Math.random().toFixed(9).slice(2)}$`, Wi = "?" + ae, Mn = `<${Wi}>`, pe = document, Ie = () => pe.createComment(""), Le = (t) => t === null || typeof t != "object" && typeof t != "function", Zt = Array.isArray, Rn = (t) => Zt(t) || typeof t?.[Symbol.iterator] == "function", vt = `[ \t
 \f\r]`, Te = /<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g, li = /-->/g, ci = />/g, ue = RegExp(`>|${vt}(?:([^\\s"'>=/]+)(${vt}*=${vt}*(?:[^ \t
-\f\r"'\`<>=]|("|')|))|$)`, "g"), ui = /'/g, di = /"/g, Zi = /^(?:script|style|textarea|title)$/i, In = (t) => (i, ...n) => ({ _$litType$: t, strings: i, values: n }), k = In(1), xe = /* @__PURE__ */ Symbol.for("lit-noChange"), O = /* @__PURE__ */ Symbol.for("lit-nothing"), hi = /* @__PURE__ */ new WeakMap(), he = pe.createTreeWalker(pe, 129);
-function Vi(t, i) {
+\f\r"'\`<>=]|("|')|))|$)`, "g"), ui = /'/g, di = /"/g, Zi = /^(?:script|style|textarea|title)$/i, Dn = (t) => (i, ...n) => ({ _$litType$: t, strings: i, values: n }), k = Dn(1), xe = /* @__PURE__ */ Symbol.for("lit-noChange"), O = /* @__PURE__ */ Symbol.for("lit-nothing"), hi = /* @__PURE__ */ new WeakMap(), he = pe.createTreeWalker(pe, 129);
+function Qi(t, i) {
   if (!Zt(t) || !t.hasOwnProperty("raw")) throw Error("invalid template strings array");
   return ai !== void 0 ? ai.createHTML(i) : i;
 }
-const Dn = (t, i) => {
+const In = (t, i) => {
   const n = t.length - 1, s = [];
   let o, a = i === 2 ? "<svg>" : i === 3 ? "<math>" : "", l = Te;
   for (let d = 0; d < n; d++) {
     const m = t[d];
     let c, p, y = -1, C = 0;
     for (; C < m.length && (l.lastIndex = C, p = l.exec(m), p !== null); ) C = l.lastIndex, l === Te ? p[1] === "!--" ? l = li : p[1] !== void 0 ? l = ci : p[2] !== void 0 ? (Zi.test(p[2]) && (o = RegExp("</" + p[2], "g")), l = ue) : p[3] !== void 0 && (l = ue) : l === ue ? p[0] === ">" ? (l = o ?? Te, y = -1) : p[1] === void 0 ? y = -2 : (y = l.lastIndex - p[2].length, c = p[1], l = p[3] === void 0 ? ue : p[3] === '"' ? di : ui) : l === di || l === ui ? l = ue : l === li || l === ci ? l = Te : (l = ue, o = void 0);
-    const I = l === ue && t[d + 1].startsWith("/>") ? " " : "";
-    a += l === Te ? m + Mn : y >= 0 ? (s.push(c), m.slice(0, y) + Ji + m.slice(y) + ae + I) : m + ae + (y === -2 ? d : I);
+    const D = l === ue && t[d + 1].startsWith("/>") ? " " : "";
+    a += l === Te ? m + Mn : y >= 0 ? (s.push(c), m.slice(0, y) + Ji + m.slice(y) + ae + D) : m + ae + (y === -2 ? d : D);
   }
-  return [Vi(t, a + (t[n] || "<?>") + (i === 2 ? "</svg>" : i === 3 ? "</math>" : "")), s];
+  return [Qi(t, a + (t[n] || "<?>") + (i === 2 ? "</svg>" : i === 3 ? "</math>" : "")), s];
 };
 class Ne {
   constructor({ strings: i, _$litType$: n }, s) {
     let o;
     this.parts = [];
     let a = 0, l = 0;
-    const d = i.length - 1, m = this.parts, [c, p] = Dn(i, n);
+    const d = i.length - 1, m = this.parts, [c, p] = In(i, n);
     if (this.el = Ne.createElement(c, s), he.currentNode = this.el.content, n === 2 || n === 3) {
       const y = this.el.content.firstChild;
       y.replaceWith(...y.childNodes);
@@ -323,15 +323,15 @@ class Ne {
     for (; (o = he.nextNode()) !== null && m.length < d; ) {
       if (o.nodeType === 1) {
         if (o.hasAttributes()) for (const y of o.getAttributeNames()) if (y.endsWith(Ji)) {
-          const C = p[l++], I = o.getAttribute(y).split(ae), F = /([.?@])?(.*)/.exec(C);
-          m.push({ type: 1, index: a, name: F[2], strings: I, ctor: F[1] === "." ? Nn : F[1] === "?" ? Fn : F[1] === "@" ? Pn : lt }), o.removeAttribute(y);
+          const C = p[l++], D = o.getAttribute(y).split(ae), F = /([.?@])?(.*)/.exec(C);
+          m.push({ type: 1, index: a, name: F[2], strings: D, ctor: F[1] === "." ? Nn : F[1] === "?" ? Fn : F[1] === "@" ? Pn : lt }), o.removeAttribute(y);
         } else y.startsWith(ae) && (m.push({ type: 6, index: a }), o.removeAttribute(y));
         if (Zi.test(o.tagName)) {
           const y = o.textContent.split(ae), C = y.length - 1;
           if (C > 0) {
             o.textContent = st ? st.emptyScript : "";
-            for (let I = 0; I < C; I++) o.append(y[I], De()), he.nextNode(), m.push({ type: 2, index: ++a });
-            o.append(y[C], De());
+            for (let D = 0; D < C; D++) o.append(y[D], Ie()), he.nextNode(), m.push({ type: 2, index: ++a });
+            o.append(y[C], Ie());
           }
         }
       } else if (o.nodeType === 8) if (o.data === Wi) m.push({ type: 2, index: a });
@@ -412,7 +412,7 @@ class Pe {
     this._$AH !== O && Le(this._$AH) ? this._$AA.nextSibling.data = i : this.T(pe.createTextNode(i)), this._$AH = i;
   }
   $(i) {
-    const { values: n, _$litType$: s } = i, o = typeof s == "number" ? this._$AC(i) : (s.el === void 0 && (s.el = Ne.createElement(Vi(s.h, s.h[0]), this.options)), s);
+    const { values: n, _$litType$: s } = i, o = typeof s == "number" ? this._$AC(i) : (s.el === void 0 && (s.el = Ne.createElement(Qi(s.h, s.h[0]), this.options)), s);
     if (this._$AH?._$AD === o) this._$AH.p(n);
     else {
       const a = new Ln(o, this), l = a.u(this.options);
@@ -427,7 +427,7 @@ class Pe {
     Zt(this._$AH) || (this._$AH = [], this._$AR());
     const n = this._$AH;
     let s, o = 0;
-    for (const a of i) o === n.length ? n.push(s = new Pe(this.O(De()), this.O(De()), this, this.options)) : s = n[o], s._$AI(a), o++;
+    for (const a of i) o === n.length ? n.push(s = new Pe(this.O(Ie()), this.O(Ie()), this, this.options)) : s = n[o], s._$AI(a), o++;
     o < n.length && (this._$AR(s && s._$AB.nextSibling, o), n.length = o);
   }
   _$AR(i = this._$AA.nextSibling, n) {
@@ -512,12 +512,12 @@ const Hn = (t, i, n) => {
   let o = s._$litPart$;
   if (o === void 0) {
     const a = n?.renderBefore ?? null;
-    s._$litPart$ = o = new Pe(i.insertBefore(De(), a), a, void 0, n ?? {});
+    s._$litPart$ = o = new Pe(i.insertBefore(Ie(), a), a, void 0, n ?? {});
   }
   return o._$AI(t), o;
 };
-const Vt = globalThis;
-class Ie extends be {
+const Qt = globalThis;
+class De extends be {
   constructor() {
     super(...arguments), this.renderOptions = { host: this }, this._$Do = void 0;
   }
@@ -539,10 +539,10 @@ class Ie extends be {
     return xe;
   }
 }
-Ie._$litElement$ = !0, Ie.finalized = !0, Vt.litElementHydrateSupport?.({ LitElement: Ie });
-const Yn = Vt.litElementPolyfillSupport;
-Yn?.({ LitElement: Ie });
-(Vt.litElementVersions ??= []).push("4.2.2");
+De._$litElement$ = !0, De.finalized = !0, Qt.litElementHydrateSupport?.({ LitElement: De });
+const Yn = Qt.litElementPolyfillSupport;
+Yn?.({ LitElement: De });
+(Qt.litElementVersions ??= []).push("4.2.2");
 const zn = (t) => (i, n) => {
   n !== void 0 ? n.addInitializer(() => {
     customElements.define(t, i);
@@ -569,14 +569,14 @@ const Bn = { attribute: !0, type: String, converter: ot, reflect: !1, hasChanged
   }
   throw Error("Unsupported decorator location: " + s);
 };
-function Qt(t) {
+function Vt(t) {
   return (i, n) => typeof n == "object" ? Kn(t, i, n) : ((s, o, a) => {
     const l = o.hasOwnProperty(a);
     return o.constructor.createProperty(a, s), l ? Object.getOwnPropertyDescriptor(o, a) : void 0;
   })(t, i, n);
 }
 function N(t) {
-  return Qt({ ...t, state: !0, attribute: !1 });
+  return Vt({ ...t, state: !0, attribute: !1 });
 }
 function jn(t) {
   return t && t.__esModule && Object.prototype.hasOwnProperty.call(t, "default") ? t.default : t;
@@ -659,19 +659,19 @@ function Gn() {
       m.push(c.index), d.push(c.index + c[0].length), o.position <= c.index && p < 0 && (p = d.length - 2);
     p < 0 && (p = d.length - 1);
     let y = "";
-    const C = Math.min(o.line + a.linesAfter, m.length).toString().length, I = a.maxLength - (a.indent + C + 3);
+    const C = Math.min(o.line + a.linesAfter, m.length).toString().length, D = a.maxLength - (a.indent + C + 3);
     for (let P = 1; P <= a.linesBefore && !(p - P < 0); P++) {
       const z = i(
         o.buffer,
         d[p - P],
         m[p - P],
         o.position - (d[p] - d[p - P]),
-        I
+        D
       );
       y = t.repeat(" ", a.indent) + n((o.line - P + 1).toString(), C) + " | " + z.str + `
 ` + y;
     }
-    const F = i(o.buffer, d[p], m[p], o.position, I);
+    const F = i(o.buffer, d[p], m[p], o.position, D);
     y += t.repeat(" ", a.indent) + n((o.line + 1).toString(), C) + " | " + F.str + `
 `, y += t.repeat("-", a.indent + C + 3 + F.pos) + `^
 `;
@@ -681,7 +681,7 @@ function Gn() {
         d[p + P],
         m[p + P],
         o.position - (d[p] - d[p + P]),
-        I
+        D
       );
       y += t.repeat(" ", a.indent) + n((o.line + P + 1).toString(), C) + " | " + z.str + `
 `;
@@ -732,7 +732,7 @@ function j() {
   return wt = o, wt;
 }
 var _t, yi;
-function Qi() {
+function Vi() {
   if (yi) return _t;
   yi = 1;
   const t = Ue(), i = j();
@@ -833,7 +833,7 @@ var St, wi;
 function nn() {
   if (wi) return St;
   wi = 1;
-  const t = Qi();
+  const t = Vi();
   return St = new t({
     explicit: [
       Xi(),
@@ -937,24 +937,24 @@ function sn() {
     const p = c.length;
     let y = 0, C = !1;
     if (!p) return !1;
-    let I = c[y];
-    if ((I === "-" || I === "+") && (I = c[++y]), I === "0") {
+    let D = c[y];
+    if ((D === "-" || D === "+") && (D = c[++y]), D === "0") {
       if (y + 1 === p) return !0;
-      if (I = c[++y], I === "b") {
+      if (D = c[++y], D === "b") {
         for (y++; y < p; y++) {
-          if (I = c[y], I !== "0" && I !== "1") return !1;
+          if (D = c[y], D !== "0" && D !== "1") return !1;
           C = !0;
         }
         return C && isFinite(l(c));
       }
-      if (I === "x") {
+      if (D === "x") {
         for (y++; y < p; y++) {
           if (!n(c.charCodeAt(y))) return !1;
           C = !0;
         }
         return C && isFinite(l(c));
       }
-      if (I === "o") {
+      if (D === "o") {
         for (y++; y < p; y++) {
           if (!s(c.charCodeAt(y))) return !1;
           C = !0;
@@ -1092,9 +1092,9 @@ var Rt, Ci;
 function cn() {
   return Ci || (Ci = 1, Rt = ln()), Rt;
 }
-var It, Ei;
+var Dt, Ei;
 function un() {
-  if (Ei) return It;
+  if (Ei) return Dt;
   Ei = 1;
   const t = j(), i = new RegExp(
     "^([0-9][0-9][0-9][0-9])-([0-9][0-9])-([0-9][0-9])$"
@@ -1110,7 +1110,7 @@ function un() {
     const p = +c[1], y = +c[2] - 1, C = +c[3];
     if (!c[4])
       return new Date(Date.UTC(p, y, C));
-    const I = +c[4], F = +c[5], P = +c[6];
+    const D = +c[4], F = +c[5], P = +c[6];
     if (c[7]) {
       for (d = c[7].slice(0, 3); d.length < 3; )
         d += "0";
@@ -1120,32 +1120,32 @@ function un() {
       const le = +c[10], G = +(c[11] || 0);
       m = (le * 60 + G) * 6e4, c[9] === "-" && (m = -m);
     }
-    const z = new Date(Date.UTC(p, y, C, I, F, P, d));
+    const z = new Date(Date.UTC(p, y, C, D, F, P, d));
     return m && z.setTime(z.getTime() - m), z;
   }
   function a(l) {
     return l.toISOString();
   }
-  return It = new t("tag:yaml.org,2002:timestamp", {
+  return Dt = new t("tag:yaml.org,2002:timestamp", {
     kind: "scalar",
     resolve: s,
     construct: o,
     instanceOf: Date,
     represent: a
-  }), It;
+  }), Dt;
 }
-var Dt, Ti;
+var It, Ti;
 function dn() {
-  if (Ti) return Dt;
+  if (Ti) return It;
   Ti = 1;
   const t = j();
   function i(n) {
     return n === "<<" || n === null;
   }
-  return Dt = new t("tag:yaml.org,2002:merge", {
+  return It = new t("tag:yaml.org,2002:merge", {
     kind: "scalar",
     resolve: i
-  }), Dt;
+  }), It;
 }
 var Lt, Oi;
 function hn() {
@@ -1170,8 +1170,8 @@ function hn() {
     const d = l.replace(/[\r\n=]/g, ""), m = d.length, c = i;
     let p = 0;
     const y = [];
-    for (let I = 0; I < m; I++)
-      I % 4 === 0 && I && (y.push(p >> 16 & 255), y.push(p >> 8 & 255), y.push(p & 255)), p = p << 6 | c.indexOf(d.charAt(I));
+    for (let D = 0; D < m; D++)
+      D % 4 === 0 && D && (y.push(p >> 16 & 255), y.push(p >> 8 & 255), y.push(p & 255)), p = p << 6 | c.indexOf(d.charAt(D));
     const C = m % 4 * 6;
     return C === 0 ? (y.push(p >> 16 & 255), y.push(p >> 8 & 255), y.push(p & 255)) : C === 18 ? (y.push(p >> 10 & 255), y.push(p >> 2 & 255)) : C === 12 && y.push(p >> 4 & 255), new Uint8Array(y);
   }
@@ -1257,10 +1257,10 @@ function fn() {
     construct: s
   }), Ft;
 }
-var Pt, Ii;
+var Pt, Di;
 function mn() {
-  if (Ii) return Pt;
-  Ii = 1;
+  if (Di) return Pt;
+  Di = 1;
   const t = j(), i = Object.prototype.hasOwnProperty;
   function n(o) {
     if (o === null) return !0;
@@ -1279,9 +1279,9 @@ function mn() {
     construct: s
   }), Pt;
 }
-var qt, Di;
+var qt, Ii;
 function Xt() {
-  return Di || (Di = 1, qt = cn().extend({
+  return Ii || (Ii = 1, qt = cn().extend({
     implicit: [
       un(),
       dn()
@@ -1298,7 +1298,7 @@ var Li;
 function Jn() {
   if (Li) return et;
   Li = 1;
-  const t = qe(), i = Ue(), n = Gn(), s = Xt(), o = Object.prototype.hasOwnProperty, a = 1, l = 2, d = 3, m = 4, c = 1, p = 2, y = 3, C = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x84\x86-\x9F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/, I = /[\x85\u2028\u2029]/, F = /[,\[\]{}]/, P = /^(?:!|!!|![0-9A-Za-z-]+!)$/, z = /^(?:!|[^,\[\]{}])(?:%[0-9a-f]{2}|[0-9a-z\-#;/?:@&=+$,_.!~*'()\[\]])*$/i;
+  const t = qe(), i = Ue(), n = Gn(), s = Xt(), o = Object.prototype.hasOwnProperty, a = 1, l = 2, d = 3, m = 4, c = 1, p = 2, y = 3, C = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x84\x86-\x9F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/, D = /[\x85\u2028\u2029]/, F = /[,\[\]{}]/, P = /^(?:!|!!|![0-9A-Za-z-]+!)$/, z = /^(?:!|[^,\[\]{}])(?:%[0-9a-f]{2}|[0-9a-z\-#;/?:@&=+$,_.!~*'()\[\]])*$/i;
   function le(e) {
     return Object.prototype.toString.call(e);
   }
@@ -1406,7 +1406,7 @@ function Jn() {
   function fe(e, u) {
     e.onWarning && e.onWarning.call(null, ze(e, u));
   }
-  function Q(e, u, g) {
+  function V(e, u, g) {
     const x = e.anchorMapTransactions;
     if (x.length !== 0) {
       const f = x[x.length - 1];
@@ -1625,7 +1625,7 @@ function Jn() {
       v = 125, w = !0, h = {};
     else
       return !1;
-    for (e.anchor !== null && Q(e, e.anchor, h), q = e.input.charCodeAt(++e.position); q !== 0; ) {
+    for (e.anchor !== null && V(e, e.anchor, h), q = e.input.charCodeAt(++e.position); q !== 0; ) {
       if (H(e, !0, u), q = e.input.charCodeAt(e.position), q === v)
         return e.position++, e.tag = r, e.anchor = _, e.kind = w ? "mapping" : "sequence", e.result = h, !0;
       if (g ? q === 44 && T(e, "expected the node content, but found ','") : T(e, "missed comma between flow collection entries"), M = S = R = null, b = $ = !1, q === 63) {
@@ -1689,7 +1689,7 @@ function Jn() {
     const g = e.tag, x = e.anchor, f = [];
     let A = !1;
     if (e.firstTabInLine !== -1) return !1;
-    e.anchor !== null && Q(e, e.anchor, f);
+    e.anchor !== null && V(e, e.anchor, f);
     let r = e.input.charCodeAt(e.position);
     for (; r !== 0 && (e.firstTabInLine !== -1 && (e.position = e.firstTabInLine, T(e, "tab characters must not be used in indentation")), r === 45); ) {
       const h = e.input.charCodeAt(e.position + 1);
@@ -1712,7 +1712,7 @@ function Jn() {
     const h = e.tag, _ = e.anchor, v = {}, b = /* @__PURE__ */ Object.create(null);
     let $ = null, w = null, E = null, S = !1, M = !1;
     if (e.firstTabInLine !== -1) return !1;
-    e.anchor !== null && Q(e, e.anchor, v);
+    e.anchor !== null && V(e, e.anchor, v);
     let R = e.input.charCodeAt(e.position);
     for (; R !== 0; ) {
       !S && e.firstTabInLine !== -1 && (e.position = e.firstTabInLine, T(e, "tab characters must not be used in indentation"));
@@ -1775,7 +1775,7 @@ function Jn() {
       u = e.input.charCodeAt(++e.position);
     return e.position === g && T(e, "name of an anchor node must contain at least one character"), e.anchor = e.input.slice(g, e.position), !0;
   }
-  function Ve(e) {
+  function Qe(e) {
     let u = e.input.charCodeAt(e.position);
     if (u !== 42) return !1;
     u = e.input.charCodeAt(++e.position);
@@ -1812,16 +1812,16 @@ function Jn() {
             b,
             b.position - b.lineStart,
             w
-          ) || A && Je(e, w) || je(e, w) || Se(e, w) ? v = !0 : Ve(e) ? (v = !0, (e.tag !== null || e.anchor !== null) && T(e, "alias node should not have any properties")) : Ke(e, w, a === g) && (v = !0, e.tag === null && (e.tag = "?")), e.anchor !== null && Q(e, e.anchor, e.result);
+          ) || A && Je(e, w) || je(e, w) || Se(e, w) ? v = !0 : Qe(e) ? (v = !0, (e.tag !== null || e.anchor !== null) && T(e, "alias node should not have any properties")) : Ke(e, w, a === g) && (v = !0, e.tag === null && (e.tag = "?")), e.anchor !== null && V(e, e.anchor, e.result);
         }
       else h === 0 && (v = r && te(e, E));
     if (e.tag === null)
-      e.anchor !== null && Q(e, e.anchor, e.result);
+      e.anchor !== null && V(e, e.anchor, e.result);
     else if (e.tag === "?") {
       e.result !== null && e.kind !== "scalar" && T(e, 'unacceptable node kind for !<?> tag; it should be "scalar", not "' + e.kind + '"');
       for (let M = 0, R = e.implicitTypes.length; M < R; M += 1)
         if ($ = e.implicitTypes[M], $.resolve(e.result)) {
-          e.result = $.construct(e.result), e.tag = $.tag, e.anchor !== null && Q(e, e.anchor, e.result);
+          e.result = $.construct(e.result), e.tag = $.tag, e.anchor !== null && V(e, e.anchor, e.result);
           break;
         }
     } else if (e.tag !== "!") {
@@ -1836,7 +1836,7 @@ function Jn() {
             break;
           }
       }
-      $ || T(e, "unknown tag !<" + e.tag + ">"), e.result !== null && $.kind !== e.kind && T(e, "unacceptable node kind for !<" + e.tag + '> tag; it should be "' + $.kind + '", not "' + e.kind + '"'), $.resolve(e.result, e.tag) ? (e.result = $.construct(e.result, e.tag), e.anchor !== null && Q(e, e.anchor, e.result)) : T(e, "cannot resolve a node with !<" + e.tag + "> explicit tag");
+      $ || T(e, "unknown tag !<" + e.tag + ">"), e.result !== null && $.kind !== e.kind && T(e, "unacceptable node kind for !<" + e.tag + '> tag; it should be "' + $.kind + '", not "' + e.kind + '"'), $.resolve(e.result, e.tag) ? (e.result = $.construct(e.result, e.tag), e.anchor !== null && V(e, e.anchor, e.result)) : T(e, "cannot resolve a node with !<" + e.tag + "> explicit tag");
     }
     return e.listener !== null && e.listener("close", e), e.depth -= 1, e.tag !== null || e.anchor !== null || v;
   }
@@ -1865,13 +1865,13 @@ function Jn() {
       }
       x !== 0 && ge(e), o.call(Be, A) ? Be[A](e, A, r) : fe(e, 'unknown document directive "' + A + '"');
     }
-    if (H(e, !0, -1), e.lineIndent === 0 && e.input.charCodeAt(e.position) === 45 && e.input.charCodeAt(e.position + 1) === 45 && e.input.charCodeAt(e.position + 2) === 45 ? (e.position += 3, H(e, !0, -1)) : g && T(e, "directives end mark is expected"), ie(e, e.lineIndent - 1, m, !1, !0), H(e, !0, -1), e.checkLineBreaks && I.test(e.input.slice(u, e.position)) && fe(e, "non-ASCII line breaks are interpreted as content"), e.documents.push(e.result), e.position === e.lineStart && ye(e)) {
+    if (H(e, !0, -1), e.lineIndent === 0 && e.input.charCodeAt(e.position) === 45 && e.input.charCodeAt(e.position + 1) === 45 && e.input.charCodeAt(e.position + 2) === 45 ? (e.position += 3, H(e, !0, -1)) : g && T(e, "directives end mark is expected"), ie(e, e.lineIndent - 1, m, !1, !0), H(e, !0, -1), e.checkLineBreaks && D.test(e.input.slice(u, e.position)) && fe(e, "non-ASCII line breaks are interpreted as content"), e.documents.push(e.result), e.position === e.lineStart && ye(e)) {
       e.input.charCodeAt(e.position) === 46 && (e.position += 3, H(e, !0, -1));
       return;
     }
     e.position < e.length - 1 && T(e, "end of the stream or a document separator is expected");
   }
-  function Qe(e, u) {
+  function Ve(e, u) {
     e = String(e), u = u || {}, e.length !== 0 && (e.charCodeAt(e.length - 1) !== 10 && e.charCodeAt(e.length - 1) !== 13 && (e += `
 `), e.charCodeAt(0) === 65279 && (e = e.slice(1)));
     const g = new Y(e, u), x = e.indexOf("\0");
@@ -1883,14 +1883,14 @@ function Jn() {
   }
   function Xe(e, u, g) {
     u !== null && typeof u == "object" && typeof g > "u" && (g = u, u = null);
-    const x = Qe(e, g);
+    const x = Ve(e, g);
     if (typeof u != "function")
       return x;
     for (let f = 0, A = x.length; f < A; f += 1)
       u(x[f]);
   }
   function yt(e, u) {
-    const g = Qe(e, u);
+    const g = Ve(e, u);
     if (g.length !== 0) {
       if (g.length === 1)
         return g[0];
@@ -1903,7 +1903,7 @@ var Ut = {}, Ni;
 function Wn() {
   if (Ni) return Ut;
   Ni = 1;
-  const t = qe(), i = Ue(), n = Xt(), s = Object.prototype.toString, o = Object.prototype.hasOwnProperty, a = 65279, l = 9, d = 10, m = 13, c = 32, p = 33, y = 34, C = 35, I = 37, F = 38, P = 39, z = 42, le = 44, G = 45, J = 58, B = 61, re = 62, ct = 63, ut = 64, He = 91, _e = 93, dt = 96, $e = 123, Ye = 124, Ae = 125, Y = {};
+  const t = qe(), i = Ue(), n = Xt(), s = Object.prototype.toString, o = Object.prototype.hasOwnProperty, a = 65279, l = 9, d = 10, m = 13, c = 32, p = 33, y = 34, C = 35, D = 37, F = 38, P = 39, z = 42, le = 44, G = 45, J = 58, B = 61, re = 62, ct = 63, ut = 64, He = 91, _e = 93, dt = 96, $e = 123, Ye = 124, Ae = 125, Y = {};
   Y[0] = "\\0", Y[7] = "\\a", Y[8] = "\\b", Y[9] = "\\t", Y[10] = "\\n", Y[11] = "\\v", Y[12] = "\\f", Y[13] = "\\r", Y[27] = "\\e", Y[34] = '\\"', Y[92] = "\\\\", Y[133] = "\\N", Y[160] = "\\_", Y[8232] = "\\L", Y[8233] = "\\P";
   const ze = [
     "y",
@@ -1934,7 +1934,7 @@ function Wn() {
     }
     return _;
   }
-  function Q(r) {
+  function V(r) {
     let h, _;
     const v = r.toString(16).toUpperCase();
     if (r <= 255)
@@ -2002,7 +2002,7 @@ function Wn() {
     // “-” | “?” | “:” | “,” | “[” | “]” | “{” | “}”
     r !== G && r !== ct && r !== J && r !== le && r !== He && r !== _e && r !== $e && r !== Ae && // | “#” | “&” | “*” | “!” | “|” | “=” | “>” | “'” | “"”
     r !== C && r !== F && r !== z && r !== p && r !== Ye && r !== B && r !== re && r !== P && r !== y && // | “%” | “@” | “`”)
-    r !== I && r !== ut && r !== dt;
+    r !== D && r !== ut && r !== dt;
   }
   function ye(r) {
     return !W(r) && r !== J;
@@ -2065,9 +2065,9 @@ function Wn() {
         case Se:
           return "'" + h.replace(/'/g, "''") + "'";
         case Ge:
-          return "|" + Ze(h, r.indent) + Ve(ke(h, $));
+          return "|" + Ze(h, r.indent) + Qe(ke(h, $));
         case Je:
-          return ">" + Ze(h, r.indent) + Ve(ke(mt(h, w), $));
+          return ">" + Ze(h, r.indent) + Qe(ke(mt(h, w), $));
         case te:
           return '"' + gt(h) + '"';
         default:
@@ -2083,7 +2083,7 @@ function Wn() {
     return _ + $ + `
 `;
   }
-  function Ve(r) {
+  function Qe(r) {
     return r[r.length - 1] === `
 ` ? r.slice(0, -1) : r;
   }
@@ -2118,11 +2118,11 @@ function Wn() {
     for (let v = 0; v < r.length; _ >= 65536 ? v += 2 : v++) {
       _ = ee(r, v);
       const b = Y[_];
-      !b && oe(_) ? (h += r[v], _ >= 65536 && (h += r[v + 1])) : h += b || Q(_);
+      !b && oe(_) ? (h += r[v], _ >= 65536 && (h += r[v + 1])) : h += b || V(_);
     }
     return h;
   }
-  function Qe(r, h, _) {
+  function Ve(r, h, _) {
     let v = "";
     const b = r.tag;
     for (let $ = 0, w = _.length; $ < w; $ += 1) {
@@ -2206,7 +2206,7 @@ function Wn() {
       if (M && q && !r.usedDuplicates[R] && (r.usedDuplicates[R] = !0), E === "[object Object]")
         v && Object.keys(r.dump).length !== 0 ? (e(r, h, r.dump, b), q && (r.dump = "&ref_" + R + r.dump)) : (yt(r, h, r.dump), q && (r.dump = "&ref_" + R + " " + r.dump));
       else if (E === "[object Array]")
-        v && r.dump.length !== 0 ? (r.noArrayIndent && !w && h > 0 ? Xe(r, h - 1, r.dump, b) : Xe(r, h, r.dump, b), q && (r.dump = "&ref_" + R + r.dump)) : (Qe(r, h, r.dump), q && (r.dump = "&ref_" + R + " " + r.dump));
+        v && r.dump.length !== 0 ? (r.noArrayIndent && !w && h > 0 ? Xe(r, h - 1, r.dump, b) : Xe(r, h, r.dump, b), q && (r.dump = "&ref_" + R + r.dump)) : (Ve(r, h, r.dump), q && (r.dump = "&ref_" + R + " " + r.dump));
       else if (E === "[object String]")
         r.tag !== "?" && ft(r, r.dump, h, $, S);
       else {
@@ -2267,7 +2267,7 @@ function Zn() {
       throw new Error("Function yaml." + s + " is removed in js-yaml 4. Use yaml." + o + " instead, which is now safe by default.");
     };
   }
-  return K.Type = j(), K.Schema = Qi(), K.FAILSAFE_SCHEMA = nn(), K.JSON_SCHEMA = ln(), K.CORE_SCHEMA = cn(), K.DEFAULT_SCHEMA = Xt(), K.load = t.load, K.loadAll = t.loadAll, K.dump = i.dump, K.YAMLException = Ue(), K.types = {
+  return K.Type = j(), K.Schema = Vi(), K.FAILSAFE_SCHEMA = nn(), K.JSON_SCHEMA = ln(), K.CORE_SCHEMA = cn(), K.DEFAULT_SCHEMA = Xt(), K.load = t.load, K.loadAll = t.loadAll, K.dump = i.dump, K.YAMLException = Ue(), K.types = {
     binary: hn(),
     float: an(),
     map: tn(),
@@ -2283,8 +2283,8 @@ function Zn() {
     str: Xi()
   }, K.safeLoad = n("safeLoad", "load"), K.safeLoadAll = n("safeLoadAll", "loadAll"), K.safeDump = n("safeDump", "dump"), K;
 }
-var Vn = Zn();
-const Qn = /* @__PURE__ */ jn(Vn), {
+var Qn = Zn();
+const Vn = /* @__PURE__ */ jn(Qn), {
   Type: Sr,
   Schema: Cr,
   FAILSAFE_SCHEMA: Er,
@@ -2295,11 +2295,11 @@ const Qn = /* @__PURE__ */ jn(Vn), {
   loadAll: Mr,
   dump: er,
   YAMLException: Rr,
-  types: Ir,
-  safeLoad: Dr,
+  types: Dr,
+  safeLoad: Ir,
   safeLoadAll: Lr,
   safeDump: Nr
-} = Qn, de = (t) => er(t, { schema: gn, noRefs: !0, lineWidth: -1 });
+} = Vn, de = (t) => er(t, { schema: gn, noRefs: !0, lineWidth: -1 });
 function Oe(t, i = !1) {
   const n = t.trim() ? Xn(t, { schema: gn }) : [], o = (Array.isArray(n) ? n : [n]).map((a) => {
     if (i && typeof a == "string" && /{{|{%/.test(a))
@@ -2475,15 +2475,15 @@ const ne = (t, i) => new Intl.DateTimeFormat(void 0, {
   let p = !1;
   const y = /* @__PURE__ */ new Map();
   for (const C of s) {
-    const I = new Date(C.execute_at);
+    const D = new Date(C.execute_at);
     let F;
     if (C.status === "executing") F = "Running";
     else if (C.status === "paused") F = "Paused";
-    else if (I.getTime() < i.getTime()) F = "Overdue";
+    else if (D.getTime() < i.getTime()) F = "Overdue";
     else if (!p)
       F = "Next", p = !0;
     else {
-      const z = qi(I, o);
+      const z = qi(D, o);
       F = z === a ? "Later today" : z === c ? "Tomorrow" : "Later";
     }
     const P = y.get(F);
@@ -2513,7 +2513,7 @@ const ne = (t, i) => new Intl.DateTimeFormat(void 0, {
 }, Yt = (t) => {
   const i = t.runFor ? `Run ${t.runFor.start}, then ${t.runFor.end} after ${t.runFor.duration}` : mr(t.sequence), n = t.hasConditions ? ` Conditions are checked at run time; if unmet, ${t.conditionFailure === "fail" ? "the job fails" : t.conditionFailure === "cancel" ? "the job is cancelled" : "this run is skipped"}.` : "", s = `${t.overdue ? ` ${t.overdue}.` : ""}${t.validUntil ? ` It will not run after ${t.validUntil}.` : ""}`;
   return `${t.when}: ${i}.${n}${s}`;
-}, gr = [5, 15, 30, 60], zt = (t) => t?.explicit_target_entities ?? [], V = (t) => ["completed", "cancelled", "failed", "missed", "skipped", "expired"].includes(t), Yi = (t) => {
+}, gr = [5, 15, 30, 60], zt = (t) => t?.explicit_target_entities ?? [], Q = (t) => ["completed", "cancelled", "failed", "missed", "skipped", "expired"].includes(t), Yi = (t) => {
   const i = t.overdue_policy ? "job override" : "inherited";
   return t.effective_overdue_policy === "execute_within_grace" ? `Run only if at most ${t.effective_overdue_grace_minutes} minutes late (${i})` : `${t.effective_overdue_policy === "execute" ? "Run when Home Assistant comes back" : "Don’t run"} (${i})`;
 };
@@ -2524,7 +2524,7 @@ function zi(t, i) {
   return s(t) - s(i);
 }
 function Bt(t, i) {
-  const n = V(t.status), s = V(i.status);
+  const n = Q(t.status), s = Q(i.status);
   if (n !== s) return n ? 1 : -1;
   const o = (l) => l.completed_at || l.modified_at || l.execute_at;
   return (n ? zi(o(i), o(t)) : zi(t.execute_at, i.execute_at)) || t.id.localeCompare(i.id);
@@ -2577,7 +2577,7 @@ const ji = {
   "input_boolean.turn_on": "input_boolean.turn_off",
   "media_player.media_play": "media_player.media_pause"
 };
-let D = class extends Ie {
+let I = class extends De {
   constructor() {
     super(...arguments), this.jobs = [], this.summary = { pending: 0, paused: 0, failed: 0 }, this.tab = "Active", this.creationKind = "later", this.scheduleMode = "delay", this.narrow = !1, this.visualActions = [], this.resolutionEntities = [], this.actionYaml = "", this.conditionMode = "visual", this.visualConditions = [], this.conditionsYaml = "", this.conditionFailure = "skip", this.overduePolicy = "", this.overdueGraceMinutes = "", this.validUntil = "", this.editTime = "", this.runForTarget = {}, this.runForStart = "light.turn_on", this.runForEnd = "light.turn_off", this.jobKey = "", this.previewDelay = 20, this.previewUnit = "minutes", this.saving = !1, this.draftId = 0, this.operations = /* @__PURE__ */ new Set(), this.quarantined = 0, this.storageHealthy = !0, this.refreshAgain = !1, this.waitingForSocket = !1, this.onDisconnected = () => {
       this.socketGeneration++, this.resetSession(), this.waitingForSocket = !0;
@@ -2757,7 +2757,7 @@ let D = class extends Ie {
   }
   visibleJobs() {
     return this.jobs.filter(
-      (t) => this.tab === "All" || this.tab === "Active" && ["pending", "executing"].includes(t.status) || this.tab === "Paused" && t.status === "paused" || this.tab === "Failed" && t.status === "failed" || this.tab === "History" && V(t.status)
+      (t) => this.tab === "All" || this.tab === "Active" && ["pending", "executing"].includes(t.status) || this.tab === "Paused" && t.status === "paused" || this.tab === "Failed" && t.status === "failed" || this.tab === "History" && Q(t.status)
     ).filter((t) => fr(t, this.search)).filter((t) => !this.tagFilter || t.tags.includes(this.tagFilter)).sort(Bt);
   }
   get timeZone() {
@@ -2765,7 +2765,7 @@ let D = class extends Ie {
   }
   async operate(t, i, n = {}) {
     if (this.menuJobId = void 0, ["cancel", "delete", "execute_now", "stop"].includes(t)) {
-      this.confirmAction = { operation: t, job: i };
+      this.error = void 0, this.errorDetails = void 0, this.confirmAction = { operation: t, job: i };
       return;
     }
     await this.performOperation(t, i, n);
@@ -2819,20 +2819,20 @@ let D = class extends Ie {
             </button>
             <button
               @click=${() => {
-      this.quickDialog = { job: t, kind: "reschedule" }, this.menuJobId = void 0;
+      this.showQuickDialog(t, "reschedule");
     }}
             >
               <ha-icon icon="mdi:calendar-clock"></ha-icon>Reschedule
             </button>
             ${t.status === "pending" ? k`<button
                   @click=${() => {
-      this.quickDialog = { job: t, kind: "snooze" }, this.menuJobId = void 0;
+      this.showQuickDialog(t, "snooze");
     }}
                 >
                   <ha-icon icon="mdi:timer-plus-outline"></ha-icon>Snooze
                 </button>` : k`<button
                   @click=${() => {
-      this.quickDialog = { job: t, kind: "extend" }, this.menuJobId = void 0;
+      this.showQuickDialog(t, "extend");
     }}
                 >
                   <ha-icon icon="mdi:timer-plus-outline"></ha-icon>Extend
@@ -2842,11 +2842,11 @@ let D = class extends Ie {
           </button>` : O}
       <button
         @click=${() => {
-      this.quickDialog = { job: t, kind: "duplicate" }, this.menuJobId = void 0;
+      this.showQuickDialog(t, "duplicate");
     }}
       >
-        <ha-icon icon=${V(t.status) ? "mdi:calendar-plus" : "mdi:content-copy"}></ha-icon
-        >${V(t.status) ? "Schedule again" : "Duplicate"}
+        <ha-icon icon=${Q(t.status) ? "mdi:calendar-plus" : "mdi:content-copy"}></ha-icon
+        >${Q(t.status) ? "Schedule again" : "Duplicate"}
       </button>
       ${["pending", "paused"].includes(t.status) ? k`<button class="warning" @click=${() => this.operate("cancel", t)}>
             <ha-icon icon="mdi:cancel"></ha-icon>Cancel
@@ -2859,7 +2859,7 @@ let D = class extends Ie {
   renderTime(t) {
     if (t.status === "pending")
       return k`${ne(t.execute_at, this.timeZone)} · ${Ht(t.execute_at)}`;
-    if (V(t.status)) {
+    if (Q(t.status)) {
       const i = t.completed_at || t.modified_at;
       return k`${t.completed_at ? "Finished" : "Last updated"} ${ne(i, this.timeZone)}`;
     }
@@ -2885,14 +2885,14 @@ let D = class extends Ie {
         ${t.needs_review && ["pending", "paused"].includes(t.status) ? k`<p class="review">Review the actions and save to confirm who should run them.</p>` : O}
         ${t.waiting_for_targets ? k`<p>Waiting for targets to become available</p>` : O}
         <p>${t.action_summary}</p>
-        ${V(t.status) || t.status === "failed" ? k`<p class="compact outcome">${Ui(t)}</p>` : t.terminal_reason ? k`<p class="compact">${t.terminal_reason}</p>` : O}
+        ${Q(t.status) || t.status === "failed" ? k`<p class="compact outcome">${Ui(t)}</p>` : t.terminal_reason ? k`<p class="compact">${t.terminal_reason}</p>` : O}
         ${t.last_error ? k`<div class="error compact">${t.last_error}</div>` : O}
       </div>
       <div class="row-actions" @click=${(n) => n.stopPropagation()}>
         ${i ? k`<button
               class="quiet"
               ?disabled=${this.operations.has(i.operation + "/" + t.id)}
-              @click=${() => i.operation === "duplicate" ? this.quickDialog = { job: t, kind: "duplicate" } : this.operate(i.operation, t)}
+              @click=${() => i.operation === "duplicate" ? this.showQuickDialog(t, "duplicate") : this.operate(i.operation, t)}
             >
               <ha-icon icon=${i.icon}></ha-icon>${i.label}
             </button>` : O}
@@ -2947,13 +2947,13 @@ let D = class extends Ie {
           <div>
             <span>Scheduled</span><strong>${ne(t.execute_at, this.timeZone)}</strong
             ><small
-              >${t.status === "pending" ? Ht(t.execute_at) : V(t.status) ? this.renderTime(t) : ""}</small
+              >${t.status === "pending" ? Ht(t.execute_at) : Q(t.status) ? this.renderTime(t) : ""}</small
             >
           </div>
           <div>
             <span>Outcome / action</span
             ><strong
-              >${V(t.status) || t.status === "failed" ? Ui(t) : t.action_summary}</strong
+              >${Q(t.status) || t.status === "failed" ? Ui(t) : t.action_summary}</strong
             >
           </div>
         </section>
@@ -2980,7 +2980,7 @@ let D = class extends Ie {
           ${["pending", "paused"].includes(t.status) ? k`<button class="primary" @click=${() => this.openEditor(t)}>Edit action</button
                 ><button
                   @click=${() => {
-      this.quickDialog = { job: t, kind: "reschedule" };
+      this.showQuickDialog(t, "reschedule");
     }}
                 >
                   Change time
@@ -2998,7 +2998,7 @@ let D = class extends Ie {
               <button
                 class="link"
                 @click=${() => {
-      this.quickDialog = { job: t, kind: "snooze" };
+      this.showQuickDialog(t, "snooze");
     }}
               >
                 Custom
@@ -3527,15 +3527,15 @@ let D = class extends Ie {
     const n = this.editor?.job, s = t.currentTarget, o = new FormData(s);
     try {
       if (!this.editor?.job && this.creationKind === "run_for") {
-        const I = Number(o.get("delay_value")), F = String(o.get("delay_unit"));
-        if (!Number.isFinite(I) || I <= 0)
+        const D = Number(o.get("delay_value")), F = String(o.get("delay_unit"));
+        if (!Number.isFinite(D) || D <= 0)
           throw new Z("Duration must be greater than zero");
         if (!this.runForStart || !this.runForEnd || !Object.values(this.runForTarget).some((P) => P?.length))
           throw new Z("Choose a target, start action, and end action");
         this.saving = !0, await rr(this.hass, {
           name: String(o.get("name")),
           description: String(o.get("description") ?? "") || void 0,
-          duration: { [F]: I },
+          duration: { [F]: D },
           start_action: this.runForStart,
           end_action: this.runForEnd,
           target: this.runForTarget,
@@ -3553,7 +3553,7 @@ let D = class extends Ie {
         description: n && y === (n.description ?? "").replace(/\r\n?/g, `
 `) ? n.description ?? null : y || null,
         job_key: this.jobKey === n?.job_key ? n.job_key : this.jobKey.trim() || null,
-        tags: n && p === n.tags.join(", ").replace(/[\r\n]/g, "") ? n.tags : p.split(",").map((I) => I.trim()).filter(Boolean),
+        tags: n && p === n.tags.join(", ").replace(/[\r\n]/g, "") ? n.tags : p.split(",").map((D) => D.trim()).filter(Boolean),
         target_entities: this.resolutionEntities,
         sequence: a,
         conditions: l,
@@ -3563,26 +3563,26 @@ let D = class extends Ie {
         valid_until: c
       };
       if (this.saving = !0, n) {
-        const I = { ...n, target_entities: zt(n) }, F = Object.fromEntries(
+        const D = { ...n, target_entities: zt(n) }, F = Object.fromEntries(
           Object.entries(C).filter(
-            ([P, z]) => JSON.stringify(I[P] ?? null) !== JSON.stringify(z)
+            ([P, z]) => JSON.stringify(D[P] ?? null) !== JSON.stringify(z)
           )
         );
         this.editTime !== ve(n.execute_at, this.timeZone) && (F.execute_at = this.localWallTimeToIso(this.editTime)), n.needs_review && !Object.keys(F).length && (F.name = n.name), Object.keys(F).length && await or(this.hass, { job_id: n.id, expected_revision: n.revision, ...F });
       } else {
-        let I;
+        let D;
         if (this.scheduleMode === "absolute") {
           const F = String(o.get("date")), P = String(o.get("time"));
-          I = { execute_at: this.localWallTimeToIso(`${F}T${P}`) };
+          D = { execute_at: this.localWallTimeToIso(`${F}T${P}`) };
         } else {
           const F = Number(o.get("delay_value")), P = String(o.get("delay_unit"));
           if (!Number.isFinite(F) || F <= 0)
             throw new Z("Delay must be greater than zero");
-          I = { delay: { [P]: F } };
+          D = { delay: { [P]: F } };
         }
         await nr(this.hass, {
           ...C,
-          ...I,
+          ...D,
           conflict_mode: String(o.get("conflict_mode") ?? "keep_all")
         });
       }
@@ -3663,14 +3663,17 @@ let D = class extends Ie {
       return;
     }
   }
+  showQuickDialog(t, i) {
+    this.menuJobId = void 0, this.error = void 0, this.errorDetails = void 0, this.quickDialog = { job: t, kind: i };
+  }
   renderQuickDialog() {
     const t = this.quickDialog;
     if (!t) return O;
-    const [i, n] = ve(t.job.execute_at, this.timeZone).split("T"), s = {
+    const [i, n] = ve(t.job.execute_at, this.timeZone).split("T"), s = this.operations.has(t.kind + "/" + t.job.id), o = {
       reschedule: "Reschedule action",
       extend: "Change remaining time",
       snooze: "Snooze action",
-      duplicate: V(t.job.status) ? "Schedule action again" : "Duplicate action"
+      duplicate: Q(t.job.status) ? "Schedule action again" : "Duplicate action"
     };
     return k`<div class="overlay">
       <form
@@ -3679,16 +3682,16 @@ let D = class extends Ie {
         aria-modal="true"
         aria-labelledby="quick-heading"
         tabindex="-1"
-        @submit=${(o) => this.submitQuickDialog(o)}
+        @submit=${(a) => this.submitQuickDialog(a)}
       >
         <header>
-          <h2 id="quick-heading">${s[t.kind]}</h2>
+          <h2 id="quick-heading">${o[t.kind]}</h2>
           <button
             type="button"
             class="icon"
             aria-label="Close"
             @click=${() => {
-      this.quickDialog = void 0;
+      this.quickDialog = void 0, this.error = void 0, this.errorDetails = void 0;
     }}
           >
             <ha-icon icon="mdi:close"></ha-icon>
@@ -3697,11 +3700,12 @@ let D = class extends Ie {
         ${this.renderError()}
         ${t.kind === "reschedule" ? k`<small>${this.timeZone}</small>
               <div class="two">
-                <label>Date<input name="date" type="date" .value=${i} required /></label
-                ><label>Time<input name="time" type="time" .value=${n} required /></label>
+                <label>Date<input name="date" type="date" ?disabled=${s} .value=${i} required /></label
+                ><label>Time<input name="time" type="time" ?disabled=${s} .value=${n} required /></label>
               </div>` : k`<label
               >${t.kind === "extend" ? "Minutes to add (negative reduces time)" : t.kind === "snooze" ? "Minutes to snooze" : "Run the copy in how many minutes?"}<input
                 name="minutes"
+                ?disabled=${s}
                 type="number"
                 min=${t.kind === "extend" ? O : "1"}
                 .value=${t.kind === "extend" ? "15" : "20"}
@@ -3711,12 +3715,12 @@ let D = class extends Ie {
           <button
             type="button"
             @click=${() => {
-      this.quickDialog = void 0;
+      this.quickDialog = void 0, this.error = void 0, this.errorDetails = void 0;
     }}
           >
             Cancel</button
-          ><button class="primary" ?disabled=${this.operations.has(t.kind + "/" + t.job.id)}>
-            ${t.kind === "duplicate" ? V(t.job.status) ? "Schedule again" : "Duplicate" : "Apply"}
+          ><button class="primary" ?disabled=${s}>
+            ${t.kind === "duplicate" ? Q(t.job.status) ? "Schedule again" : "Duplicate" : "Apply"}
           </button>
         </footer>
       </form>
@@ -3725,7 +3729,7 @@ let D = class extends Ie {
   async submitQuickDialog(t) {
     t.preventDefault();
     const i = this.quickDialog;
-    if (!i) return;
+    if (!i || this.operations.has(i.kind + "/" + i.job.id)) return;
     this.error = void 0, this.errorDetails = void 0;
     const n = new FormData(t.currentTarget);
     if (i.kind === "reschedule")
@@ -3934,7 +3938,7 @@ let D = class extends Ie {
     </ha-card>`;
   }
 };
-D.styles = wn`
+I.styles = wn`
     .heading {
       display: flex;
       align-items: center;
@@ -4831,128 +4835,128 @@ D.styles = wn`
     }
   `;
 L([
-  Qt({ attribute: !1 })
-], D.prototype, "hass", 2);
+  Vt({ attribute: !1 })
+], I.prototype, "hass", 2);
 L([
   N()
-], D.prototype, "jobs", 2);
+], I.prototype, "jobs", 2);
 L([
   N()
-], D.prototype, "summary", 2);
+], I.prototype, "summary", 2);
 L([
   N()
-], D.prototype, "tab", 2);
+], I.prototype, "tab", 2);
 L([
   N()
-], D.prototype, "selected", 2);
+], I.prototype, "selected", 2);
 L([
   N()
-], D.prototype, "editor", 2);
+], I.prototype, "editor", 2);
 L([
   N()
-], D.prototype, "creationKind", 2);
+], I.prototype, "creationKind", 2);
 L([
   N()
-], D.prototype, "scheduleMode", 2);
+], I.prototype, "scheduleMode", 2);
 L([
-  Qt({ type: Boolean })
-], D.prototype, "narrow", 2);
-L([
-  N()
-], D.prototype, "nativeReady", 2);
+  Vt({ type: Boolean })
+], I.prototype, "narrow", 2);
 L([
   N()
-], D.prototype, "visualActions", 2);
+], I.prototype, "nativeReady", 2);
 L([
   N()
-], D.prototype, "resolutionEntities", 2);
+], I.prototype, "visualActions", 2);
 L([
   N()
-], D.prototype, "actionYaml", 2);
+], I.prototype, "resolutionEntities", 2);
 L([
   N()
-], D.prototype, "conditionMode", 2);
+], I.prototype, "actionYaml", 2);
 L([
   N()
-], D.prototype, "visualConditions", 2);
+], I.prototype, "conditionMode", 2);
 L([
   N()
-], D.prototype, "conditionsYaml", 2);
+], I.prototype, "visualConditions", 2);
 L([
   N()
-], D.prototype, "conditionFailure", 2);
+], I.prototype, "conditionsYaml", 2);
 L([
   N()
-], D.prototype, "overduePolicy", 2);
+], I.prototype, "conditionFailure", 2);
 L([
   N()
-], D.prototype, "overdueGraceMinutes", 2);
+], I.prototype, "overduePolicy", 2);
 L([
   N()
-], D.prototype, "validUntil", 2);
+], I.prototype, "overdueGraceMinutes", 2);
 L([
   N()
-], D.prototype, "editTime", 2);
+], I.prototype, "validUntil", 2);
 L([
   N()
-], D.prototype, "runForTarget", 2);
+], I.prototype, "editTime", 2);
 L([
   N()
-], D.prototype, "runForStart", 2);
+], I.prototype, "runForTarget", 2);
 L([
   N()
-], D.prototype, "runForEnd", 2);
+], I.prototype, "runForStart", 2);
 L([
   N()
-], D.prototype, "jobKey", 2);
+], I.prototype, "runForEnd", 2);
 L([
   N()
-], D.prototype, "previewDelay", 2);
+], I.prototype, "jobKey", 2);
 L([
   N()
-], D.prototype, "previewUnit", 2);
+], I.prototype, "previewDelay", 2);
 L([
   N()
-], D.prototype, "confirmAction", 2);
+], I.prototype, "previewUnit", 2);
 L([
   N()
-], D.prototype, "errorDetails", 2);
+], I.prototype, "confirmAction", 2);
 L([
   N()
-], D.prototype, "menuJobId", 2);
+], I.prototype, "errorDetails", 2);
 L([
   N()
-], D.prototype, "quickDialog", 2);
+], I.prototype, "menuJobId", 2);
 L([
   N()
-], D.prototype, "error", 2);
+], I.prototype, "quickDialog", 2);
 L([
   N()
-], D.prototype, "saving", 2);
+], I.prototype, "error", 2);
 L([
   N()
-], D.prototype, "queueError", 2);
+], I.prototype, "saving", 2);
 L([
   N()
-], D.prototype, "backgroundError", 2);
+], I.prototype, "queueError", 2);
 L([
   N()
-], D.prototype, "operations", 2);
+], I.prototype, "backgroundError", 2);
 L([
   N()
-], D.prototype, "quarantined", 2);
+], I.prototype, "operations", 2);
 L([
   N()
-], D.prototype, "storageHealthy", 2);
+], I.prototype, "quarantined", 2);
 L([
   N()
-], D.prototype, "search", 2);
+], I.prototype, "storageHealthy", 2);
 L([
   N()
-], D.prototype, "tagFilter", 2);
-D = L([
+], I.prototype, "search", 2);
+L([
+  N()
+], I.prototype, "tagFilter", 2);
+I = L([
   zn("deferred-actions-panel")
-], D);
+], I);
 export {
-  D as DeferredActionsPanel
+  I as DeferredActionsPanel
 };

@@ -403,6 +403,8 @@ export class DeferredActionsPanel extends LitElement {
   ): Promise<void> {
     this.menuJobId = undefined;
     if (["cancel", "delete", "execute_now", "stop"].includes(operation)) {
+      this.error = undefined;
+      this.errorDetails = undefined;
       this.confirmAction = { operation, job };
       return;
     }
@@ -505,8 +507,7 @@ export class DeferredActionsPanel extends LitElement {
             </button>
             <button
               @click=${() => {
-                this.quickDialog = { job, kind: "reschedule" };
-                this.menuJobId = undefined;
+                this.showQuickDialog(job, "reschedule");
               }}
             >
               <ha-icon icon="mdi:calendar-clock"></ha-icon>Reschedule
@@ -514,16 +515,14 @@ export class DeferredActionsPanel extends LitElement {
             ${job.status === "pending"
               ? html`<button
                   @click=${() => {
-                    this.quickDialog = { job, kind: "snooze" };
-                    this.menuJobId = undefined;
+                    this.showQuickDialog(job, "snooze");
                   }}
                 >
                   <ha-icon icon="mdi:timer-plus-outline"></ha-icon>Snooze
                 </button>`
               : html`<button
                   @click=${() => {
-                    this.quickDialog = { job, kind: "extend" };
-                    this.menuJobId = undefined;
+                    this.showQuickDialog(job, "extend");
                   }}
                 >
                   <ha-icon icon="mdi:timer-plus-outline"></ha-icon>Extend
@@ -536,8 +535,7 @@ export class DeferredActionsPanel extends LitElement {
         : nothing}
       <button
         @click=${() => {
-          this.quickDialog = { job, kind: "duplicate" };
-          this.menuJobId = undefined;
+          this.showQuickDialog(job, "duplicate");
         }}
       >
         <ha-icon icon=${isHistoryStatus(job.status) ? "mdi:calendar-plus" : "mdi:content-copy"}></ha-icon
@@ -604,7 +602,7 @@ export class DeferredActionsPanel extends LitElement {
               ?disabled=${this.operations.has(primary.operation + "/" + job.id)}
               @click=${() =>
                 primary.operation === "duplicate"
-                  ? (this.quickDialog = { job, kind: "duplicate" })
+                  ? this.showQuickDialog(job, "duplicate")
                   : this.operate(primary.operation, job)}
             >
               <ha-icon icon=${primary.icon}></ha-icon>${primary.label}
@@ -704,7 +702,7 @@ export class DeferredActionsPanel extends LitElement {
             ? html`<button class="primary" @click=${() => this.openEditor(job)}>Edit action</button
                 ><button
                   @click=${() => {
-                    this.quickDialog = { job, kind: "reschedule" };
+                    this.showQuickDialog(job, "reschedule");
                   }}
                 >
                   Change time
@@ -725,7 +723,7 @@ export class DeferredActionsPanel extends LitElement {
               <button
                 class="link"
                 @click=${() => {
-                  this.quickDialog = { job, kind: "snooze" };
+                  this.showQuickDialog(job, "snooze");
                 }}
               >
                 Custom
@@ -1559,10 +1557,18 @@ export class DeferredActionsPanel extends LitElement {
     }
   }
 
+  private showQuickDialog(job: DeferredJob, kind: QuickDialog["kind"]): void {
+    this.menuJobId = undefined;
+    this.error = undefined;
+    this.errorDetails = undefined;
+    this.quickDialog = { job, kind };
+  }
+
   private renderQuickDialog() {
     const dialog = this.quickDialog;
     if (!dialog) return nothing;
     const [date, time] = isoToLocalInput(dialog.job.execute_at, this.timeZone).split("T");
+    const pending = this.operations.has(dialog.kind + "/" + dialog.job.id);
     const labels = {
       reschedule: "Reschedule action",
       extend: "Change remaining time",
@@ -1586,6 +1592,8 @@ export class DeferredActionsPanel extends LitElement {
             aria-label="Close"
             @click=${() => {
               this.quickDialog = undefined;
+              this.error = undefined;
+              this.errorDetails = undefined;
             }}
           >
             <ha-icon icon="mdi:close"></ha-icon>
@@ -1595,8 +1603,8 @@ export class DeferredActionsPanel extends LitElement {
         ${dialog.kind === "reschedule"
           ? html`<small>${this.timeZone}</small>
               <div class="two">
-                <label>Date<input name="date" type="date" .value=${date} required /></label
-                ><label>Time<input name="time" type="time" .value=${time} required /></label>
+                <label>Date<input name="date" type="date" ?disabled=${pending} .value=${date} required /></label
+                ><label>Time<input name="time" type="time" ?disabled=${pending} .value=${time} required /></label>
               </div>`
           : html`<label
               >${dialog.kind === "extend"
@@ -1605,6 +1613,7 @@ export class DeferredActionsPanel extends LitElement {
                   ? "Minutes to snooze"
                   : "Run the copy in how many minutes?"}<input
                 name="minutes"
+                ?disabled=${pending}
                 type="number"
                 min=${dialog.kind === "extend" ? nothing : "1"}
                 .value=${dialog.kind === "extend" ? "15" : "20"}
@@ -1615,10 +1624,12 @@ export class DeferredActionsPanel extends LitElement {
             type="button"
             @click=${() => {
               this.quickDialog = undefined;
+              this.error = undefined;
+              this.errorDetails = undefined;
             }}
           >
             Cancel</button
-          ><button class="primary" ?disabled=${this.operations.has(dialog.kind + "/" + dialog.job.id)}>
+          ><button class="primary" ?disabled=${pending}>
             ${dialog.kind === "duplicate"
               ? isHistoryStatus(dialog.job.status)
                 ? "Schedule again"
@@ -1633,7 +1644,7 @@ export class DeferredActionsPanel extends LitElement {
   private async submitQuickDialog(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     const dialog = this.quickDialog;
-    if (!dialog) return;
+    if (!dialog || this.operations.has(dialog.kind + "/" + dialog.job.id)) return;
     this.error = undefined;
     this.errorDetails = undefined;
     const form = new FormData(event.currentTarget as HTMLFormElement);

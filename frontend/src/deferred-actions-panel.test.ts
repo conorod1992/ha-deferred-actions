@@ -106,3 +106,34 @@ it.each(["success", "failure"])("keeps a new draft independent of a late save %s
     vi.unstubAllGlobals();
   }
 });
+
+it.each(["reschedule", "duplicate", "snooze", "extend"])(
+  "keeps the %s form open after repeated submission and a rejected request", async (kind) => {
+    const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
+    vi.stubGlobal("FormData", class {
+      get(name: string) {
+        return ({ date: "2031-02-01", time: "12:00", minutes: "15" } as Record<string, string>)[name];
+      }
+    });
+    try {
+      let fail!: (reason: unknown) => void;
+      const callWS = vi.fn(() => new Promise((_, reject) => { fail = reject; }));
+      panel.hass = { config: { time_zone: "UTC" }, callWS };
+      const dialog = { kind, job: { id: "job", revision: 1, execute_at: "2031-01-01T10:00:00Z" } };
+      panel.quickDialog = dialog;
+      const submit = () => (panel.submitQuickDialog as (event: unknown) => Promise<void>)({
+        preventDefault: () => undefined, currentTarget: {},
+      });
+      const first = submit();
+      await submit();
+      fail({ code: "revision_conflict" });
+      await first;
+      expect(callWS).toHaveBeenCalledOnce();
+      expect(panel.quickDialog).toBe(dialog);
+      expect(panel.error).toContain("changed elsewhere");
+      expect(panel.backgroundError).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
