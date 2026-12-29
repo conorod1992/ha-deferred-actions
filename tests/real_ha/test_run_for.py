@@ -741,3 +741,54 @@ async def test_literal_service_template_missing_target_has_an_outcome(hass, entr
     assert result["status"] == "failed"
     assert "switch.missing" in result["last_error"]
     assert not switches
+
+
+@pytest.mark.parametrize("count", [1, 2])
+async def test_templated_disabled_start_never_arms_a_turn_off(hass, entry, switches, count):
+    hass.states.async_set("switch.heater", "on")
+    data = pair()
+    data["start_sequence"] = [{**data["start_sequence"][0], "enabled": "{{ false }}"}] * count
+    with pytest.raises(ServiceValidationError, match="enabled"):
+        await run(hass, data)
+    assert not switches and hass.states.is_state("switch.heater", "on")
+    assert not entry.runtime_data.manager.jobs
+
+
+async def test_enabled_template_uses_one_decision_for_start_and_recovery(hass, entry, switches):
+    async def fail(call):
+        raise HomeAssistantError("after templated start")
+
+    hass.services.async_register("probe", "fail", fail)
+    data = pair()
+    data["start_sequence"][0]["enabled"] = "{{ 1 == 1 }}"
+    with pytest.raises(HomeAssistantError, match="after templated start"):
+        await run(hass, data)
+    assert switches == ["turn_on", "turn_off"]
+    assert hass.states.is_state("switch.heater", "off")
+    assert not entry.runtime_data.manager.jobs
+
+
+@pytest.mark.parametrize("sibling", ["conditional", "delay", "other"])
+async def test_extra_step_cannot_hide_a_templated_paired_end(hass, entry, switches, sibling):
+    data = pair()
+    data["start_sequence"].pop()
+    data["end_sequence"][0]["enabled"] = "{{ false }}"
+    if sibling == "conditional":
+        step = dict(data["end_sequence"][0])
+    elif sibling == "delay":
+        step = {"delay": "00:00:00"}
+    else:
+        step = {"action": "switch.turn_off", "target": {"entity_id": "switch.other"}}
+    data["end_sequence"].append(step)
+    with pytest.raises(ServiceValidationError, match="enabled"):
+        await run(hass, data)
+    assert not switches and not entry.runtime_data.manager.jobs
+
+
+async def test_invalid_start_enable_template_cannot_have_earlier_effects(hass, entry, switches):
+    data = two_switches()
+    hass.states.async_set("switch.pump", "off")
+    data["start_sequence"][1]["enabled"] = "{{ states('switch.heater') }}"
+    with pytest.raises(ServiceValidationError, match="enabled"):
+        await run(hass, data)
+    assert not switches and not entry.runtime_data.manager.jobs

@@ -7,8 +7,9 @@ from itertools import pairwise
 from typing import Any
 
 from homeassistant.core import HomeAssistant, SupportsResponse
+from homeassistant.exceptions import TemplateError
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.template import is_template_string
+from homeassistant.helpers.template import Template, is_template_string
 
 from .const import INVERSE_ACTIONS
 from .models import InvalidActionError, paired_end_targets
@@ -21,16 +22,28 @@ def _action(step: dict) -> str | None:
     return step.get("action") or step.get("service")
 
 
-def _freeze(hass: HomeAssistant, sequence: list[dict]) -> list[dict]:
+def _freeze(hass: HomeAssistant, sequence: list[dict], *, starting: bool = False) -> list[dict]:
     """Freeze selected service targets. Never expand an empty selector into all."""
     steps = deepcopy(sequence)
     for step in steps:
         if not isinstance(step, dict):
             raise InvalidActionError("Each step must be an action object")
-        if "enabled" in step and (enabled := static_enabled(step)) is not None:
-            step["enabled"] = enabled
-            if not enabled:
-                continue
+        if "enabled" in step:
+            enabled = static_enabled(step)
+            if starting and enabled is None and isinstance(step["enabled"], str):
+                # The start runs now. Use HA's limited template environment
+                # once, so the journal and the script see the same decision.
+                try:
+                    flag = Template(step["enabled"], hass)
+                    enabled = bool(flag.async_render(limited=True))
+                except TemplateError as err:
+                    raise InvalidActionError(
+                        f"Invalid run_for start enabled template: {err}"
+                    ) from err
+            if enabled is not None:
+                step["enabled"] = enabled
+                if not enabled:
+                    continue
         # HA also accepts a literal name under the legacy service_template
         # key. Treat it as the same action for selection, pairing and recovery.
         # Leave ambiguous inputs for HA's mutually exclusive field check.
@@ -163,7 +176,7 @@ def build_sequences(hass: HomeAssistant, data: dict[str, Any]) -> tuple[list[dic
         end = [{"action": end_action, "target": target}]
     if not start or not end:
         raise InvalidActionError("Both run_for sequences must be non-empty")
-    start_steps, end_steps = _freeze(hass, start), _freeze(hass, end)
+    start_steps, end_steps = _freeze(hass, start, starting=True), _freeze(hass, end)
     if all(step.get("enabled", True) is False for step in start_steps):
         raise InvalidActionError("At least one run_for start step must be enabled")
     if shorthand and start_steps[0]["target"] != end_steps[0]["target"]:
@@ -180,14 +193,12 @@ def validate_end_services(hass: HomeAssistant, end: list[dict]) -> None:
     active = [step for step in end if step.get("enabled", True) is not False]
     if not active:
         raise InvalidActionError("At least one run_for end step must be enabled")
-    if (
-        len(active) == 1
-        and _action(active[0]) in INVERSE_ACTIONS.values()
-        and active[0].get("enabled", True) is not True
-    ):
-        raise InvalidActionError("The paired end action must be enabled")
     for step in active:
         action = _action(step)
+        # Another step (even just a delay) cannot guarantee this end
+        # action will run. Never render an end template ahead of time.
+        if action in INVERSE_ACTIONS.values() and step.get("enabled", True) is not True:
+            raise InvalidActionError("The paired end action must be enabled with a literal value")
         if (
             step.get("enabled", True) is not True
             or not isinstance(action, str)
