@@ -147,33 +147,57 @@ export const test = base.extend({
     });
     const log = [];
     const legacy = /^202[45]\.12\./.test(server.current.version);
+    const webkitThemeMessage =
+      legacy && browserName === "webkit"
+        ? "null is not an object (evaluating 'this.hass.config.recovery_mode')"
+        : undefined;
     let requestedPanel = false;
     let initialThemeError;
+    let webkitThemeStack;
     page.on("request", (request) => {
       if (request.url().startsWith(origin + "/deferred_actions_frontend/")) requestedPanel = true;
     });
     page.on("pageerror", (error) => {
       // HA can receive its initial theme before its config. Require the exact
       // shell stack before the first panel request and one clean second load.
-      if (
-        legacy &&
-        browserName === "chromium" &&
-        !requestedPanel &&
-        !initialThemeError &&
-        error.message === "Cannot read properties of null (reading 'recovery_mode')" &&
-        error.stack?.includes(`at HTMLElement._applyTheme (${origin}/frontend_latest/app.`)
-      ) {
-        initialThemeError = error.stack;
-        return;
+      if (legacy && !requestedPanel && !initialThemeError) {
+        if (
+          browserName === "chromium" &&
+          error.message === "Cannot read properties of null (reading 'recovery_mode')" &&
+          ["HTMLElement", "n"].some((owner) =>
+            error.stack?.includes(`at ${owner}._applyTheme (${origin}/frontend_latest/app.`),
+          )
+        ) {
+          initialThemeError = error.stack;
+          return;
+        }
+        // WebKit reports only the HA promise dispatcher here. Also require
+        // the original rejection's first frame from the same HA instance.
+        if (
+          webkitThemeStack &&
+          error.message === `TypeError: ${webkitThemeMessage}` &&
+          error.stack?.includes(`at unknown (${origin}/frontend_latest/core.`)
+        ) {
+          initialThemeError = webkitThemeStack + "\n" + error.stack;
+          return;
+        }
       }
       failures.push(error.message);
     });
     page.on("console", (event) => {
       if (event.type() === "error") log.push(event.text());
+      if (
+        webkitThemeMessage &&
+        !requestedPanel &&
+        event.type() === "debug" &&
+        event.text().startsWith(`HA theme rejection _applyTheme@${origin}/frontend_latest/app.`)
+      ) {
+        webkitThemeStack = event.text();
+      }
     });
     const panel = page.locator("deferred-actions-panel");
     const launchTransition = server.current.version.startsWith("2025.12.");
-    await page.addInitScript(({ oldHA, launchTransition }) => {
+    await page.addInitScript(({ oldHA, launchTransition, webkitThemeMessage }) => {
       // HA 2025.12 sometimes asks twice to remove the same splash screen.
       // Observe both calls without changing their arguments or results.
       // Only the first transition's ready promise can be superseded.
@@ -199,6 +223,13 @@ export const test = base.extend({
       window.addEventListener("unhandledrejection", (event) => {
         console.error("Unhandled rejection", event.reason?.code, event.reason?.message);
         if (
+          webkitThemeMessage &&
+          event.reason?.name === "TypeError" &&
+          event.reason.message === webkitThemeMessage
+        ) {
+          console.debug("HA theme rejection", event.reason.stack);
+        }
+        if (
           superseded &&
           event.promise === superseded &&
           event.reason?.name === "AbortError" &&
@@ -222,11 +253,15 @@ export const test = base.extend({
           event.preventDefault();
         }
       });
-    }, { oldHA: legacy, launchTransition });
+    }, { oldHA: legacy, launchTransition, webkitThemeMessage });
     await login(page, server, "admin");
     await expect(panel.locator("h1")).toHaveText("Deferred Actions", { timeout: 30_000 });
     if (initialThemeError) {
       await testInfo.attach("HA launch theme error", { body: initialThemeError, contentType: "text/plain" });
+      // Let the first shell finish its outstanding requests. Reloading
+      // while they are in flight causes WebKit to reject those fetches.
+      await expect.poll(() => panel.evaluate((element) => element.nativeReady)).toBe(true);
+      await page.waitForLoadState("networkidle", { timeout: 15_000 });
       await page.reload();
       await expect(panel.locator("h1")).toHaveText("Deferred Actions", { timeout: 30_000 });
     }
