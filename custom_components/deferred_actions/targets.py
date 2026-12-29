@@ -166,10 +166,15 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
         # ordinary payload, so only infer them for HA entity components.
         entity_service = uses_entity_targets(hass, action)
         data_targets = {}
+        dynamic_selectors = False
         for data_key in ("data", "data_template"):
             data = step.get(data_key)
             if isinstance(data, dict):
+                if any(isinstance(key, str) and is_template_string(key) for key in data):
+                    dynamic_selectors = True
                 data_targets.update({key: data[key] for key in TARGET_KEYS if key in data})
+            elif isinstance(data, str) and is_template_string(data):
+                dynamic_selectors = True
         target = data_targets.copy() if entity_service else {}
         target.update(explicit)
         # HA applies the legacy step-level entity_id last, replacing only
@@ -190,6 +195,10 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
             and not is_template_string(str(possible))
         ):
             status.missing_services.add((domain, service))
+        if entity_service and dynamic_selectors:
+            # HA can render an entire mapping or add a selector key. A
+            # partial static selection must never veto that runtime call.
+            continue
         if not any(target.get(key) for key in TARGET_KEYS):
             if entity_service and any(key in target for key in TARGET_KEYS):
                 status.unresolved = True

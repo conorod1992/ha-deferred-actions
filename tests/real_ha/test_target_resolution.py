@@ -446,3 +446,32 @@ async def test_legacy_entity_id_overrides_explicit_entity_like_ha(hass, helper, 
     else:
         assert result["status"] == "failed" and missing in result["last_error"]
         assert hass.states.is_state(valid, "off")
+
+
+@pytest.mark.parametrize("kind", ["data", "data_template", "key"])
+async def test_dynamic_data_can_add_a_target_beside_a_missing_area(hass, helper, kind):
+    step = {
+        "action": "input_boolean.turn_on",
+        "target": {"area_id": "not_configured"},
+    }
+    if kind == "key":
+        step["data"] = {"{{ 'entity_id' }}": helper.entity_id}
+    else:
+        step[kind] = "{{ dict(entity_id='input_boolean.review') }}"
+    job = await service(hass, "create", name="Dynamic selection", delay="00:05:00", sequence=step)
+    result = await service(hass, "execute_now", job_id=job["id"])
+    assert result["status"] == "completed" and hass.states.is_state(helper.entity_id, "on")
+
+
+async def test_templated_non_selector_value_still_checks_static_targets(hass, entry):
+    assert await async_setup_component(
+        hass, "input_number", {"input_number": {"volume": {"min": 0, "max": 10}}}
+    )
+    step = {
+        "action": "input_number.set_value",
+        "data": {"value": "{{ 3 + 4 }}"},
+        "target": {"entity_id": "input_number.absent"},
+    }
+    job = await service(hass, "create", name="Static selection", delay="00:05:00", sequence=step)
+    result = await service(hass, "execute_now", job_id=job["id"])
+    assert result["status"] == "failed" and "input_number.absent" in result["last_error"]
