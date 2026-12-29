@@ -10,7 +10,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.template import is_template_string
 
 from .const import INVERSE_ACTIONS
-from .models import InvalidActionError, normalize_entity_ids, paired_end_targets
+from .models import InvalidActionError, paired_end_targets
 from .targets import resolve_targets, static_enabled, uses_entity_targets
 
 TARGET_KEYS = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
@@ -71,7 +71,7 @@ def _freeze(hass: HomeAssistant, sequence: list[dict]) -> list[dict]:
                 continue
         if not isinstance(target, dict) or not target or set(target) - set(TARGET_KEYS):
             raise InvalidActionError("Choose a specific run_for target")
-        for key, value in target.items():
+        for value in target.values():
             items = [value] if isinstance(value, str) else value
             if (
                 not isinstance(items, list)
@@ -85,8 +85,6 @@ def _freeze(hass: HomeAssistant, sequence: list[dict]) -> list[dict]:
                 )
             ):
                 raise InvalidActionError("run_for requires literal, non-empty targets")
-            if key == "entity_id":
-                target[key] = normalize_entity_ids(items)
         if set(target) == {"device_id"} and not uses_entity_targets(hass, action):
             ids = target["device_id"]
             ids = [ids] if isinstance(ids, str) else ids

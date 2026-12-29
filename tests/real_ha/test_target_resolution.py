@@ -86,3 +86,43 @@ async def test_registered_helper_domain_is_an_entity_component(hass, entry):
     result = await service(hass, "execute_now", job_id=job["id"])
     assert result["status"] == "failed"
     assert "input_number.absent" in result["last_error"]
+
+
+async def test_registered_uuid_reaches_ha_without_becoming_a_missing_target(hass, helper):
+    step = {"action": "input_boolean.turn_on", "target": {"entity_id": helper.id}}
+    job = await service(hass, "create", name="Registry reference", delay="00:05:00", sequence=step)
+    assert job["sequence"] == [step]
+    renamed = "input_boolean.renamed"
+    er.async_get(hass).async_update_entity(helper.entity_id, new_entity_id=renamed)
+    await hass.async_block_till_done()
+    assert hass.states.is_state(renamed, "off")
+    result = await service(hass, "execute_now", job_id=job["id"])
+    assert result["status"] == "completed" and not result["terminal_reason"]
+    assert hass.states.is_state(renamed, "on")
+
+
+async def test_registered_uuid_resolves_once_for_both_run_for_halves(hass, helper):
+    job = await service(
+        hass,
+        "run_for",
+        duration="00:05:00",
+        start_action="input_boolean.turn_on",
+        target={"entity_id": [helper.id, helper.entity_id]},
+    )
+    assert hass.states.is_state(helper.entity_id, "on")
+    assert job["sequence"][0]["target"] == {"entity_id": [helper.entity_id]}
+    result = await service(hass, "execute_now", job_id=job["id"])
+    assert result["status"] == "completed" and hass.states.is_state(helper.entity_id, "off")
+
+
+async def test_dangling_uuid_never_drops_out_of_a_paired_selection(hass, entry, helper):
+    with pytest.raises(ServiceValidationError):
+        await service(
+            hass,
+            "run_for",
+            duration="00:05:00",
+            start_action="input_boolean.turn_on",
+            target={"entity_id": [helper.entity_id, "a" * 32]},
+        )
+    assert hass.states.is_state(helper.entity_id, "off")
+    assert not entry.runtime_data.manager.jobs
