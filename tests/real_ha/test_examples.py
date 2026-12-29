@@ -9,6 +9,7 @@ import pytest
 import yaml
 from homeassistant.components.conversation import async_converse
 from homeassistant.core import Context, callback
+from homeassistant.helpers import script as script_helper
 from homeassistant.setup import async_setup_component
 
 from custom_components.deferred_actions.const import DOMAIN, EVENT_PREFIX
@@ -110,14 +111,33 @@ async def test_notification_example_binds_buttons_to_caller_and_revision(
     assert len(hass.states.async_entity_ids("automation")) == 2
 
     action_event = "mobile_app_notification_action"
+    ready = asyncio.Queue()
+    accepted = []
+    # HA 2024.12 imported the initializer into the script module directly.
+    trigger_helper = getattr(script_helper, "trigger_helper", script_helper)
+    initialize = trigger_helper.async_initialize_triggers
+
+    async def observe_buttons(hass, trigger_config, action, *args, **kwargs):
+        # Keep HA's real filters and wait handler. Two hits in one event
+        # loop turn can overwrite wait.trigger, hiding the first match.
+        if {item.get("id") for item in trigger_config} != {"snooze", "cancel"}:
+            return await initialize(hass, trigger_config, action, *args, **kwargs)
+
+        async def record(variables, context=None):
+            accepted.append(variables["trigger"]["id"])
+            await action(variables, context)
+
+        remove = await initialize(hass, trigger_config, record, *args, **kwargs)
+        ready.put_nowait(True)
+        return remove
+
+    monkeypatch.setattr(trigger_helper, "async_initialize_triggers", observe_buttons)
 
     async def buttons_for(job):
         async with asyncio.timeout(5):
             buttons = (await messages.get())["data"]["actions"]
-            # The notification is sent before HA attaches both wait triggers.
-            # HA exposes the listener count but no listener-ready event.
-            while hass.bus.async_listeners().get(action_event, 0) < 2:  # noqa: ASYNC110
-                await asyncio.sleep(0)
+            await ready.get()
+        assert hass.bus.async_listeners()[action_event] == 2
         for button in buttons:
             assert f"_{job['id']}_{job['revision']}_" in button["action"]
         return buttons
@@ -151,6 +171,7 @@ async def test_notification_example_binds_buttons_to_caller_and_revision(
     click(buttons[0], hass_admin_user)
     async with asyncio.timeout(5):
         (snoozed,) = await reads.get()
+    assert accepted == ["snooze"]
     assert snoozed["revision"] == job["revision"] + 1
     assert snoozed["status"] == "pending"
     assert datetime.fromisoformat(snoozed["execute_at"]) == datetime.fromisoformat(
@@ -165,6 +186,7 @@ async def test_notification_example_binds_buttons_to_caller_and_revision(
     async with asyncio.timeout(5):
         assert await reads.get() == []
     await hass.async_block_till_done()
+    assert accepted == ["snooze", "cancel"]
     assert manager.async_get(job_id=job["id"])["status"] == "cancelled"
     for status in ("missed", "failed"):
         hass.bus.async_fire(EVENT_PREFIX + status, {"status": status})
