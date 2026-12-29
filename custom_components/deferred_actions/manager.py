@@ -1093,7 +1093,9 @@ class DeferredActionsManager:
                 raise ConflictError("An active job already uses that job key")
             intent = deepcopy(prepared.job)
             intent.status = JobStatus.EXECUTING
-            intent.linkage.update(phase="starting", recovery=recovery, incomplete=incomplete)
+            intent.linkage.update(
+                operation="run_for", phase="starting", recovery=recovery, incomplete=incomplete
+            )
             self._start_intents[intent.id] = intent
             try:
                 await self._save_and_schedule_locked()
@@ -1537,6 +1539,15 @@ class DeferredActionsManager:
                         execution_context_id=actor.id,
                         restricted=False,
                     )
+            if (
+                job.linkage.get("phase") == "recovering"
+                and "sequence" in changes
+                and changes["sequence"] != job.sequence
+            ):
+                # A replacement is an ordinary user script, no longer the
+                # generated, literal turn-off subset of an interrupted start.
+                job.linkage.pop("phase")
+                job.linkage.pop("incomplete", None)
             for key, value in changes.items():
                 setattr(job, key, value)
             if "sequence" in changes or "target_entities" in changes:

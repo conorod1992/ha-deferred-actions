@@ -340,3 +340,27 @@ async def test_invalid_unicode_in_metadata_or_action_errors_cannot_block_queue(
     jobs, invalid = await DeferredActionsStorage(hass).async_load()
     assert not invalid and len(jobs) == 2
     assert len(recorded) == 1
+
+
+async def test_recovery_markers_cannot_resume_as_arbitrary_or_unjournaled_jobs(hass):
+    store = DeferredActionsStorage(hass)
+    path = Path(store._store.path)
+    template = {**_valid_record(), "status": "pending", "sequence": [{"action": "probe.record"}]}
+    rows = [
+        {**template, "id": str(i), "linkage": linkage}
+        for i, linkage in enumerate(
+            (
+                {"operation": "run_for", "phase": "starting", "recovery": []},
+                {"operation": "run_for", "phase": "recovering"},
+                {"operation": "run_for", "phase": "recovering", "incomplete": "no"},
+            )
+        )
+    ]
+    rows[-1]["sequence"] = [
+        {"action": "switch.turn_off", "target": {"entity_id": ["switch.heater"]}}
+    ]
+    await hass.async_add_executor_job(_write_store, path, rows)
+    jobs, rejected = await store.async_load()
+    assert not jobs and len(rejected) == len(rows)
+    await store.async_save(jobs)
+    assert json.loads(await hass.async_add_executor_job(path.read_bytes))["data"]["jobs"] == rows

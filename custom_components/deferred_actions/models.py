@@ -275,19 +275,23 @@ class DeferredJob:
             raise InvalidTimeError("Stored valid_until must be after execute_at")
         values["status"] = JobStatus(values["status"])
         job = cls(**values)
-        if job.linkage.get("phase") == "starting" and job.linkage.get("recovery"):
+        if job.linkage.get("phase") in ("starting", "recovering"):
             job._validate_recovery()
         return job
 
     def _validate_recovery(self) -> None:
         """Only a literal subset of the recorded end targets can be auto-recovered."""
-        steps = self.linkage["recovery"]
+        starting = self.linkage["phase"] == "starting"
+        steps = self.linkage.get("recovery") if starting else self.sequence
         if (
-            self.status != JobStatus.EXECUTING
+            (starting and self.status != JobStatus.EXECUTING)
             or self.linkage.get("operation") != "run_for"
+            or not isinstance(self.linkage.get("incomplete", False), bool)
             or not isinstance(steps, list)
         ):
             raise InvalidActionError("Invalid run_for recovery marker")
+        if not steps:
+            return  # Uncertain custom start, to be marked failed without replay.
         allowed = paired_end_targets(self.sequence)
         seen = set()
         for step in steps:

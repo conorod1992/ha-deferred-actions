@@ -533,3 +533,19 @@ async def test_end_schema_checks_templated_values_at_execution(hass, entry, swit
     await entry.runtime_data.manager.async_execute_now(result["job"]["id"])
     assert calls == [7]
     assert hass.states.is_state("switch.heater", "off")
+
+
+async def test_replacing_pending_recovery_sequence_uses_normal_execution(hass, entry, recorded):
+    manager = entry.runtime_data.manager
+    job = await manager.async_create(
+        name="Pending recovery",
+        delay={"minutes": 10},
+        sequence=[{"action": "switch.turn_off", "target": {"entity_id": ["switch.heater"]}}],
+        linkage={"operation": "run_for", "phase": "recovering", "incomplete": True},
+    )
+    updated = await manager.async_update(job["id"], sequence=[{"action": "probe.record"}])
+    assert updated["linkage"].get("phase") != "recovering"
+    assert "incomplete" not in updated["linkage"]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    result = await entry.runtime_data.manager.async_execute_now(job["id"])
+    assert result["status"] == "completed" and len(recorded) == 1
