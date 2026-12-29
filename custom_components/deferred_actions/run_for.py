@@ -30,6 +30,18 @@ def _freeze(hass: HomeAssistant, sequence: list[dict]) -> list[dict]:
             continue
         target = step.get("target")
         data = step.get("data")
+        if action in _PAIRED:
+            # HA flattens selectors into service data. A second selector
+            # there could turn on devices missing from the frozen end step.
+            for field in ("data", "data_template"):
+                payload = step.get(field, {})
+                if not isinstance(payload, dict):
+                    raise InvalidActionError("Use a mapping for paired run_for service data")
+                hidden = set(payload).intersection(TARGET_KEYS)
+                if field == "data" and target is None and "entity_id" not in step:
+                    hidden.discard("entity_id")  # Converted to a frozen target below.
+                if hidden:
+                    raise InvalidActionError("Put paired run_for selectors together in target")
         if target is not None and (
             "entity_id" in step or (isinstance(data, dict) and "entity_id" in data)
         ):
@@ -83,6 +95,7 @@ def build_sequences(hass: HomeAssistant, data: dict[str, Any]) -> tuple[list[dic
         raise InvalidActionError("Provide either target or top-level selectors")
     target = data.get("target", flat)
     start, end = data.get("start_sequence"), data.get("end_sequence")
+    shorthand = start is None and end is None
     start_action = data.get("start_action")
     end_action = data.get("end_action") or INVERSE_ACTIONS.get(start_action)
     if start is None:
@@ -92,10 +105,18 @@ def build_sequences(hass: HomeAssistant, data: dict[str, Any]) -> tuple[list[dic
     if end is None:
         if not end_action or not target:
             raise InvalidActionError("Provide end_sequence or a target and a matching end action")
+        domain, _, service = end_action.partition(".")
+        if not service or not hass.services.has_service(domain, service):
+            raise InvalidActionError(f"The run_for end action {end_action} is unavailable")
         end = [{"action": end_action, "target": target}]
     if not start or not end:
         raise InvalidActionError("Both run_for sequences must be non-empty")
     start_steps, end_steps = _freeze(hass, start), _freeze(hass, end)
+    if shorthand and start_steps[0]["target"] != end_steps[0]["target"]:
+        raise InvalidActionError(
+            "Start and end actions must target the same entities. "
+            "Use explicit sequences for different targets"
+        )
     if (
         len(end_steps) == 1
         and _action(end_steps[0]) in INVERSE_ACTIONS.values()

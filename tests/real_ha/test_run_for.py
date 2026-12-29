@@ -277,3 +277,53 @@ async def test_do_not_compensate_unreached_actions_after_custom_step(hass, entry
     assert hass.states.is_state("switch.heater", "off")
     (review,) = entry.runtime_data.manager.jobs.values()
     assert review.status == "failed"
+
+
+async def test_shorthand_must_address_the_same_entities_in_a_mixed_area(hass, entry, switches):
+    area = ar.async_get(hass).async_create("Workshop")
+    entities = er.async_get(hass)
+    for domain in ("switch", "light"):
+        entity = entities.async_get_or_create(domain, "probe", "tool", suggested_object_id="tool")
+        entities.async_update_entity(entity.entity_id, area_id=area.id)
+        hass.states.async_set(entity.entity_id, "off")
+
+    @callback
+    def turn_off(call):
+        raise AssertionError("Mismatched end step should never be scheduled")
+
+    hass.services.async_register("light", "turn_off", turn_off)
+    with pytest.raises(ServiceValidationError):
+        await run(
+            hass,
+            {
+                "duration": "00:20:00",
+                "start_action": "switch.turn_on",
+                "end_action": "light.turn_off",
+            },
+            {"area_id": area.id},
+        )
+    assert not switches and not entry.runtime_data.manager.jobs
+
+
+async def test_unavailable_shorthand_end_rejected_before_turn_on(hass, entry, switches):
+    with pytest.raises(ServiceValidationError):
+        await run(
+            hass,
+            {
+                "duration": "00:10:00",
+                "start_action": "switch.turn_on",
+                "end_action": "switch.turn_of",
+            },
+            {"entity_id": "switch.heater"},
+        )
+    assert not switches and not entry.runtime_data.manager.jobs
+
+
+@pytest.mark.parametrize("data_field", ["data", "data_template"])
+async def test_paired_actions_reject_hidden_selectors(hass, entry, switches, data_field):
+    data = pair()
+    data["start_sequence"].pop()
+    data["start_sequence"][0][data_field] = {"area_id": "extra_room"}
+    with pytest.raises(ServiceValidationError):
+        await run(hass, data)
+    assert not switches and not entry.runtime_data.manager.jobs
