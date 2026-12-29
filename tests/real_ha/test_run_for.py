@@ -549,3 +549,57 @@ async def test_replacing_pending_recovery_sequence_uses_normal_execution(hass, e
     assert await hass.config_entries.async_reload(entry.entry_id)
     result = await entry.runtime_data.manager.async_execute_now(job["id"])
     assert result["status"] == "completed" and len(recorded) == 1
+
+
+@pytest.mark.parametrize("restart", [False, True])
+async def test_one_failed_turn_off_does_not_skip_other_recovery_domains(
+    hass, entry, switches, restart
+):
+    hass.states.async_set("fan.air", "off")
+    snapshot = {}
+
+    async def fan(call):
+        hass.states.async_set("fan.air", "on" if call.service == "turn_on" else "off")
+
+    async def broken(call):
+        raise HomeAssistantError("switch cannot turn off")
+
+    async def after_both(call):
+        if not restart:
+            raise HomeAssistantError("after both effects")
+        jobs, rejected = await DeferredActionsStorage(hass).async_load()
+        assert not rejected
+        snapshot.update(jobs)
+
+    hass.services.async_register("fan", "turn_on", fan)
+    hass.services.async_register("fan", "turn_off", fan)
+    hass.services.async_register("switch", "turn_off", broken)
+    hass.services.async_register("probe", "fail", after_both)
+    data = pair()
+    data["start_sequence"].insert(1, {"action": "fan.turn_on", "target": {"entity_id": "fan.air"}})
+    data["end_sequence"].append({"action": "fan.turn_off", "target": {"entity_id": "fan.air"}})
+
+    if restart:
+        await run(hass, data)
+        assert hass.states.is_state("fan.air", "on")
+        await entry.runtime_data.manager._storage.async_save(snapshot)
+        done = asyncio.Event()
+
+        @callback
+        def failed(event):
+            done.set()
+
+        hass.bus.async_listen(f"{DOMAIN}_job_failed", failed)
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        async with asyncio.timeout(5):
+            await done.wait()
+    else:
+        with pytest.raises(HomeAssistantError, match="after both effects"):
+            await run(hass, data)
+
+    assert hass.states.is_state("fan.air", "off")
+    assert hass.states.is_state("switch.heater", "on")
+    jobs, rejected = await DeferredActionsStorage(hass).async_load()
+    assert not rejected
+    (failed_job,) = jobs.values()
+    assert failed_job.status == "failed" and failed_job.last_error

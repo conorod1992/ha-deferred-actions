@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from typing import Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import condition
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.script import DATA_SCRIPTS, Script, async_validate_actions_config
@@ -141,6 +142,25 @@ async def async_run_script(hass: HomeAssistant, script: Script, **kwargs: Any) -
         raise ExecutionFailedError(f"Action sequence stopped ({reason})")
 
 
+async def async_run_recovery(
+    hass: HomeAssistant, sequence: list[ConfigType], context: Context | None
+) -> None:
+    """Attempt each generated turn-off independently, once per service domain.
+
+    Never use parallel dispatch for an ordinary user sequence. Recovery is a
+    bounded set of validated literal turn-offs with no ordering dependencies.
+    """
+
+    async def turn_off(step: ConfigType) -> None:
+        script = Script(hass, [step], "Deferred Actions run-for compensation", DOMAIN)
+        await async_run_script(hass, script, context=context)
+
+    outcomes = await asyncio.gather(*(turn_off(step) for step in sequence), return_exceptions=True)
+    for result in outcomes:
+        if isinstance(result, BaseException):
+            raise result
+
+
 async def async_execute_job(
     hass: HomeAssistant, job: DeferredJob, *, before_run: Callable[[], Awaitable[None]]
 ) -> str | None:
@@ -155,6 +175,9 @@ async def async_execute_job(
     targets = inspect_targets(hass, job.sequence)
     if targets.warning and not targets.ready and active_count == 1:
         raise ExecutionFailedError(targets.warning)
+    if job.linkage.get("phase") == "recovering":
+        await async_run_recovery(hass, sequence, execution_context(job))
+        return targets.warning
     script = Script(
         hass,
         sequence,

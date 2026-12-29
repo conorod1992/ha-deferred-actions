@@ -325,7 +325,12 @@ async def async_run_for(
     """Journal before starting and arm the full duration only after success."""
     from homeassistant.helpers.script import Script
 
-    from .executor import ScriptAborted, async_compile_sequence, async_run_script
+    from .executor import (
+        ScriptAborted,
+        async_compile_sequence,
+        async_run_recovery,
+        async_run_script,
+    )
 
     duration = data.get("duration")
     if not duration:
@@ -386,14 +391,8 @@ async def async_run_for(
             compensated = False
             if recovery_runtime:
                 try:
-                    end_script = Script(
-                        manager.hass,
-                        recovery_runtime,
-                        "Deferred Actions run-for compensation",
-                        DOMAIN,
-                    )
                     async with asyncio.timeout(10):
-                        await async_run_script(manager.hass, end_script, context=context)
+                        await async_run_recovery(manager.hass, recovery_runtime, context)
                     compensated = not incomplete and confirmed_off(manager.hass, recovery)
                 except (Exception, asyncio.CancelledError):
                     _LOGGER.exception("Failed to compensate run-for operation")
