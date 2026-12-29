@@ -260,3 +260,53 @@ async def test_empty_explicit_lists_cannot_report_success_or_start_a_pair(hass, 
             target=target,
         )
     assert hass.states.is_state(helper.entity_id, "off")
+
+
+@pytest.mark.parametrize("paired", [False, True])
+async def test_named_script_receives_entity_id_as_a_variable(hass, entry, recorded, paired):
+    assert await async_setup_component(
+        hass,
+        "script",
+        {
+            "script": {
+                "report_missing": {
+                    "sequence": [
+                        {"action": "probe.record", "data": {"reference": "{{ entity_id }}"}}
+                    ]
+                }
+            }
+        },
+    )
+    step = {"action": "script.report_missing", "data": {"entity_id": "switch.archived"}}
+    if paired:
+        await service(
+            hass,
+            "run_for",
+            duration="00:05:00",
+            start_sequence=step,
+            end_sequence={"action": "probe.record"},
+        )
+    else:
+        job = await service(hass, "create", name="Offline report", delay="00:05:00", sequence=step)
+        result = await service(hass, "execute_now", job_id=job["id"])
+        assert result["status"] == "completed" and not result["terminal_reason"]
+    assert len(recorded) == 1 and recorded[0].data["reference"] == "switch.archived"
+
+
+async def test_device_service_can_keep_an_entity_id_payload(hass, entry, recorded):
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("probe", "bridge")}
+    )
+    step = {
+        "action": "probe.record",
+        "target": {"device_id": device.id},
+        "data": {"entity_id": "switch.archived"},
+    }
+    job = await service(
+        hass, "run_for", duration="00:05:00", start_sequence=step, end_sequence=step
+    )
+    await service(hass, "execute_now", job_id=job["id"])
+    assert len(recorded) == 2
+    for call in recorded:
+        assert call.data["entity_id"] == "switch.archived"
+        assert call.data["device_id"] == [device.id]

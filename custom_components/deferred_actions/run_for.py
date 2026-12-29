@@ -57,7 +57,15 @@ def _freeze(hass: HomeAssistant, sequence: list[dict]) -> list[dict]:
                 if hidden:
                     raise InvalidActionError("Put paired run_for selectors together in target")
         if target is not None and (
-            "entity_id" in step or (isinstance(data, dict) and "entity_id" in data)
+            "entity_id" in step
+            or (
+                isinstance(data, dict)
+                and "entity_id" in data
+                and (
+                    uses_entity_targets(hass, action)
+                    or (isinstance(target, dict) and "entity_id" in target)
+                )
+            )
         ):
             raise InvalidActionError("Specify run_for targets only once")
         if target is None:

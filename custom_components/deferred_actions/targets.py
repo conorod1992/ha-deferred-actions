@@ -56,7 +56,11 @@ def static_enabled(step: dict) -> bool | None:
 
 def uses_entity_targets(hass: HomeAssistant, action: str) -> bool:
     """Recognize helper domains in addition to HA platforms and paired operations."""
-    domain = action.partition(".")[0].lower()
+    domain, _, service = action.lower().partition(".")
+    # Calling a named script passes its service data as variables. Only
+    # script management services select script entities.
+    if domain == "script":
+        return service in {"turn_on", "turn_off", "toggle"}
     return domain in _ENTITY_DOMAINS or domain in hass.data.get(DATA_INSTANCES, {})
 
 
