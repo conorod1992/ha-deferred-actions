@@ -475,3 +475,26 @@ async def test_templated_non_selector_value_still_checks_static_targets(hass, en
     job = await service(hass, "create", name="Static selection", delay="00:05:00", sequence=step)
     result = await service(hass, "execute_now", job_id=job["id"])
     assert result["status"] == "failed" and "input_number.absent" in result["last_error"]
+
+
+@pytest.mark.parametrize("kind", ["none", "area", "missing_area", "all"])
+async def test_match_none_does_not_hide_other_target_selectors(hass, helper, kind):
+    area = ar.async_get(hass).async_create("Office")
+    er.async_get(hass).async_update_entity(helper.entity_id, area_id=area.id)
+    target = {"entity_id": "all" if kind == "all" else "none"}
+    if kind in {"area", "missing_area"}:
+        target["area_id"] = area.id if kind == "area" else "absent"
+    job = await service(
+        hass,
+        "create",
+        name="Target sentinel",
+        delay="00:05:00",
+        sequence={"action": "input_boolean.turn_on", "target": target},
+    )
+    result = await service(hass, "execute_now", job_id=job["id"])
+    if kind in {"area", "all"}:
+        assert result["status"] == "completed" and not result["terminal_reason"]
+        assert hass.states.is_state(helper.entity_id, "on")
+    else:
+        assert result["status"] == "failed" and "Unavailable targets" in result["last_error"]
+        assert hass.states.is_state(helper.entity_id, "off")

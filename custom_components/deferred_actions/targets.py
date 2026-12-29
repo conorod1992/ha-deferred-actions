@@ -203,8 +203,16 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
             if entity_service and any(key in target for key in TARGET_KEYS):
                 status.unresolved = True
             continue
-        if target.get("entity_id") in ("all", "none"):
+        if target.get("entity_id") == "all":
             continue
+        if target.get("entity_id") == "none":
+            # "none" opts out of explicit entities, not device or area
+            # selection. With no other selectors this is a fixed no-op.
+            del target["entity_id"]
+            if not any(target.get(key) for key in TARGET_KEYS):
+                if entity_service:
+                    status.incompatible.add("no entities selected")
+                continue
         selected = _select(hass, action, target)
         if selected is None:
             status.unresolved = True
