@@ -12,9 +12,8 @@ from homeassistant.helpers.template import is_template_string
 
 from .const import INVERSE_ACTIONS
 from .models import InvalidActionError, paired_end_targets
-from .targets import resolve_targets, static_enabled, uses_entity_targets
+from .targets import TARGET_KEYS, resolve_targets, static_enabled, uses_entity_targets
 
-TARGET_KEYS = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
 _PAIRED = set(INVERSE_ACTIONS) | set(INVERSE_ACTIONS.values())
 
 

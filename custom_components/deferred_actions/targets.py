@@ -36,6 +36,7 @@ else:
         from homeassistant.helpers.target import TargetSelectorData as TargetSelection
 
 
+TARGET_KEYS = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
 _ENTITY_DOMAINS = frozenset(Platform) | {"homeassistant", "input_boolean"}
 
 
@@ -144,25 +145,23 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
         action = step.get("action") or step.get("service")
         if not isinstance(action, str) or static_enabled(step) is not True:
             continue
-        target = step.get("target")
-        if not target:
-            data = step.get("data")
-            legacy = step.get("entity_id") or (
-                data.get("entity_id")
-                if uses_entity_targets(hass, action) and isinstance(data, dict)
-                else None
-            )
-            target = {"entity_id": legacy} if legacy else {}
-        if (
-            not isinstance(target, dict)
-            or not target
-            or is_template_string(action)
-            or is_template_string(str(target))
-        ):
+        explicit = step.get("target", {})
+        if not isinstance(explicit, dict) or is_template_string(action):
             continue
-        if not any(
-            target.get(key) for key in ("entity_id", "area_id", "device_id", "floor_id", "label_id")
-        ):
+        # Mirror HA's service data merge order, with target overriding
+        # data_template and data. A custom service may use these keys as
+        # ordinary payload, so only infer them for HA entity components.
+        entity_service = uses_entity_targets(hass, action)
+        target = {}
+        if entity_service:
+            for field in ("data", "data_template"):
+                data = step.get(field)
+                if isinstance(data, dict):
+                    target.update({key: data[key] for key in TARGET_KEYS if key in data})
+        if "entity_id" in step:
+            target["entity_id"] = step["entity_id"]
+        target.update(explicit)
+        if not any(target.get(key) for key in TARGET_KEYS) or is_template_string(str(target)):
             continue
         if target.get("entity_id") in ("all", "none"):
             continue
@@ -182,7 +181,7 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
         # Integrations can address a device directly without providing a
         # corresponding entity. Only rely on HA's registry for those targets.
         direct: set[str] = set()
-        if not uses_entity_targets(hass, action):
+        if not entity_service:
             direct.update(selected.referenced_devices - selected.missing_devices)
             direct.update(selected.referenced_areas - selected.missing_areas)
             status.ready.update(direct)

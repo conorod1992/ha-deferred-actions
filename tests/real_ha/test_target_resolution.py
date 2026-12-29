@@ -164,3 +164,47 @@ async def test_invalid_literal_end_call_is_rejected_before_start(hass, entry, he
         )
     assert hass.states.is_state(helper.entity_id, "off")
     assert not entry.runtime_data.manager.jobs
+
+
+@pytest.mark.parametrize(
+    ("field", "selector"),
+    [
+        ("data", "device_id"),
+        ("data", "area_id"),
+        ("data_template", "entity_id"),
+        ("data_template", "label_id"),
+    ],
+)
+async def test_literal_service_data_selectors_report_missing_targets(hass, helper, field, selector):
+    job = await service(
+        hass,
+        "create",
+        name="Empty selection",
+        delay="00:05:00",
+        sequence={
+            "action": "input_boolean.turn_on",
+            field: {selector: "input_boolean.absent" if selector == "entity_id" else "absent"},
+        },
+    )
+    result = await service(hass, "execute_now", job_id=job["id"])
+    assert result["status"] == "failed"
+    assert "Unavailable targets" in result["last_error"]
+    assert hass.states.is_state(helper.entity_id, "off")
+
+
+async def test_merge_legacy_service_selectors_with_explicit_target(hass, helper):
+    job = await service(
+        hass,
+        "create",
+        name="Mixed selection",
+        delay="00:05:00",
+        sequence={
+            "action": "input_boolean.turn_on",
+            "data": {"area_id": "absent", "entity_id": "input_boolean.obsolete"},
+            "target": {"entity_id": helper.entity_id},
+        },
+    )
+    result = await service(hass, "execute_now", job_id=job["id"])
+    assert result["status"] == "completed" and hass.states.is_state(helper.entity_id, "on")
+    assert "unresolved selection" in result["terminal_reason"]
+    assert "obsolete" not in result["terminal_reason"]

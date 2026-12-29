@@ -18,14 +18,13 @@ from .access import async_authorize, attribution
 from .const import DOMAIN
 from .models import DeferredActionsError, InvalidActionError, JobSelector
 from .run_for import (
-    TARGET_KEYS,
     build_sequences,
     confirmed_off,
     recovery_sequence,
     start_segments,
     validate_end_services,
 )
-from .targets import inspect_targets
+from .targets import TARGET_KEYS, inspect_targets
 
 _LOGGER = logging.getLogger(__name__)
 
