@@ -14,13 +14,17 @@ from .models import literal_entities
 try:
     from homeassistant.helpers.target import (
         SelectedEntities,
-        TargetSelection,
         async_extract_referenced_entity_ids,
     )
 except ImportError:  # Older HA keeps target selection in helpers.service.
     from homeassistant.helpers.service import SelectedEntities, async_extract_referenced_entity_ids
 
     TargetSelection = None
+else:
+    try:
+        from homeassistant.helpers.target import TargetSelection
+    except ImportError:  # HA 2025.12 used the original selector class name.
+        from homeassistant.helpers.target import TargetSelectorData as TargetSelection
 
 
 _ENTITY_DOMAINS = frozenset(Platform) | {"homeassistant"}
