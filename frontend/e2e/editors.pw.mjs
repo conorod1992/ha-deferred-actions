@@ -1,0 +1,117 @@
+import { test, expect, command } from "./fixtures.mjs";
+
+test("native action and condition editors preserve nested YAML and targets", async ({ panel, page }) => {
+  const name = "Nested heating schedule";
+  const { job } = await command(page, "create", {
+    name, delay: "00:20:00",
+    sequence: [
+      { action: "switch.turn_off", target: { entity_id: "switch.heater" } },
+      { choose: [{ conditions: [{ condition: "template", value_template: "{{ true }}" }], sequence: [
+        { action: "probe.record", data: { custom: { future: ["0012", "{{ 2 + 3 }}"] } } },
+      ] }] },
+    ],
+    conditions: [{ condition: "time", after: "21:30:00", before: "08:30:00" }],
+  });
+  const row = panel.locator("article.job").filter({ hasText: name });
+  await row.getByTitle("More actions").click();
+  await row.getByRole("button", { name: "Edit", exact: true }).click();
+  const actions = panel.locator(".action-editor");
+  const conditions = panel.locator(".conditions-editor");
+  await expect(actions.locator("ha-automation-action").first()).toBeVisible();
+  await conditions.locator("summary").click();
+  await expect(conditions.locator("ha-automation-condition").first()).toBeVisible();
+  await actions.locator("ha-automation-action-row").first().getByRole("heading").first().click();
+  const saved = actions.locator("ha-target-picker").first();
+  await expect(saved).toBeVisible();
+  await expect(saved.getByRole("button", { name: /Heater relay/ }).first()).toBeVisible();
+  for (const section of [actions, conditions]) {
+    await section.locator(".editor-mode-toggle").click();
+    await expect(section.locator("textarea.yaml")).toBeVisible();
+    await section.locator(".editor-mode-toggle").click();
+  }
+  await panel.locator("input[name=name]").fill(name + " edited");
+  await panel.locator(".editor-footer button.primary").click();
+  await expect(panel.locator(".editor-dialog")).toHaveCount(0);
+  const updated = (await command(page, "get", { job_id: job.id })).job;
+  expect(updated.sequence).toEqual(job.sequence);
+  expect(updated.conditions).toEqual(job.conditions);
+});
+
+for (const kind of ["device", "area", "entity"]) {
+  test("run_for uses a registered " + kind + " from a cold visit", async ({ panel, page }) => {
+    const name = "Timed heater by " + kind;
+    await panel.locator(".create-actions button").first().click();
+    await panel.locator("input[name=name]").fill(name);
+    await panel.locator("select[aria-label='Start action']").selectOption("switch.turn_on");
+    await expect(panel.locator("select[aria-label='End action']")).toHaveValue("switch.turn_off");
+    const target = panel.locator(".run-target ha-target-picker");
+    await expect(target).toBeVisible();
+    const legacy = target.locator("." + kind + "_id.add");
+    if (await legacy.count()) await legacy.click();
+    else await target.getByRole("button", { name: /add target/i }).first().click();
+    const label = { device: /^Kitchen heater/, area: /^Kitchen(?! heater)/, entity: /^Heater relay/ }[kind];
+    const search = page.locator("ha-device-picker input:visible, ha-entity-picker input:visible, ha-area-floor-picker input:visible, ha-generic-picker input:visible, ha-picker-combo-box input:visible").first();
+    if (await search.isVisible()) await search.fill(kind === "entity" ? "Heater relay" : "Kitchen");
+    const option = page.getByRole("option", {name: label}).first();
+    await expect(option).toBeVisible();
+    await option.click();
+    await expect(target.getByRole("button", {name: label}).first()).toBeVisible();
+    await panel.locator(".editor-footer button.primary").click();
+    await expect(panel.locator(".editor-dialog")).toHaveCount(0);
+    const job = (await command(page,"get", {name})).job;
+    expect(job.sequence[0].target.entity_id).toEqual(["switch.heater"]);
+    const state = () => panel.evaluate(element => element.hass.states["switch.heater"].state);
+    await expect.poll(state).toBe("on");
+    await command(page, "execute_now", {job_id: job.id});
+    await expect.poll(state).toBe("off");
+  });
+}
+
+test("add actions and conditions using the native editors", async ({ panel, page }) => {
+  await panel.locator(".create-actions button.primary").click();
+  const actions = panel.locator(".action-editor");
+  await panel.locator("input[name=name]").fill("Visual switch");
+  await actions.getByRole("button", { name: /add action/i }).first().click();
+  const input = page.getByPlaceholder("Search", {exact:true}).or(page.getByRole("textbox",{ name:"Search action"})).first();
+  await input.fill("turn off");
+  const pick = page.getByRole("button", {name: /^Turn off switch Turns off/})
+    .or(page.getByText("Turns a switch off.",{exact:true}));
+  await pick.first().click();
+  const target = actions.locator("ha-target-picker").first();
+  await expect(target).toBeVisible();
+  const legacy = target.locator(".entity_id.add");
+  if (await legacy.count()) await legacy.click();
+  else await target.getByRole("button", {name: /add target/i}).first().click();
+  await page.getByRole("option", {name: /^Heater relay/}).first().click();
+  await expect(target.getByRole("button", {name: /Heater relay/}).first()).toBeVisible();
+  const conditions = panel.locator(".conditions-editor");
+  await conditions.locator("summary").click();
+  await conditions.getByRole("button", {name:/add condition/i}).first().click();
+  await page.getByPlaceholder("Search", {exact:true}).or(page.getByRole("textbox",{ name:"Search condition"})).first().fill("time");
+  await page.getByText(/(?:Tests if|If) the current time is before or after a specified time/).first().click();
+  await expect(conditions.locator("ha-automation-condition-row")).toBeVisible();
+  await conditions.locator(".editor-mode-toggle").click();
+  await expect(conditions.locator("textarea.yaml")).toHaveValue(/condition: time/);
+  await conditions.locator("textarea.yaml").fill('- condition: time\n  after: "00:00:00"');
+  await conditions.locator(".editor-mode-toggle").click();
+  await panel.locator(".editor-footer button.primary").click();
+  await expect(panel.locator(".editor-dialog")).toHaveCount(0);
+  const job = (await command(page,"get", {name: "Visual switch"})).job;
+  expect(job.sequence[0].action ?? job.sequence[0].service).toBe("switch.turn_off");
+  expect([job.sequence[0].target.entity_id].flat()).toEqual(["switch.heater"]);
+  expect(job.conditions[0]).toMatchObject({condition: "time", after: "00:00:00"});
+});
+
+test("YAML fallback can pick a target without the HA editor library", async ({ panel, page }) => {
+  await expect.poll(() => panel.evaluate(element => element.nativeReady)).toBe(true);
+  await panel.evaluate(element => { element.nativeReady = false; });
+  await panel.locator(".create-actions button.primary").click();
+  await panel.locator("input[name=name]").fill("Fallback");
+  await panel.locator("textarea[name=yaml]").fill("action: switch.turn_off");
+  await panel.getByText("Choose action targets").click();
+  await panel.locator(".fallback-target select").first().selectOption("switch.heater");
+  await expect(panel.locator("textarea[name=yaml]")).toHaveValue(/switch.heater/);
+  await panel.locator(".editor-footer button.primary").click();
+  await expect(panel.locator(".editor-dialog")).toHaveCount(0);
+  expect((await command(page, "get", {name: "Fallback"})).job.sequence[0].target.entity_id).toEqual(["switch.heater"]);
+});

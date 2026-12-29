@@ -1,4 +1,10 @@
 export interface HomeAssistant {
+  loadFragmentTranslation?(fragment: string): Promise<unknown>;
+  loadBackendTranslation?(category: string): Promise<unknown>;
+  services?: Record<string, Record<string, unknown>>;
+  states?: Record<string, { attributes: { friendly_name?: string } }>;
+  devices?: Record<string, { name?: string; name_by_user?: string }>;
+  areas?: Record<string, { name: string }>;
   config?: { time_zone?: string };
   callWS<T>(message: Record<string, unknown>): Promise<T>;
   callService<T = unknown>(domain: string, service: string, serviceData?: Record<string, unknown>, target?: Record<string, unknown>, notifyOnError?: boolean, returnResponse?: boolean): Promise<T>;

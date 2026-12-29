@@ -88,6 +88,7 @@ async def boot(profile: Path, port: int):
         "logbook": {},
         "automation": [],
         "script": {},
+        "switch": [],
     }
     assert await bootstrap.async_from_config_dict(config, hass) is hass
     await hass.async_start()
