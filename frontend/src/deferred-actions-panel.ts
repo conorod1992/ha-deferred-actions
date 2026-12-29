@@ -1493,11 +1493,24 @@ export class DeferredActionsPanel extends LitElement {
 
   private actionLabel(action: string, target: VisualTarget): string {
     const verb = action.split(".").pop()?.replaceAll("_", " ") ?? "Run action";
-    const targetValue =
-      target.entity_id ?? target.device_id ?? target.area_id ?? target.floor_id ?? target.label_id;
-    const targetId = Array.isArray(targetValue) ? targetValue[0] : targetValue;
-    const targetLabel = targetId?.split(".").pop()?.replaceAll("_", " ");
-    return `${verb.charAt(0).toUpperCase()}${verb.slice(1)}${targetLabel ? ` ${targetLabel}` : ""}`;
+    const label = verb.charAt(0).toUpperCase() + verb.slice(1);
+    // Native pickers can leave empty lists in front of the active selection.
+    const kinds = ["entity_id", "device_id", "area_id", "floor_id", "label_id"] as const;
+    const selections = kinds.flatMap((kind) => {
+      const value = target[kind];
+      const ids = Array.isArray(value) ? value : value ? [value] : [];
+      return ids.filter(Boolean).map((id) => ({ kind, id }));
+    });
+    if (!selections.length) return label;
+    const { kind, id } = selections[0]!;
+    const device = kind === "device_id" ? this.hass.devices?.[id] : undefined;
+    const name =
+      (kind === "entity_id" && this.hass.states?.[id]?.attributes.friendly_name) ||
+      device?.name_by_user || device?.name ||
+      (kind === "area_id" && this.hass.areas?.[id]?.name) ||
+      id.split(".").pop()?.replaceAll("_", " ");
+    const more = selections.length > 1 ? ` and ${selections.length - 1} more` : "";
+    return `${label} ${name}${more}`;
   }
 
   private editorPreview(job?: DeferredJob): string {
@@ -2411,6 +2424,8 @@ export class DeferredActionsPanel extends LitElement {
       gap: 12px;
     }
     .timeline div {
+      min-width: 0;
+      overflow-wrap: anywhere;
       display: flex;
       flex-direction: column;
       padding: 12px;

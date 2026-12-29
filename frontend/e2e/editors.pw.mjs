@@ -94,6 +94,10 @@ for (const kind of ["device", "area", "entity"]) {
     await expect
       .poll(() => panel.evaluate((element, key) => Boolean(element.runForTarget[key]?.length), kind + "_id"))
       .toBe(true);
+    const selection = { device: "Kitchen heater", area: "Kitchen", entity: "Heater relay" }[kind];
+    await expect(panel.locator(".timeline strong")).toHaveText([
+      "Turn on " + selection, "Turn off " + selection,
+    ]);
     await panel.locator(".editor-footer button.primary").click();
     await expect(panel.locator(".editor-dialog")).toHaveCount(0);
     const job = (await command(page, "get", { name })).job;

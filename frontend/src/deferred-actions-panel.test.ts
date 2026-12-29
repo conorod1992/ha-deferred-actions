@@ -174,3 +174,21 @@ it.each(["action", "condition"])("can rename a saved job with a large %s integer
     vi.unstubAllGlobals();
   }
 });
+
+// HA's picker may keep empty lists for unused selector types.
+it.each([
+  [{ entity_id: [], device_id: ["control"] }, "Turn off Heating relay"],
+  [{ entity_id: [], device_id: [], area_id: "utility" }, "Turn off Utility room"],
+  [{ entity_id: ["switch.heat"], area_id: ["utility"] }, "Turn off Radiator and 1 more"],
+  [{ entity_id: "switch.not_loaded" }, "Turn off not loaded"],
+  [{ entity_id: [], device_id: [] }, "Turn off"],
+])("previews the selected run_for targets for %j", (target, label) => {
+  const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
+  panel.hass = {
+    devices: { control: { name: "Relay", name_by_user: "Heating relay" } },
+    areas: { utility: { name: "Utility room" } },
+    states: { "switch.heat": { attributes: { friendly_name: "Radiator" } } },
+  } as unknown as HomeAssistant;
+  const preview = panel.actionLabel as (action: string, value: unknown) => string;
+  expect(preview.call(panel, "switch.turn_off", target)).toBe(label);
+});
