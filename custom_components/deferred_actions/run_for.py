@@ -29,6 +29,8 @@ def _freeze(hass: HomeAssistant, sequence: list[dict]) -> list[dict]:
             raise InvalidActionError("Each step must be an action object")
         if "enabled" in step and (enabled := static_enabled(step)) is not None:
             step["enabled"] = enabled
+            if not enabled:
+                continue
         action = _action(step)
         if not isinstance(action, str):
             continue
@@ -141,21 +143,22 @@ def build_sequences(hass: HomeAssistant, data: dict[str, Any]) -> tuple[list[dic
             "Start and end actions must target the same entities. "
             "Use explicit sequences for different targets"
         )
-    if (
-        len(end_steps) == 1
-        and _action(end_steps[0]) in INVERSE_ACTIONS.values()
-        and end_steps[0].get("enabled", True) is not True
-    ):
-        raise InvalidActionError("The paired end action must be enabled")
     validate_end_services(hass, end_steps)
     return start_steps, end_steps
 
 
 def validate_end_services(hass: HomeAssistant, end: list[dict]) -> None:
     """Catch unavailable direct services before a paired start can have effects."""
-    if all(step.get("enabled", True) is False for step in end):
+    active = [step for step in end if step.get("enabled", True) is not False]
+    if not active:
         raise InvalidActionError("At least one run_for end step must be enabled")
-    for step in end:
+    if (
+        len(active) == 1
+        and _action(active[0]) in INVERSE_ACTIONS.values()
+        and active[0].get("enabled", True) is not True
+    ):
+        raise InvalidActionError("The paired end action must be enabled")
+    for step in active:
         action = _action(step)
         if (
             step.get("enabled", True) is not True
@@ -181,6 +184,8 @@ def recovery_sequence(
     direct = True
     incomplete = False
     for step in start:
+        if step.get("enabled", True) is False:
+            continue
         action = _action(step)
         inverse = INVERSE_ACTIONS.get(action)
         if (

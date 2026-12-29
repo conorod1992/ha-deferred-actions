@@ -425,3 +425,39 @@ async def test_quoted_enabled_steps_still_pair_and_run(hass, entry, switches):
     assert switches == ["turn_on"]
     assert (await entry.runtime_data.manager.async_execute_now(job["id"]))["status"] == "completed"
     assert switches == ["turn_on", "turn_off"]
+
+
+@pytest.mark.parametrize("half", ["start", "end"])
+async def test_disabled_separator_does_not_break_safe_recovery(hass, entry, switches, half):
+    async def fail(call):
+        raise HomeAssistantError("after the enabled start")
+
+    hass.services.async_register("probe", "fail", fail)
+    data = pair()
+    data[f"{half}_sequence"].insert(0, {"delay": "00:00:20", "enabled": "off"})
+    with pytest.raises(HomeAssistantError, match="after the enabled start"):
+        await run(hass, data)
+    assert switches == ["turn_on", "turn_off"]
+    assert hass.states.is_state("switch.heater", "off")
+    assert not entry.runtime_data.manager.jobs
+
+
+async def test_disabled_placeholder_cannot_hide_a_templated_only_end(hass, entry, switches):
+    data = pair()
+    data["start_sequence"].pop()
+    data["end_sequence"][0]["enabled"] = "{{ false }}"
+    data["end_sequence"].insert(0, {"delay": "00:00:20", "enabled": False})
+    with pytest.raises(ServiceValidationError, match="must be enabled"):
+        await run(hass, data)
+    assert not switches and not entry.runtime_data.manager.jobs
+
+
+async def test_stale_disabled_target_does_not_prevent_enabled_pair(hass, entry, switches):
+    data = pair()
+    data["start_sequence"].pop()
+    data["end_sequence"].insert(
+        0, {"action": "switch.turn_off", "enabled": False, "target": {"device_id": "removed"}}
+    )
+    result = await run(hass, data)
+    await entry.runtime_data.manager.async_execute_now(result["job"]["id"])
+    assert switches == ["turn_on", "turn_off"]

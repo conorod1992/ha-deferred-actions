@@ -351,6 +351,8 @@ def paired_end_targets(sequence: list[dict]) -> dict[str, set[str]]:
     """Only direct, enabled turn-off steps can authorize automatic recovery."""
     allowed: dict[str, set[str]] = {}
     for step in sequence:
+        if step.get("enabled", True) is False:
+            continue
         action = step.get("action") or step.get("service")
         target = step.get("target")
         if (

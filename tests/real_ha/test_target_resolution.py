@@ -126,3 +126,19 @@ async def test_dangling_uuid_never_drops_out_of_a_paired_selection(hass, entry, 
         )
     assert hass.states.is_state(helper.entity_id, "off")
     assert not entry.runtime_data.manager.jobs
+
+
+async def test_disabled_placeholder_cannot_hide_missing_only_target(hass, helper):
+    job = await service(
+        hass,
+        "create",
+        name="Only one enabled target",
+        delay="00:05:00",
+        sequence=[
+            {"delay": "00:00:20", "enabled": "off"},
+            {"action": "input_boolean.turn_on", "target": {"entity_id": "input_boolean.absent"}},
+        ],
+    )
+    result = await service(hass, "execute_now", job_id=job["id"])
+    assert result["status"] == "failed"
+    assert "input_boolean.absent" in result["last_error"]
