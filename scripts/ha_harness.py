@@ -39,6 +39,9 @@ def prepare(profile: Path, *, source: Path = ROOT) -> int:
     if any(profile.iterdir()):
         raise ValueError("Test config must be empty")
     shutil.copytree(source / "custom_components" / DOMAIN, profile / "custom_components" / DOMAIN)
+    # A namespace package can resolve to the checkout after older versions
+    # of HA remove the profile directory from sys.path during discovery.
+    (profile / "custom_components" / "__init__.py").touch()
     probe = profile / "custom_components" / "probe"
     probe.mkdir()
     (probe / "__init__.py").touch()
@@ -143,6 +146,9 @@ async def _boot_reserved(hass: HomeAssistant, port: int):
     await hass.async_block_till_done()
     [entry] = hass.config_entries.async_entries(DOMAIN)
     assert entry.runtime_data.manager.available, entry.state
+    module = sys.modules[f"custom_components.{DOMAIN}"]
+    expected = Path(hass.config.path("custom_components", DOMAIN, "__init__.py"))
+    assert Path(module.__file__) == expected, "Wrong integration under test"
     areas = ar.async_get(hass)
     area = areas.async_get_area_by_name("Kitchen") or areas.async_create("Kitchen")
     devices = dr.async_get(hass)

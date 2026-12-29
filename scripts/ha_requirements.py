@@ -19,13 +19,15 @@ def requirements() -> list[str]:
                 "hassio",
                 "camera",
                 "ffmpeg",
-                "infrared",
-                "radio_frequency",
                 "tts",
                 "assist_pipeline",
                 "assist_satellite",
             ]
         )
+        # These target helpers were added after HA 2025.12.
+        for domain in ("infrared", "radio_frequency"):
+            if (COMPONENTS / domain / "manifest.json").is_file():
+                domains.append(domain)
     packages = set()
     for domain in domains:
         manifest = COMPONENTS / domain / "manifest.json"
