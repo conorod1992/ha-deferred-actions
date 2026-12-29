@@ -146,12 +146,32 @@ export const test = base.extend({
       });
     });
     const log = [];
-    page.on("pageerror", (error) => failures.push(error.message));
+    const legacy = /^202[45]\.12\./.test(server.current.version);
+    let requestedPanel = false;
+    let initialThemeError;
+    page.on("request", (request) => {
+      if (request.url().startsWith(origin + "/deferred_actions_frontend/")) requestedPanel = true;
+    });
+    page.on("pageerror", (error) => {
+      // HA can receive its initial theme before its config. Require the exact
+      // shell stack before the first panel request and one clean second load.
+      if (
+        legacy &&
+        browserName === "chromium" &&
+        !requestedPanel &&
+        !initialThemeError &&
+        error.message === "Cannot read properties of null (reading 'recovery_mode')" &&
+        error.stack?.includes(`at HTMLElement._applyTheme (${origin}/frontend_latest/app.`)
+      ) {
+        initialThemeError = error.stack;
+        return;
+      }
+      failures.push(error.message);
+    });
     page.on("console", (event) => {
       if (event.type() === "error") log.push(event.text());
     });
     const panel = page.locator("deferred-actions-panel");
-    const legacy = /^202[45]\.12\./.test(server.current.version);
     const launchTransition = browserName === "webkit" && server.current.version.startsWith("2025.12.");
     await page.addInitScript(({ oldHA, launchTransition }) => {
       window.addEventListener("unhandledrejection", (event) => {
@@ -182,6 +202,11 @@ export const test = base.extend({
     }, { oldHA: legacy, launchTransition });
     await login(page, server, "admin");
     await expect(panel.locator("h1")).toHaveText("Deferred Actions", { timeout: 30_000 });
+    if (initialThemeError) {
+      await testInfo.attach("HA launch theme error", { body: initialThemeError, contentType: "text/plain" });
+      await page.reload();
+      await expect(panel.locator("h1")).toHaveText("Deferred Actions", { timeout: 30_000 });
+    }
     await use(panel);
     if (log.length)
       await testInfo.attach("console errors", { body: log.join("\n"), contentType: "text/plain" });
