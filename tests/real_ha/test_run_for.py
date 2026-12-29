@@ -691,3 +691,53 @@ async def test_second_journal_failure_compensates_only_the_first_call(
     if change == "write_error":
         await manager._async_retry_storage(utc_now())
     assert await DeferredActionsStorage(hass).async_load() == ({}, [])
+
+
+@pytest.mark.parametrize("kind", ["unregistered", "hidden_selector", "missing_start"])
+async def test_literal_service_template_uses_paired_preflight(hass, entry, switches, kind):
+    data = pair()
+    data["start_sequence"].pop()
+    start = data["start_sequence"][0]
+    end = data["end_sequence"][0]
+    start["service_template"] = start.pop("action")
+    end["service_template"] = end.pop("action")
+    if kind == "unregistered":
+        end["service_template"] = "switch.turn_of"
+    elif kind == "hidden_selector":
+        start["data"] = {"area_id": "extra"}
+    else:
+        start["target"] = {"entity_id": "switch.missing"}
+    with pytest.raises(ServiceValidationError):
+        await run(hass, data)
+    assert not switches and not entry.runtime_data.manager.jobs
+
+
+async def test_literal_service_template_is_recovered_if_a_later_step_fails(hass, entry, switches):
+    async def fail(call):
+        raise HomeAssistantError("after legacy start")
+
+    hass.services.async_register("probe", "fail", fail)
+    data = pair()
+    for half in ("start_sequence", "end_sequence"):
+        step = data[half][0]
+        step["service_template"] = step.pop("action").upper()
+    with pytest.raises(HomeAssistantError, match="after legacy start"):
+        await run(hass, data)
+    assert switches == ["turn_on", "turn_off"]
+    assert hass.states.is_state("switch.heater", "off")
+    assert not entry.runtime_data.manager.jobs
+
+
+async def test_literal_service_template_missing_target_has_an_outcome(hass, entry, switches):
+    manager = entry.runtime_data.manager
+    job = await manager.async_create(
+        name="Legacy target",
+        delay={"minutes": 2},
+        sequence=[
+            {"service_template": "switch.turn_on", "target": {"entity_id": "switch.missing"}}
+        ],
+    )
+    result = await manager.async_execute_now(job["id"])
+    assert result["status"] == "failed"
+    assert "switch.missing" in result["last_error"]
+    assert not switches

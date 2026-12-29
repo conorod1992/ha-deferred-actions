@@ -31,6 +31,17 @@ def _freeze(hass: HomeAssistant, sequence: list[dict]) -> list[dict]:
             step["enabled"] = enabled
             if not enabled:
                 continue
+        # HA also accepts a literal name under the legacy service_template
+        # key. Treat it as the same action for selection, pairing and recovery.
+        # Leave ambiguous inputs for HA's mutually exclusive field check.
+        legacy = step.get("service_template")
+        if (
+            "action" not in step
+            and "service" not in step
+            and isinstance(legacy, str)
+            and not is_template_string(legacy)
+        ):
+            step["action"] = step.pop("service_template")
         action = _action(step)
         if not isinstance(action, str):
             continue

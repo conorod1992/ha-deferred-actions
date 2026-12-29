@@ -155,7 +155,7 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
     """Inspect unconditional service steps only, ignoring metadata and conditions."""
     status = TargetStatus()
     for step in sequence:
-        action = step.get("action") or step.get("service")
+        action = step.get("action") or step.get("service") or step.get("service_template")
         if not isinstance(action, str) or static_enabled(step) is not True:
             continue
         explicit = step.get("target", {})
