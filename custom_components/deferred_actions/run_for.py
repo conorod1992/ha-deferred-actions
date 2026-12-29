@@ -5,7 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, SupportsResponse
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.template import is_template_string
 
@@ -171,8 +171,27 @@ def validate_end_services(hass: HomeAssistant, end: list[dict]) -> None:
         ):
             continue
         domain, _, service = action.partition(".")
-        if not service or not hass.services.has_service(domain, service):
+        handler = hass.services.async_services_for_domain(domain).get(service)
+        if not service or not handler:
             raise InvalidActionError(f"The run_for end action {action} is unavailable")
+        response = step.get("response_variable") is not None
+        if (response and handler.supports_response == SupportsResponse.NONE) or (
+            not response and handler.supports_response == SupportsResponse.ONLY
+        ):
+            raise InvalidActionError(f"Invalid response_variable for run_for end action {action}")
+        # HA's script schema validates the step but not the service payload.
+        # Match HA's merge order without rendering templates ahead of time,
+        # and don't let a service validator mutate the persisted job.
+        parts = [step.get(field, {}) for field in ("data", "data_template", "target")]
+        if not handler.schema or any(not isinstance(part, dict) for part in parts):
+            continue
+        payload = {key: value for part in parts for key, value in part.items()}
+        if is_template_string(str(payload)):
+            continue
+        try:
+            handler.schema(deepcopy(payload))
+        except Exception as err:
+            raise InvalidActionError(f"Invalid run_for end action {action}: {err}") from err
 
 
 def recovery_sequence(

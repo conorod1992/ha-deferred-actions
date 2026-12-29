@@ -142,3 +142,25 @@ async def test_disabled_placeholder_cannot_hide_missing_only_target(hass, helper
     result = await service(hass, "execute_now", job_id=job["id"])
     assert result["status"] == "failed"
     assert "input_boolean.absent" in result["last_error"]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"data": {"invalid_option": "typo"}},
+        {"data_template": {"invalid_option": "typo"}},
+        {"response_variable": "unavailable_response"},
+    ],
+)
+async def test_invalid_literal_end_call_is_rejected_before_start(hass, entry, helper, extra):
+    target = {"entity_id": helper.entity_id}
+    with pytest.raises(ServiceValidationError):
+        await service(
+            hass,
+            "run_for",
+            duration="00:05:00",
+            start_sequence={"action": "input_boolean.turn_on", "target": target},
+            end_sequence={"action": "input_boolean.turn_off", "target": target, **extra},
+        )
+    assert hass.states.is_state(helper.entity_id, "off")
+    assert not entry.runtime_data.manager.jobs

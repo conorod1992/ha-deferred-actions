@@ -483,3 +483,53 @@ async def test_paired_action_with_templated_data_value(hass, entry, switches):
     result = await run(hass, data)
     await entry.runtime_data.manager.async_execute_now(result["job"]["id"])
     assert switches == ["turn_on", "turn_off"]
+
+
+async def test_registered_end_schema_is_rechecked_after_journaling(
+    hass, entry, switches, monkeypatch
+):
+    manager = entry.runtime_data.manager
+    save = manager._storage.async_save
+
+    def reject(payload):
+        raise ValueError("device now requires a mode")
+
+    async def replaced(call):
+        pytest.fail("invalid end should never be called")
+
+    async def change_while_saving(jobs):
+        await save(jobs)
+        if manager._start_intents:
+            hass.services.async_register("switch", "turn_off", replaced, schema=reject)
+
+    monkeypatch.setattr(manager._storage, "async_save", change_while_saving)
+    data = pair()
+    data["start_sequence"].pop()
+    with pytest.raises(ServiceValidationError, match="requires a mode"):
+        await run(hass, data)
+    assert not switches and not manager.jobs
+    assert not manager._create_reservations and not manager._start_intents
+    assert await DeferredActionsStorage(hass).async_load() == ({}, [])
+
+
+async def test_end_schema_checks_templated_values_at_execution(hass, entry, switches):
+    calls = []
+
+    def requires_number(payload):
+        if not isinstance(payload.get("number"), int):
+            raise ValueError("number required")
+        return payload
+
+    async def end(call):
+        calls.append(call.data["number"])
+        hass.states.async_set("switch.heater", "off")
+
+    hass.services.async_register("switch", "turn_off", end, schema=requires_number)
+    data = pair()
+    data["start_sequence"].pop()
+    data["end_sequence"][0]["data"] = {"number": "{{ 5 + 2 }}"}
+    result = await run(hass, data)
+    assert not calls and switches == ["turn_on"]
+    await entry.runtime_data.manager.async_execute_now(result["job"]["id"])
+    assert calls == [7]
+    assert hass.states.is_state("switch.heater", "off")
