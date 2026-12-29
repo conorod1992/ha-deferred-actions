@@ -13,6 +13,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.start import async_at_started
 
 from .const import (
     CONF_PANEL_ENABLED,
@@ -96,6 +97,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DeferredActionsConfigEnt
             runtime.panel_registered = True
 
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        unsubscribers.append(async_at_started(hass, manager.async_activate))
     except BaseException:
         try:
             await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

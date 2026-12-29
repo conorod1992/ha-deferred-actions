@@ -101,6 +101,7 @@ async def test_setup_failure_cleans_initialized_resources_and_reraises(hass) -> 
 async def test_failed_platform_unload_leaves_manager_fully_operational(hass, mock_storage) -> None:
     manager = DeferredActionsManager(hass, {})
     await manager.async_initialize()
+    manager.async_activate(hass)
     with (
         patch(
             "custom_components.deferred_actions.manager.async_validate_sequence",

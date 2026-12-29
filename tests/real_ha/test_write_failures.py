@@ -93,11 +93,11 @@ async def test_failed_cleanup_and_recovery_publish_nothing(hass, entry):
     events = []
     manager.async_subscribe(events.append)
     with patch.object(manager._storage._store, "async_save"), pytest.raises(StorageError):
-        await manager._async_recover_overdue()
+        await manager._async_due_callback(utc_now())
     assert manager.jobs[job["id"]].status == "pending"
     assert not events
     await manager._async_retry_storage(utc_now())
-    await manager._async_recover_overdue()
+    await manager._async_due_callback(utc_now())
     assert manager.jobs[job["id"]].status == "missed"
     events.clear()
     manager.update_options({"history_enabled": False})

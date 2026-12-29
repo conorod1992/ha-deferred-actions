@@ -110,6 +110,9 @@ class DeferredActionsManager:
         self._create_reservations: dict[str, str] = {}
         self._unloaded = False
         self._loaded = False
+        self._active = False
+        self._interrupted: set[str] = set()
+        self._startup_pending: dict[str, int] = {}
         self._review_required = False
         self._retry_delay = 0
         self._retry_at = 0.0
@@ -124,7 +127,7 @@ class DeferredActionsManager:
         return not self._unloaded
 
     async def async_initialize(self) -> None:
-        """Load storage, recover overdue jobs, and start scheduling."""
+        """Load storage only. Setup may still fail and HA may still be starting."""
         self.jobs, self.invalid_records = await self._storage.async_load()
         self._loaded = True
         self._review_legacy_jobs()
@@ -140,10 +143,28 @@ class DeferredActionsManager:
             )
         else:
             ir.async_delete_issue(self.hass, DOMAIN, "invalid_records")
-        await self.async_cleanup_history()
-        await self._async_recover_overdue()
-        async with self._lock:
-            self._async_reschedule_locked()
+        self._interrupted = {
+            job.id for job in self.jobs.values() if job.status == JobStatus.EXECUTING
+        }
+        try:
+            await self.async_cleanup_history()
+        except StorageError:
+            # The normal retry timer will be armed once HA has started.
+            pass
+
+    @callback
+    def async_activate(self, _hass: HomeAssistant) -> None:
+        """Arm timers only after successful setup and HOMEASSISTANT_STARTED."""
+        if self._active or self._unloaded:
+            return
+        self._active = True
+        now = utc_now()
+        self._startup_pending = {
+            job.id: job.revision
+            for job in self.jobs.values()
+            if job.status == JobStatus.PENDING and job.execute_at <= now
+        }
+        self._async_reschedule_locked()
 
     async def async_unload(self, *, flush: bool = True) -> bool:
         """Stop callbacks and flush storage."""
@@ -309,7 +330,7 @@ class DeferredActionsManager:
         if self._cancel_next:
             self._cancel_next()
             self._cancel_next = None
-        if self._unloaded or self.hass.state is CoreState.stopping:
+        if not self._active or self._unloaded or self.hass.state is CoreState.stopping:
             return
         if self._retry_delay:
             self._cancel_next = async_call_later(
@@ -322,54 +343,94 @@ class DeferredActionsManager:
             for j in self.jobs.values()
             if j.status in {JobStatus.PENDING, JobStatus.PAUSED} and j.valid_until
         )
+        if self._interrupted:
+            wake_times.append(utc_now())
         if not wake_times:
             return
         due = min(wake_times)
         self._cancel_next = async_track_point_in_utc_time(self.hass, self._async_timer, due)
 
-    async def _async_timer(self, now: datetime) -> None:
+    @callback
+    def _async_timer(self, _scheduled: datetime) -> None:
+        """Never hold up startup or use a timer's nominal deadline as wall time."""
+        if not self._active or self._unloaded:
+            return
+        task = self.hass.async_create_background_task(
+            self._async_process_timer(), "Deferred Actions timer", eager_start=False
+        )
+        self._execution_tasks.add(task)
+        task.add_done_callback(self._execution_tasks.discard)
+
+    async def _async_process_timer(self) -> None:
         try:
-            await self._async_due_callback(now)
+            await self._async_due_callback(utc_now())
         except (StorageError, OSError):
-            # Reported by the storage circuit breaker, which owns retries.
+            # The failed commit already reported the outage and scheduled a retry.
             return
 
+    def _in_window(self, job: DeferredJob, now: datetime, *, live: bool = False) -> bool:
+        """Allow two seconds of callback jitter only on a live timer."""
+        policy, grace = self._effective_overdue(job)
+        late = now - job.execute_at
+        return (
+            late <= timedelta(seconds=2 if live else 0)
+            or policy == OVERDUE_EXECUTE
+            or (policy == OVERDUE_GRACE and late <= grace)
+        )
+
+    @staticmethod
+    def _miss(job: DeferredJob, now: datetime, reason: str) -> None:
+        job.status = JobStatus.MISSED
+        job.completed_at = job.modified_at = now
+        job.last_error = None
+        job.terminal_reason = reason
+        job.revision += 1
+
     async def _async_due_callback(self, now: datetime) -> None:
-        if self._retry_delay:
-            return
-        if self._cancel_next:
-            self._cancel_next()
-        self._cancel_next = None
+        """Apply one expiry and overdue policy to wake, reload and live timers."""
         due: list[DeferredJob] = []
-        expired: list[DeferredJob] = []
+        events: list[tuple[str, DeferredJob]] = []
         async with self._lock:
-            if self._unloaded:
+            if not self._active or self._unloaded or self._retry_delay:
                 return
+            now = max(now, utc_now())
             snapshots: dict[str, DeferredJob] = {}
             for job in self.jobs.values():
-                if (
+                if job.id in self._interrupted and job.status == JobStatus.EXECUTING:
+                    snapshots[job.id] = deepcopy(job)
+                    job.status = JobStatus.FAILED
+                    job.completed_at = job.modified_at = now
+                    job.last_error = "Execution was interrupted by a Home Assistant restart or integration reload"
+                    job.terminal_reason = None
+                    job.revision += 1
+                    events.append(("job_failed", job))
+                elif (
                     job.status in {JobStatus.PENDING, JobStatus.PAUSED}
                     and job.valid_until
                     and job.valid_until <= now
                 ):
                     snapshots[job.id] = deepcopy(job)
-                    self._expire_locked(job, now, notify=False)
-                    expired.append(job)
-                    continue
-                if job.status == JobStatus.PENDING and job.execute_at <= now:
+                    self._expire_locked(job, now)
+                    events.append(("job_expired", job))
+                elif job.status == JobStatus.PENDING and job.execute_at <= now:
                     snapshots[job.id] = deepcopy(job)
+                    recovered = self._startup_pending.get(job.id) == job.revision
+                    if not self._in_window(job, now, live=not recovered):
+                        self._miss(job, now, "Execution time passed outside the allowed window")
+                        events.append(("job_missed", job))
+                        continue
                     job.status = JobStatus.EXECUTING
-                    job.modified_at = utc_now()
+                    job.modified_at = now
                     job.revision += 1
                     due.append(job)
+                    events.append(("job_started", job))
             if snapshots:
                 await self._durable_save_with_rollback_locked(snapshots)
-            else:
-                self._async_reschedule_locked()
-            for job in expired:
-                self._notify("job_expired", job)
-            for job in due:
-                self._notify("job_started", job)
+            self._interrupted.clear()
+            self._startup_pending.clear()
+            self._async_reschedule_locked()
+            for event, job in events:
+                self._notify(event, job)
         await asyncio.gather(
             *(self._async_execute_tracked(job) for job in due), return_exceptions=True
         )
@@ -394,7 +455,7 @@ class DeferredActionsManager:
                 raise ManagerUnavailableError("Deferred Actions is unloading")
             awaitable = work() if callable(work) else work
             try:
-                task = self.hass.async_create_task(awaitable, name)
+                task = self.hass.async_create_background_task(awaitable, name, eager_start=False)
             except BaseException:
                 close = getattr(awaitable, "close", None)
                 if close is not None:
@@ -461,15 +522,13 @@ class DeferredActionsManager:
             self._notify(event, current)
             return self._public(current)
 
-    def _expire_locked(self, job: DeferredJob, now: datetime, *, notify: bool = True) -> None:
+    def _expire_locked(self, job: DeferredJob, now: datetime) -> None:
         job.status = JobStatus.EXPIRED
         job.completed_at = now
         job.modified_at = now
         job.last_error = None
         job.terminal_reason = "Validity cutoff passed before execution began"
         job.revision += 1
-        if notify:
-            self._notify("job_expired", job)
 
     def _effective_overdue(self, job: DeferredJob) -> tuple[str, timedelta]:
         policy = job.overdue_policy or self.options[CONF_OVERDUE_POLICY]
@@ -512,62 +571,6 @@ class DeferredActionsManager:
         if cutoff <= execute_at:
             raise InvalidTimeError("valid_until must be after the scheduled execution time")
         return cutoff
-
-    async def _async_recover_overdue(self) -> None:
-        now = utc_now()
-        execute: list[DeferredJob] = []
-        events = []
-        async with self._lock:
-            snapshots = {job.id: deepcopy(job) for job in self.jobs.values()}
-            for job in self.jobs.values():
-                if job.status == JobStatus.EXECUTING:
-                    job.status = JobStatus.FAILED
-                    job.completed_at = now
-                    job.modified_at = now
-                    job.last_error = "Execution was interrupted by a Home Assistant restart or integration reload"
-                    job.terminal_reason = None
-                    job.revision += 1
-                    events.append(("job_failed", job))
-                    continue
-                if (
-                    job.status in {JobStatus.PENDING, JobStatus.PAUSED}
-                    and job.valid_until
-                    and job.valid_until <= now
-                ):
-                    self._expire_locked(job, now, notify=False)
-                    events.append(("job_expired", job))
-                    continue
-                if job.status != JobStatus.PENDING or job.execute_at > now:
-                    continue
-                if job.valid_until and job.valid_until <= now:
-                    self._expire_locked(job, now, notify=False)
-                    events.append(("job_expired", job))
-                    continue
-                policy, grace = self._effective_overdue(job)
-                should_execute = policy == OVERDUE_EXECUTE or (
-                    policy == OVERDUE_GRACE and now - job.execute_at <= grace
-                )
-                if should_execute:
-                    job.status = JobStatus.EXECUTING
-                    execute.append(job)
-                    events.append(("job_started", job))
-                else:
-                    job.status = JobStatus.MISSED
-                    job.completed_at = now
-                    job.last_error = None
-                    job.terminal_reason = (
-                        "Execution time passed while Home Assistant was unavailable"
-                    )
-                    events.append(("job_missed", job))
-                job.modified_at = now
-                job.revision += 1
-            if events:
-                await self._durable_save_with_rollback_locked(snapshots)
-                for event, changed in events:
-                    self._notify(event, changed)
-        await asyncio.gather(
-            *(self._async_execute_tracked(job) for job in execute), return_exceptions=True
-        )
 
     @staticmethod
     def _calculate_time(
@@ -1156,7 +1159,7 @@ class DeferredActionsManager:
             if "conditions" in changes:
                 job.condition_entities = extract_entity_ids(job.conditions)
             if job.valid_until and job.valid_until <= utc_now():
-                self._expire_locked(job, utc_now(), notify=False)
+                self._expire_locked(job, utc_now())
                 await self._durable_save_with_rollback_locked({job.id: snapshot})
                 self._notify("job_expired", job)
                 return self._public(job)
@@ -1281,20 +1284,12 @@ class DeferredActionsManager:
                 job.execute_at = replacement
             elif job.execute_at <= now:
                 if job.valid_until and job.valid_until <= now:
-                    self._expire_locked(job, now, notify=False)
+                    self._expire_locked(job, now)
                     await self._durable_save_with_rollback_locked({job.id: snapshot})
                     self._notify("job_expired", job)
                     return self._public(job)
-                policy, grace = self._effective_overdue(job)
-                if policy != OVERDUE_EXECUTE and not (
-                    policy == OVERDUE_GRACE and now - job.execute_at <= grace
-                ):
-                    job.status = JobStatus.MISSED
-                    job.completed_at = now
-                    job.modified_at = now
-                    job.last_error = None
-                    job.terminal_reason = "Execution time passed while the job was paused"
-                    job.revision += 1
+                if not self._in_window(job, now):
+                    self._miss(job, now, "Execution time passed while the job was paused")
                     await self._durable_save_with_rollback_locked({job.id: snapshot})
                     self._notify("job_missed", job)
                     return self._public(job)
@@ -1320,7 +1315,7 @@ class DeferredActionsManager:
             snapshot = deepcopy(job)
             now = utc_now()
             if job.valid_until and job.valid_until <= now:
-                self._expire_locked(job, now, notify=False)
+                self._expire_locked(job, now)
                 await self._durable_save_with_rollback_locked({job.id: snapshot})
                 self._notify("job_expired", job)
                 return self._public(job)

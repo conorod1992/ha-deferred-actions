@@ -1,8 +1,10 @@
 """Exercise Home Assistant's real config entry, storage, and action pipeline."""
 
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
+from homeassistant.components.http import HomeAssistantHTTP
 from homeassistant.config_entries import ConfigEntryState
 from pytest_homeassistant_custom_component import common
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -46,3 +48,13 @@ def recorded(hass):
     hass.services.async_register("probe", "record", record)
     hass.states.async_set("switch.probe", "on")
     return calls
+
+
+@pytest.fixture(autouse=True)
+def isolate_legacy_http():
+    """Older test plugins otherwise try to bind port 8123. WS uses aiohttp's test server."""
+    if hasattr(HomeAssistantHTTP, "async_bind"):
+        yield
+    else:
+        with patch.object(HomeAssistantHTTP, "start"):
+            yield

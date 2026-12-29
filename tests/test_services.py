@@ -28,6 +28,7 @@ from custom_components.deferred_actions.services import (
 async def manager(hass, mock_storage):
     item = DeferredActionsManager(hass, {})
     await item.async_initialize()
+    item.async_activate(hass)
     yield item
     await item.async_unload()
 

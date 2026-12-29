@@ -25,6 +25,7 @@ from custom_components.deferred_actions.models import (
 async def manager(hass, mock_storage):
     item = DeferredActionsManager(hass, {})
     await item.async_initialize()
+    item.async_activate(hass)
     yield item
     await item.async_unload()
 
@@ -329,7 +330,7 @@ async def test_overdue_restart_execution_rechecks_conditions(manager) -> None:
         ),
         patch("custom_components.deferred_actions.manager.async_execute_job", execute),
     ):
-        await manager._async_recover_overdue()
+        await manager._async_due_callback(utc_now())
     assert manager.jobs[job["id"]].status == JobStatus.SKIPPED
     execute.assert_not_awaited()
 
@@ -351,7 +352,7 @@ async def test_job_overdue_policy_overrides_global(
         ),
         patch("custom_components.deferred_actions.manager.async_execute_job", AsyncMock()),
     ):
-        await manager._async_recover_overdue()
+        await manager._async_due_callback(utc_now())
     assert manager.jobs[job["id"]].status == expected
 
 
@@ -370,7 +371,7 @@ async def test_job_and_inherited_overdue_grace(manager) -> None:
         ),
         patch("custom_components.deferred_actions.manager.async_execute_job", AsyncMock()),
     ):
-        await manager._async_recover_overdue()
+        await manager._async_due_callback(utc_now())
     assert manager.jobs[inherited["id"]].status == JobStatus.COMPLETED
     assert manager.jobs[custom["id"]].status == JobStatus.MISSED
 
@@ -405,7 +406,7 @@ async def test_expiry_wins_over_due_and_overdue_execution(manager) -> None:
     stored.valid_until = utc_now() - timedelta(minutes=1)
     execute = AsyncMock()
     with patch("custom_components.deferred_actions.manager.async_execute_job", execute):
-        await manager._async_recover_overdue()
+        await manager._async_due_callback(utc_now())
     assert stored.status == JobStatus.EXPIRED
     assert stored.last_error is None
     assert stored.terminal_reason == "Validity cutoff passed before execution began"
