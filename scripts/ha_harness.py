@@ -1,0 +1,182 @@
+"""Run a disposable Home Assistant on loopback for browser and compatibility tests."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import shutil
+import socket
+import sys
+import tempfile
+from datetime import timedelta
+from pathlib import Path
+
+from homeassistant import bootstrap, loader
+from homeassistant.auth.const import GROUP_ID_ADMIN, GROUP_ID_READ_ONLY
+from homeassistant.components import http
+from homeassistant.components.onboarding import STEPS, STORAGE_VERSION
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.const import __version__
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+
+ROOT = Path(__file__).resolve().parents[1]
+DOMAIN = "deferred_actions"
+
+
+def prepare(profile: Path) -> int:
+    """Only create a test config within a fresh private directory."""
+    if profile.parent != Path(tempfile.gettempdir()) or not profile.name.startswith("deferred-ha-"):
+        raise ValueError("Expected a disposable HA profile")
+    marker = profile / ".test-port"
+    if marker.is_file():
+        return int(marker.read_text())
+    if any(profile.iterdir()):
+        raise ValueError("Test config must be empty")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    shutil.copytree(ROOT / "custom_components" / DOMAIN, profile / "custom_components" / DOMAIN)
+    probe = profile / "custom_components" / "probe"
+    probe.mkdir()
+    (probe / "__init__.py").touch()
+    (probe / "manifest.json").write_text(
+        json.dumps(
+            {"domain": "probe", "name": "Recording probe", "version": "1.0.0", "requirements": []}
+        )
+    )
+    (probe / "services.yaml").write_text(
+        "record:\n  name: Record\n  description: Record test data.\n"
+    )
+    (profile / ".storage").mkdir()
+    (profile / ".storage/onboarding").write_text(
+        json.dumps(
+            {
+                "version": STORAGE_VERSION,
+                "minor_version": 1,
+                "key": "onboarding",
+                "data": {"done": list(STEPS)},
+            }
+        )
+    )
+    (profile / "configuration.yaml").touch()
+    marker.write_text(str(port))
+    return port
+
+
+async def boot(profile: Path, port: int):
+    hass = HomeAssistant(str(profile))
+    loader.async_setup(hass)
+    hass.config.skip_pip = True
+    config = {
+        "homeassistant": {
+            "name": "Deferred Actions Lab",
+            "latitude": 53.35,
+            "longitude": -6.26,
+            "elevation": 1,
+            "unit_system": "metric",
+            "time_zone": "Europe/Dublin",
+            "country": "IE",
+        },
+        "http": {"server_host": ["127.0.0.1"], "server_port": port},
+        "frontend": {},
+        "recorder": {},
+        "logbook": {},
+        "automation": [],
+        "script": {},
+    }
+    assert await bootstrap.async_from_config_dict(config, hass) is hass
+    await hass.async_start()
+    await hass.async_block_till_done()
+    assert {"frontend", "recorder", "logbook"} <= hass.config.components
+    # Some HA versions require confirmation of the initial test HTTP settings.
+    # Check that our isolated loopback port is listening before keeping them.
+    _, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.close()
+    await writer.wait_closed()
+    if hasattr(http, "async_get_and_load_store"):
+        store = await http.async_get_and_load_store(hass)
+        if store.pending:
+            await store.async_promote_pending()
+    if not hass.config_entries.async_entries(DOMAIN):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_USER}, data={}
+        )
+        assert result["type"] == "create_entry", result["type"]
+    await hass.async_block_till_done()
+    [entry] = hass.config_entries.async_entries(DOMAIN)
+    assert entry.runtime_data.manager.available, entry.state
+    areas = ar.async_get(hass)
+    area = areas.async_get_area_by_name("Kitchen") or areas.async_create("Kitchen")
+    devices = dr.async_get(hass)
+    device = devices.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={("probe", "heater")},
+        name="Kitchen heater",
+        manufacturer="Test lab",
+    )
+    devices.async_update_device(device.id, area_id=area.id)
+    entity = er.async_get(hass).async_get_or_create(
+        "switch",
+        "probe",
+        "heater",
+        suggested_object_id="heater",
+        original_name="Heater relay",
+        device_id=device.id,
+    )
+    hass.states.async_set(entity.entity_id, "off", {"friendly_name": "Heater relay"})
+    calls = []
+
+    @callback
+    def record(call):
+        calls.append(dict(call.data))
+
+    @callback
+    def change(call):
+        target = call.data["entity_id"]
+        if entity.entity_id in ([target] if isinstance(target, str) else target):
+            hass.states.async_set(
+                entity.entity_id,
+                "on" if call.service == "turn_on" else "off",
+                {"friendly_name": "Heater relay"},
+                context=call.context,
+            )
+
+    hass.services.async_register("probe", "record", record)
+    hass.services.async_register("switch", "turn_on", change)
+    hass.services.async_register("switch", "turn_off", change)
+    return hass, entry, calls
+
+
+async def session(hass, port):
+    url = f"http://127.0.0.1:{port}"
+    users = {u.name: u for u in await hass.auth.async_get_users()}
+    tokens = {}
+    for name, group in (("admin", GROUP_ID_ADMIN), ("restricted", GROUP_ID_READ_ONLY)):
+        user = users.get(name) or await hass.auth.async_create_user(name, group_ids=[group])
+        refresh = await hass.auth.async_create_refresh_token(
+            user, client_id=f"{url}/", access_token_expiration=timedelta(hours=1)
+        )
+        tokens[name] = hass.auth.async_create_access_token(refresh)
+    return {"url": url, "tokens": tokens, "version": __version__}
+
+
+async def serve(profile: Path, port: int):
+    hass, _, _ = await boot(profile, port)
+    try:
+        # Dedicated pipe to the Playwright worker. Do not log access tokens.
+        with os.fdopen(3, "w") as pipe:
+            json.dump(await session(hass, port), pipe)
+        await hass.async_add_executor_job(sys.stdin.readline)
+    finally:
+        await hass.async_stop()
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.WARNING)
+    path = Path(sys.argv[1]).resolve()
+    asyncio.run(serve(path, prepare(path)))
