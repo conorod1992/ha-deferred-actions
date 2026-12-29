@@ -6,11 +6,12 @@ import logging
 from copy import deepcopy
 from typing import Any
 
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import condition
 from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers.typing import ConfigType
 
+from .access import execution_context
 from .const import DOMAIN
 from .models import DeferredJob, InvalidActionError, InvalidConditionError
 
@@ -79,10 +80,7 @@ async def async_execute_job(hass: HomeAssistant, job: DeferredJob) -> None:
         script_mode="parallel",
         max_runs=1,
     )
-    context = Context(
-        user_id=job.attribution.get("created_by_user_id"),
-        parent_id=job.attribution.get("created_by_context_id"),
-    )
+    context = execution_context(job)
     await script.async_run(
         {
             "deferred_action": {

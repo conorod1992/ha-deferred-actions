@@ -8,9 +8,10 @@ from datetime import datetime
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.core import Context, HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
+from .access import async_authorize, attribution
 from .const import DOMAIN, INVERSE_ACTIONS
 from .models import DeferredActionsError
 
@@ -247,15 +248,6 @@ def _manager(hass: HomeAssistant):
     raise HomeAssistantError("Deferred Actions is not configured")
 
 
-def _attribution(call: ServiceCall, source: str) -> dict[str, Any]:
-    return {
-        "source": source,
-        "created_by_user_id": call.context.user_id,
-        "created_by_context_id": call.context.id,
-        "parent_context_id": call.context.parent_id,
-    }
-
-
 async def async_run_for(
     manager,
     data: dict[str, Any],
@@ -341,71 +333,60 @@ async def async_run_for(
         raise
 
 
+async def async_dispatch(
+    manager, operation: str, data: dict[str, Any], context: Context, *, panel: bool = False
+):
+    """Apply the same trusted context and operation semantics on both transports."""
+    user = await async_authorize(manager.hass, context, allow_restricted=operation == "create_safe")
+    if {"attribution", "actor", "linkage", "restricted_user"} & data.keys():
+        raise ValueError("Attribution is assigned by Home Assistant")
+    origin = "frontend" if panel else "service"
+    if operation == "create":
+        label = data.pop("source", origin)
+        return {
+            "job": await manager.async_create(
+                **data, source=origin if panel else label, attribution=attribution(context, origin)
+            )
+        }
+    if operation == "create_safe":
+        return {
+            "job": await manager.async_create_safe(
+                **data,
+                attribution=attribution(context, "safe_service"),
+                restricted_user=user if user and not user.is_admin else None,
+            )
+        }
+    if operation == "run_for":
+        return {
+            "job": await async_run_for(
+                manager,
+                data,
+                attribution=attribution(context, origin),
+                context=context,
+            )
+        }
+    if operation == "get":
+        return {"job": manager.async_get(**data)}
+    if operation == "list":
+        return manager.async_list(**data)
+    if operation in {"cancel_all", "delete_history", "cleanup_history"}:
+        return await getattr(manager, f"async_{operation}")(**data)
+    if operation in {"update", "duplicate", "execute_now"}:
+        data["actor"] = context
+    if operation in SERVICE_NAMES:
+        return {"job": await getattr(manager, f"async_{operation}")(**data)}
+    raise ServiceValidationError(f"Unknown Deferred Actions operation: {operation}")
+
+
 async def _async_handle_service(hass: HomeAssistant, call: ServiceCall):
-    manager = _manager(hass)
-    data = dict(call.data)
-    operation = call.service
     try:
-        if operation == "create":
-            source = data.pop("source", "service")
-            return {
-                "job": await manager.async_create(
-                    **data,
-                    source=source,
-                    attribution=_attribution(call, "service"),
-                )
-            }
-        if operation == "create_safe":
-            return {
-                "job": await manager.async_create_safe(
-                    **data,
-                    attribution=_attribution(call, "safe_service"),
-                )
-            }
-        if operation == "run_for":
-            return {
-                "job": await async_run_for(
-                    manager,
-                    data,
-                    attribution=_attribution(call, "service"),
-                    context=call.context,
-                )
-            }
-        if operation == "get":
-            return {"job": manager.async_get(**data)}
-        if operation == "list":
-            return manager.async_list(**data)
-        if operation == "update":
-            job_id = data.pop("job_id")
-            return {"job": await manager.async_update(job_id, **data)}
-        if operation == "reschedule":
-            job_id = data.pop("job_id")
-            return {"job": await manager.async_reschedule(job_id, **data)}
-        if operation == "extend":
-            return {"job": await manager.async_extend(data["job_id"], data["duration"])}
-        if operation == "snooze":
-            return {"job": await manager.async_snooze(data["job_id"], data["duration"])}
-        if operation in {"cancel", "delete", "pause", "execute_now"}:
-            return {"job": await getattr(manager, f"async_{operation}")(data["job_id"])}
-        if operation == "resume":
-            job_id = data.pop("job_id")
-            return {"job": await manager.async_resume(job_id, **data)}
-        if operation == "duplicate":
-            job_id = data.pop("job_id")
-            return {"job": await manager.async_duplicate(job_id, **data)}
-        if operation == "cancel_all":
-            return await manager.async_cancel_all(**data)
-        if operation == "delete_history":
-            return await manager.async_delete_history(**data)
-        if operation == "cleanup_history":
-            return await manager.async_cleanup_history()
+        return await async_dispatch(_manager(hass), call.service, dict(call.data), call.context)
     except DeferredActionsError as err:
         raise ServiceValidationError(
             str(err), translation_domain=DOMAIN, translation_key=err.code
         ) from err
     except (KeyError, OverflowError, TypeError, ValueError) as err:
         raise ServiceValidationError(str(err)) from err
-    raise ServiceValidationError(f"Unknown Deferred Actions operation: {operation}")
 
 
 async def async_register_services(hass: HomeAssistant) -> None:

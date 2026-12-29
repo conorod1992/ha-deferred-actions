@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN
 from .models import AmbiguousJobError, DeferredActionsError, ManagerUnavailableError
+from .services import async_dispatch
 
 COMMANDS = (
     "list",
@@ -39,23 +38,6 @@ def _manager(hass: HomeAssistant):
     raise ManagerUnavailableError("Deferred Actions is temporarily unavailable")
 
 
-async def _dispatch(manager, operation: str, data: dict[str, Any]):
-    if operation == "list":
-        return manager.async_list(**data)
-    if operation == "get":
-        return {"job": manager.async_get(**data)}
-    if operation == "create":
-        return {"job": await manager.async_create(**data, source="frontend")}
-    if operation in {"update", "reschedule", "resume", "duplicate"}:
-        job_id = data.pop("job_id")
-        return {"job": await getattr(manager, f"async_{operation}")(job_id, **data)}
-    if operation == "extend":
-        return {"job": await manager.async_extend(data["job_id"], data["duration"])}
-    if operation == "snooze":
-        return {"job": await manager.async_snooze(data["job_id"], data["duration"])}
-    return {"job": await getattr(manager, f"async_{operation}")(data["job_id"])}
-
-
 def _make_handler(operation: str):
     @websocket_api.websocket_command(
         {vol.Required("type"): f"{DOMAIN}/{operation}", vol.Optional("data", default={}): dict}
@@ -64,7 +46,9 @@ def _make_handler(operation: str):
     @websocket_api.async_response
     async def handler(hass: HomeAssistant, connection, msg):
         try:
-            result = await _dispatch(_manager(hass), operation, dict(msg["data"]))
+            result = await async_dispatch(
+                _manager(hass), operation, dict(msg["data"]), connection.context(msg), panel=True
+            )
         except AmbiguousJobError as err:
             connection.send_result(
                 msg["id"],
@@ -96,9 +80,13 @@ def websocket_subscribe(hass: HomeAssistant, connection, msg):
         connection.send_error(msg["id"], err.code, str(err))
         return
     connection.send_result(msg["id"])
-    connection.subscriptions[msg["id"]] = manager.async_subscribe(
-        lambda event: connection.send_message(websocket_api.event_message(msg["id"], event))
-    )
+
+    @callback
+    def push(event):
+        if connection.user and connection.user.is_active and connection.user.is_admin:
+            connection.send_message(websocket_api.event_message(msg["id"], event))
+
+    connection.subscriptions[msg["id"]] = manager.async_subscribe(push)
 
 
 def async_register_websocket_commands(hass: HomeAssistant) -> None:

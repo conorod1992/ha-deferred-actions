@@ -12,12 +12,20 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from homeassistant.core import CoreState, HomeAssistant, callback, valid_entity_id
+from homeassistant.auth.models import User
+from homeassistant.core import Context, CoreState, HomeAssistant, callback, valid_entity_id
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_point_in_utc_time
 from homeassistant.util import dt as dt_util
 
+from .access import (
+    async_check_execution,
+    attribution,
+    check_safe_permissions,
+    needs_review,
+    restrict_conflict_mode,
+)
 from .const import (
     CONDITION_CANCEL,
     CONDITION_FAIL,
@@ -101,6 +109,7 @@ class DeferredActionsManager:
         self._create_reservations: dict[str, str] = {}
         self._unloaded = False
         self._loaded = False
+        self._review_required = False
         self._retry_delay = 0
         self._retry_at = 0.0
         self._unpublished: dict[str, str] = {}
@@ -117,6 +126,8 @@ class DeferredActionsManager:
         """Load storage, recover overdue jobs, and start scheduling."""
         self.jobs, self.invalid_records = await self._storage.async_load()
         self._loaded = True
+        self._review_required = False
+        self._review_legacy_jobs()
         await self.async_cleanup_history()
         await self._async_recover_overdue()
         async with self._lock:
@@ -168,9 +179,30 @@ class DeferredActionsManager:
         self._listeners.add(listener)
         return lambda: self._listeners.discard(listener)
 
+    def _review_legacy_jobs(self) -> None:
+        required = any(
+            needs_review(job) and job.status in {JobStatus.PENDING, JobStatus.PAUSED}
+            for job in self.jobs.values()
+        )
+        if required == self._review_required:
+            return
+        self._review_required = required
+        if required:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                "review_legacy",
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="review_legacy",
+            )
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, "review_legacy")
+
     def _public(self, job: DeferredJob) -> dict[str, Any]:
         local_tz = dt_util.get_time_zone(self.hass.config.time_zone) or dt_util.UTC
         data = job.public_dict(local_tz)
+        data["needs_review"] = needs_review(job)
         policy, grace = self._effective_overdue(job)
         data["effective_overdue_policy"] = policy
         data["effective_overdue_grace_minutes"] = grace.total_seconds() / 60
@@ -229,6 +261,8 @@ class DeferredActionsManager:
                 self._retry_at = self.hass.loop.time() + self._retry_delay
                 self._async_reschedule_locked()
             raise
+        if self._review_required:
+            self._review_legacy_jobs()
         if self._retry_delay:
             self._retry_delay = 0
             ir.async_delete_issue(self.hass, DOMAIN, "storage_unavailable")
@@ -362,6 +396,7 @@ class DeferredActionsManager:
         if self._unloaded:
             return self._public(job)
         try:
+            await async_check_execution(self.hass, job, self.options)
             conditions_pass = await async_conditions_pass(self.hass, job)
             if conditions_pass:
                 await async_execute_job(self.hass, job)
@@ -694,6 +729,10 @@ class DeferredActionsManager:
                     and job.job_key == candidate.job_key
                     and job.status in {JobStatus.PENDING, JobStatus.PAUSED}
                 ]
+                if candidate.attribution.get("restricted") and (
+                    matches or candidate.job_key in self._create_reservations
+                ):
+                    raise ConflictError("An active job already uses that job key")
                 now = utc_now()
                 snapshots = {job.id: deepcopy(job) for job in matches}
                 cancelled: list[DeferredJob] = []
@@ -795,6 +834,7 @@ class DeferredActionsManager:
         data: dict[str, Any] | None = None,
         conditions: list[dict[str, Any]] | None = None,
         attribution: dict[str, Any] | None = None,
+        restricted_user: User | None = None,
         **job_data: Any,
     ) -> dict[str, Any]:
         """Create an ordinary job through the deliberately restricted interface."""
@@ -883,6 +923,10 @@ class DeferredActionsManager:
                 )
         safe_attribution = dict(attribution or {})
         safe_attribution["interface"] = "create_safe"
+        if restricted_user:
+            check_safe_permissions(restricted_user, entities, conditions or [])
+            restrict_conflict_mode(job_data)
+            safe_attribution["restricted"] = True
         return await self.async_create(
             name=name,
             sequence=[
@@ -992,7 +1036,12 @@ class DeferredActionsManager:
         }
 
     async def async_update(
-        self, job_id: str, expected_revision: int | None = None, **changes: Any
+        self,
+        job_id: str,
+        expected_revision: int | None = None,
+        *,
+        actor: Context | None = None,
+        **changes: Any,
     ) -> dict[str, Any]:
         allowed = {
             "name",
@@ -1086,6 +1135,14 @@ class DeferredActionsManager:
                     changes["valid_until"], job.execute_at
                 )
             snapshot = deepcopy(job)
+            if actor:
+                job.attribution["last_edited_by_user_id"] = actor.user_id
+                if needs_review(job) or "sequence" in changes or "conditions" in changes:
+                    job.attribution.update(
+                        execution_user_id=actor.user_id,
+                        execution_context_id=actor.id,
+                        restricted=False,
+                    )
             for key, value in changes.items():
                 setattr(job, key, value)
             if "sequence" in changes or "target_entities" in changes:
@@ -1246,7 +1303,9 @@ class DeferredActionsManager:
             self._notify("job_resumed", job)
             return self._public(job)
 
-    async def async_execute_now(self, job_id: str) -> dict[str, Any]:
+    async def async_execute_now(
+        self, job_id: str, *, actor: Context | None = None
+    ) -> dict[str, Any]:
         async with self._lock:
             job = self.resolve(job_id=job_id)
             if job.status not in {
@@ -1263,6 +1322,8 @@ class DeferredActionsManager:
                 await self._durable_save_with_rollback_locked({job.id: snapshot})
                 self._notify("job_expired", job)
                 return self._public(job)
+            if actor:
+                job.attribution["run_requested_by_user_id"] = actor.user_id
             job.status = JobStatus.EXECUTING
             job.completed_at = None
             job.last_error = None
@@ -1292,6 +1353,7 @@ class DeferredActionsManager:
         execute_at: str | None = None,
         delay: dict[str, float] | None = None,
         name: str | None = None,
+        actor: Context | None = None,
     ) -> dict[str, Any]:
         original = self.resolve(job_id=job_id)
         when = self._calculate_time(execute_at, delay)
@@ -1312,8 +1374,11 @@ class DeferredActionsManager:
             overdue_policy=original.overdue_policy,
             overdue_grace=original.overdue_grace,
             valid_until=duplicate_valid_until,
-            attribution=original.attribution,
-            linkage={"duplicated_from": original.id},
+            attribution=attribution(actor, "duplicate") if actor else original.attribution,
+            linkage={
+                "duplicated_from": original.id,
+                "original_creator": original.attribution.get("created_by_user_id"),
+            },
             conflict_mode=CONFLICT_KEEP_ALL,
         )
 

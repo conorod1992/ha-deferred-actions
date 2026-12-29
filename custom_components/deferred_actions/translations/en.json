@@ -24,6 +24,10 @@
   },
   "entity": {"sensor": {"deferred_actions": {"name": "Deferred Actions"}}},
   "issues": {
+    "review_legacy": {
+      "title": "Review older Deferred Actions panel jobs",
+      "description": "Older panel jobs have no recorded creator and still run as Home Assistant. Review their actions and conditions, then save them as an administrator or cancel any unexpected schedules."
+    },
     "storage_unavailable": {
       "title": "Deferred Actions has paused scheduling",
       "description": "Home Assistant could not verify the saved queue. Check free disk space and file permissions. Scheduling will resume automatically after a successful write."
