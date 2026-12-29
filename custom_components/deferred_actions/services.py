@@ -361,7 +361,7 @@ async def async_run_for(
     async def start_and_arm() -> dict[str, Any]:
         recovery: list[dict] = []
         recovery_runtime = None
-        checkpoint: list[dict] | None = None
+        checkpoint: tuple[list[dict], bool] | None = None
         incomplete = started = False
         variables = None
 
@@ -369,8 +369,9 @@ async def async_run_for(
             compensated = not started
             if recovery_runtime:
                 # Do not delay the turn-off behind an unrelated queue write
-                # unless a newer checkpoint includes an undispatched target.
-                if checkpoint != recovery:
+                # unless an undispatched step changed the recovery plan or
+                # marked it incomplete.
+                if checkpoint != (recovery, incomplete):
                     await manager.async_restrict_start_recovery(
                         prepared, recovery, incomplete=incomplete
                     )
@@ -390,7 +391,7 @@ async def async_run_for(
                 await manager.async_record_start(
                     prepared, planned, incomplete=incomplete or partial
                 )
-                checkpoint = planned
+                checkpoint = (planned, incomplete or partial)
                 # A save can yield to other automations. Only roll back earlier
                 # dispatches if this step can no longer be started safely.
                 if context is not None:

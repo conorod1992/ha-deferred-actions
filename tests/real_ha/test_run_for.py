@@ -706,7 +706,7 @@ async def test_progressive_journal_preserves_service_responses_and_context(hass,
 
 
 @pytest.mark.parametrize(
-    "change", ["write_error", "new_state", "cancel_after_save", "repair_error"]
+    "change", ["write_error", "new_state", "cancel_after_save", "repair_error", "already_on"]
 )
 async def test_second_journal_failure_compensates_only_the_first_call(
     hass, entry, switches, monkeypatch, change
@@ -715,6 +715,8 @@ async def test_second_journal_failure_compensates_only_the_first_call(
     manager = entry.runtime_data.manager
     save = manager._storage._store.async_save
 
+    if change == "already_on":
+        hass.states.async_set("switch.pump", "on")
     checking = asyncio.Event()
     authorize = services.async_authorize
 
@@ -731,6 +733,10 @@ async def test_second_journal_failure_compensates_only_the_first_call(
                 if change == "write_error":
                     raise OSError("second write failed")
                 hass.states.async_set("switch.pump", "on")
+            elif change == "already_on" and data["jobs"][0]["linkage"]["incomplete"]:
+                # The target list stays the same, but this undispatched step
+                # would leave a false partial-recovery warning after restart.
+                hass.states.async_set("switch.pump", "off")
             elif change == "repair_error" and hass.states.is_state("switch.pump", "on"):
                 raise OSError("rollback journal is read-only")
         await save(data)
@@ -740,7 +746,9 @@ async def test_second_journal_failure_compensates_only_the_first_call(
     async def inspect_rollback(call):
         saved, rejected = await DeferredActionsStorage(hass).async_load()
         assert not rejected
-        marker = next(iter(saved.values())).linkage["recovery"]
+        linkage = next(iter(saved.values())).linkage
+        assert not linkage["incomplete"]
+        marker = linkage["recovery"]
         disk_targets.extend(marker[0]["target"]["entity_id"])
         switches.append(call.service)
         for entity in call.data["entity_id"]:
@@ -767,7 +775,8 @@ async def test_second_journal_failure_compensates_only_the_first_call(
         assert manager._storage_issue and manager._retry_delay
     assert switches == ["turn_on", "turn_off"]
     assert hass.states.is_state("switch.heater", "off")
-    assert hass.states.is_state("switch.pump", "off" if change == "write_error" else "on")
+    expected = "off" if change in {"write_error", "already_on"} else "on"
+    assert hass.states.is_state("switch.pump", expected)
     assert not manager._create_reservations and not manager._start_intents
     if change in {"write_error", "repair_error"}:
         await manager._async_retry_storage(utc_now())

@@ -1119,7 +1119,7 @@ class DeferredActionsManager:
         """Drop a checkpoint that failed its final checks before dispatch."""
         async with self._lock:
             intent = self._start_intents.get(prepared.job.id)
-            if intent is None or intent.linkage["recovery"] == recovery:
+            if intent is None:
                 return
             # Compensation itself can block. A restart during that interval
             # must only consider the steps that actually reached dispatch.
