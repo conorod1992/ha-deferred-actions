@@ -18,6 +18,7 @@ from homeassistant.helpers.floor_registry import EVENT_FLOOR_REGISTRY_UPDATED
 from homeassistant.helpers.label_registry import EVENT_LABEL_REGISTRY_UPDATED
 from homeassistant.helpers.template import is_template_string
 
+from .const import SAFE_ACTIONS
 from .models import literal_entities
 
 try:
@@ -38,6 +39,13 @@ else:
 
 TARGET_KEYS = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
 _ENTITY_DOMAINS = frozenset(Platform) | {"homeassistant", "input_boolean"}
+# Only infer a domain mismatch for known entity actions. Cross-domain
+# helpers such as homeassistant.turn_off and custom services stay unrestricted.
+_DOMAIN_ACTIONS = {
+    **SAFE_ACTIONS,
+    "input_boolean": {"turn_on", "turn_off", "toggle"},
+    "input_number": {"set_value", "increment", "decrement"},
+}
 
 
 def static_enabled(step: dict) -> bool | None:
@@ -130,13 +138,14 @@ class TargetStatus:
 
     ready: set[str] = field(default_factory=set)
     missing: set[str] = field(default_factory=set)
+    incompatible: set[str] = field(default_factory=set)
     unresolved: bool = False
     registry_bound: bool = False
     missing_services: set[tuple[str, str]] = field(default_factory=set)
 
     @property
     def warning(self) -> str | None:
-        parts = sorted(self.missing)
+        parts = sorted(self.missing | self.incompatible)
         if self.unresolved:
             parts.append("unresolved selection or no matching entities in selected device or area")
         return ("Unavailable targets: " + ", ".join(parts))[:500] if parts else None
@@ -196,6 +205,11 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
         if (not entities and not direct) or _missing_selection(selected):
             status.unresolved = True
         for entity in entities:
+            if service in _DOMAIN_ACTIONS.get(domain, ()) and not entity.startswith(
+                (f"{domain}.", "group.")
+            ):
+                status.incompatible.add(f"{entity} (expected {domain})")
+                continue
             state = hass.states.get(entity)
             if state is None or state.state == STATE_UNAVAILABLE:
                 status.missing.add(entity)

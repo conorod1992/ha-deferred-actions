@@ -310,3 +310,33 @@ async def test_device_service_can_keep_an_entity_id_payload(hass, entry, recorde
     for call in recorded:
         assert call.data["entity_id"] == "switch.archived"
         assert call.data["device_id"] == [device.id]
+
+
+@pytest.mark.parametrize("selection", ["wrong", "mixed", "group"])
+async def test_helper_targets_distinguish_domain_mismatches_from_groups(
+    hass, helper, recorded, selection
+):
+    target = {
+        "wrong": "switch.probe",
+        "mixed": ["switch.probe", helper.entity_id],
+        "group": "group.helpers",
+    }[selection]
+    hass.states.async_set("group.helpers", "off", {"entity_id": [helper.entity_id]})
+    job = await service(
+        hass,
+        "create",
+        name=selection,
+        delay="00:05:00",
+        sequence={"action": "input_boolean.turn_on", "target": {"entity_id": target}},
+    )
+    result = await service(hass, "execute_now", job_id=job["id"])
+    if selection == "wrong":
+        assert result["status"] == "failed"
+        assert "switch.probe" in result["last_error"]
+        assert hass.states.is_state(helper.entity_id, "off")
+    else:
+        assert result["status"] == "completed" and hass.states.is_state(helper.entity_id, "on")
+        if selection == "mixed":
+            assert "switch.probe" in result["terminal_reason"]
+        else:
+            assert not result["terminal_reason"]

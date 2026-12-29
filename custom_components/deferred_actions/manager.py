@@ -541,7 +541,8 @@ class DeferredActionsManager:
         except (ValueError, KeyError, TypeError):
             # Invalid legacy input will be reported by the normal executor.
             return False
-        if not targets.warning and not targets.missing_services:
+        # A fixed domain mismatch cannot improve as devices come online.
+        if not (targets.missing or targets.unresolved or targets.missing_services):
             return False
 
         @callback
