@@ -179,7 +179,7 @@ it("reports a missing panel after a bounded startup wait without sending custom 
     panel.hass = { connection: { subscribeMessage }, callWS };
     (panel.bindConnection as () => void)();
     await vi.advanceTimersByTimeAsync(130_000);
-    expect(panel.error).toContain("Check integration setup");
+    expect((panel.queueError as { message?: string })?.message).toContain("Check integration setup");
     expect(callWS.mock.calls.length).toBeLessThan(32);
     expect(callWS.mock.calls.every(([msg]) => msg.type === "get_panels")).toBe(true);
     expect(subscribeMessage).not.toHaveBeenCalled();
@@ -242,14 +242,94 @@ it.each(["not_loaded","unknown_command","unauthorized"])("handles a %s response 
     if (code === "unauthorized") {
       expect(subscribeMessage).toHaveBeenCalledOnce();
       expect(list).not.toHaveBeenCalled();
-      expect(panel.error).toContain("administrator");
+      expect((panel.queueError as { message?: string })?.message).toContain("administrator");
     } else {
       expect(subscribeMessage).toHaveBeenCalledTimes(2);
       expect(list).toHaveBeenCalledOnce();
-      expect(panel.error).toBeUndefined();
+      expect(panel.queueError).toBeUndefined();
     }
     expect(vi.getTimerCount()).toBe(0);
     (panel.detachConnection as () => void)();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(["not_loaded", "unknown_command", "unauthorized"])(
+  "handles %s between subscription and the first queue snapshot", async (code) => {
+    vi.useFakeTimers();
+    try {
+      const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
+      Object.defineProperty(panel, "isConnected", { value: true });
+      const unsubscribe = vi.fn();
+      const subscribeMessage = vi.fn().mockResolvedValue(unsubscribe);
+      const jobs = [{ id: "after-start", status: "paused", tags: [] }];
+      const list = vi.fn().mockRejectedValueOnce({ code }).mockResolvedValue({ jobs, count: 1, more: false });
+      panel.hass = {
+        connection: { subscribeMessage },
+        callWS: ({ type }: { type: string }) => type === "get_panels" ? registered : list(),
+      };
+      (panel.bindConnection as () => void)();
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(subscribeMessage).toHaveBeenCalledOnce();
+      if (code === "unauthorized") {
+        expect(list).toHaveBeenCalledOnce();
+        expect((panel.queueError as { message?: string })?.message).toContain("administrator");
+      } else {
+        expect(list).toHaveBeenCalledTimes(2);
+        expect(panel.jobs).toEqual(jobs);
+        expect(panel.queueError).toBeUndefined();
+      }
+      expect(vi.getTimerCount()).toBe(0);
+      (panel.detachConnection as () => void)();
+      expect(unsubscribe).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("does not overwrite a draft error while refreshing and clears only a recovered queue error", async () => {
+  const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
+  panel.editor = { mode: "yaml" };
+  panel.error = "Fix this time";
+  panel.errorDetails = "Unrelated form error";
+  panel.hass = {
+    callWS: vi.fn().mockRejectedValueOnce(new Error("Cannot list jobs")).mockResolvedValueOnce({ jobs: [] }),
+  };
+  await (panel.refresh as () => Promise<void>)();
+  expect(panel.error).toBe("Fix this time");
+  expect(panel.errorDetails).toBe("Unrelated form error");
+  expect((panel.queueError as { message?: string })?.message).toContain("load");
+  await (panel.refresh as () => Promise<void>)();
+  expect(panel.error).toBe("Fix this time");
+  expect(panel.queueError).toBeUndefined();
+});
+
+it.each(["disconnect", "recover", "timeout"])("bounds snapshot retries on %s", async (outcome) => {
+  vi.useFakeTimers();
+  try {
+    const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
+    const list = vi.fn().mockRejectedValue({ code: "not_loaded" });
+    panel.hass = { callWS: list };
+    await (panel.refresh as () => Promise<void>)();
+    expect(vi.getTimerCount()).toBe(1);
+    if (outcome === "disconnect") {
+      (panel.onDisconnected as () => void)();
+      await (panel.refresh as () => Promise<void>)();
+    } else if (outcome === "recover") {
+      list.mockResolvedValueOnce({ jobs: [], count: 0, more: false });
+      (panel.handlePush as (event: PushEvent) => void)({ event: "queue_reloaded" });
+    }
+    await vi.advanceTimersByTimeAsync(130_000);
+    if (outcome === "timeout") {
+      expect(list.mock.calls.length).toBeLessThan(32);
+      expect(panel.queueError).toBeDefined();
+    } else {
+      expect(panel.queueError).toBeUndefined();
+      expect(list).toHaveBeenCalledTimes(outcome === "disconnect" ? 1 : 2);
+    }
+    expect(vi.getTimerCount()).toBe(0);
   } finally {
     vi.useRealTimers();
   }

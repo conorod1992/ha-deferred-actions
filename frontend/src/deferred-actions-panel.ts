@@ -75,6 +75,7 @@ export class DeferredActionsPanel extends LitElement {
   @state() private quickDialog?: QuickDialog;
   @state() private error?: string;
   @state() private saving = false;
+  @state() private queueError?: ReturnType<typeof presentError>;
   @state() private backgroundError?: ReturnType<typeof presentError>;
   private draftId = 0;
   @state() private operations = new Set<string>();
@@ -230,19 +231,25 @@ export class DeferredActionsPanel extends LitElement {
     if (!this.waitingForSocket) void this.initialize(this.connectionGeneration);
   }
 
+  private retrySetup(generation: number, attempt: number, next: () => void): boolean {
+    // Limit setup retries to about two minutes on this socket.
+    if (attempt >= 28) return false;
+    this.retryPanel = setTimeout(() => {
+      if (generation === this.connectionGeneration) next();
+    }, Math.min(250 * 2 ** attempt, 5000));
+    return true;
+  }
+
+  private isStarting(error: unknown): boolean {
+    const code = (error as { code?: string } | null)?.code;
+    return code === "not_loaded" || code === "unknown_command";
+  }
+
   private async initialize(generation: number, attempt = 0): Promise<void> {
     this.refreshing = true;
     const connection = this.hass.connection;
     const socket = this.socketGeneration;
-    const retry = () => {
-      // Back off for about two minutes, then report a failed setup.
-      if (attempt >= 28) return false;
-      this.retryPanel = setTimeout(
-        () => void this.initialize(generation, attempt + 1),
-        Math.min(250 * 2 ** attempt, 5000),
-      );
-      return true;
-    };
+    const retry = () => this.retrySetup(generation, attempt, () => void this.initialize(generation, attempt + 1));
     try {
       // HA can reconnect a mounted panel while bootstrapping integrations.
       // get_panels is a core command. Our entry publishes its panel only
@@ -266,10 +273,9 @@ export class DeferredActionsPanel extends LitElement {
     } catch (error) {
       if (generation === this.connectionGeneration) {
         // The entry can briefly unload after get_panels and before subscribe.
-        const code = (error as { code?: string } | null)?.code;
-        if ((code === "not_loaded" || code === "unknown_command") && retry()) return;
+        if (this.isStarting(error) && retry()) return;
         this.refreshing = false;
-        this.setError(error);
+        this.queueError = presentError(error, "load");
       }
       return;
     }
@@ -277,23 +283,31 @@ export class DeferredActionsPanel extends LitElement {
     await this.refresh();
   }
 
-  private async refresh(): Promise<void> {
+  private async refresh(attempt = 0): Promise<void> {
+    if (this.waitingForSocket) return;
     if (this.refreshing) {
       this.refreshAgain = true;
       return;
     }
+    clearTimeout(this.retryPanel);
     this.refreshing = true;
     const generation = this.connectionGeneration;
     try {
       const result = await listJobs(this.hass);
       if (generation !== this.connectionGeneration) return;
+      this.queueError = undefined;
       this.jobs = result.jobs;
       this.quarantined = result.quarantined ?? 0;
       this.storageHealthy = result.storage_healthy ?? true;
       if (this.selected) this.selected = result.jobs.find((job) => job.id === this.selected?.id);
       this.recalculate();
     } catch (error) {
-      if (generation === this.connectionGeneration) this.setError(error);
+      if (generation !== this.connectionGeneration) return;
+      // The subscription survives entry reloads. Retry only the read so an
+      // unavailable list page never causes duplicate live subscriptions.
+      if (this.isStarting(error) &&
+          this.retrySetup(generation, attempt, () => void this.refresh(attempt + 1))) return;
+      this.queueError = presentError(error, "load");
     } finally {
       if (generation === this.connectionGeneration) {
         this.refreshing = false;
@@ -1727,8 +1741,9 @@ export class DeferredActionsPanel extends LitElement {
 
   private renderError() {
     const background = !this.error && !this.hasDialog ? this.backgroundError : undefined;
-    const message = background?.message ?? this.error;
-    const details = background ? background.details : this.errorDetails;
+    const queue = !this.error && !this.hasDialog && !background ? this.queueError : undefined;
+    const message = background?.message ?? queue?.message ?? this.error;
+    const details = background ? background.details : queue ? queue.details : this.errorDetails;
     if (!message) return nothing;
     return html`<div class="banner" role="alert">
       <div>
@@ -1745,6 +1760,7 @@ export class DeferredActionsPanel extends LitElement {
         aria-label="Dismiss error"
         @click=${() => {
           if (background) this.backgroundError = undefined;
+          else if (queue) this.queueError = undefined;
           else {
             this.error = undefined;
             this.errorDetails = undefined;

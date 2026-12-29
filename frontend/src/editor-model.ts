@@ -85,9 +85,12 @@ export const friendlyError = (error: unknown): { message: string; details: strin
   return { message, details };
 };
 
-export const presentError = (error: unknown): { message: string; details?: string } => {
+export const presentError = (error: unknown, operation: "save" | "load" = "save"): { message: string; details?: string } => {
   if (error instanceof UserFacingError) return { message: error.message };
   const friendly = friendlyError(error);
+  if (operation === "load" && !/permission|unauthorized|admin/i.test(friendly.details)) {
+    return { message: "Couldn’t load the deferred actions queue. Check Home Assistant and reconnect.", details: friendly.details };
+  }
   return {
     message: friendly.message,
     ...(friendly.details === friendly.message ? {} : { details: friendly.details }),
