@@ -104,6 +104,14 @@ class _PreparedCreate:
     reservation_token: str | None = None
 
 
+class _WindowClosed(Exception):
+    """The durable claim or HA validation took longer than the allowed window."""
+
+    def __init__(self, status: JobStatus, reason: str) -> None:
+        super().__init__(reason)
+        self.status = status
+
+
 @dataclass(slots=True)
 class _ReadinessWait:
     deadline: datetime
@@ -505,7 +513,7 @@ class DeferredActionsManager:
 
     async def _async_due_callback(self, now: datetime) -> None:
         """Apply one expiry and overdue policy to wake, reload and live timers."""
-        due: list[DeferredJob] = []
+        due: list[tuple[DeferredJob, bool]] = []
         events: list[tuple[str, DeferredJob]] = []
         async with self._lock:
             if not self._active or self._unloaded or self._retry_delay:
@@ -560,13 +568,12 @@ class DeferredActionsManager:
                     job.status = JobStatus.EXECUTING
                     job.modified_at = now
                     job.revision += 1
-                    due.append(job)
-                    events.append(("job_started", job))
+                    due.append((job, recovered))
             if snapshots:
                 await self._durable_save_with_rollback_locked(snapshots)
             self._interrupted.clear()
             self._async_reschedule_locked()
-            tasks = [self._start_locked(job) for job in due]
+            tasks = [self._start_locked(job, live=not recovered) for job, recovered in due]
             for event, job in events:
                 self._notify(event, job)
         results = await asyncio.gather(
@@ -576,10 +583,12 @@ class DeferredActionsManager:
             if isinstance(result, Exception) and not isinstance(result, (StorageError, OSError)):
                 _LOGGER.error("Deferred execution failed outside the script", exc_info=result)
 
-    def _start_locked(self, job: DeferredJob) -> asyncio.Task:
+    def _start_locked(
+        self, job: DeferredJob, *, manual: bool = False, live: bool = False
+    ) -> asyncio.Task:
         """Own the script before exposing the durable claim to another caller."""
         task = self.hass.async_create_background_task(
-            self._async_finish_execution(job, job.revision),
+            self._async_finish_execution(job, job.revision, manual=manual, live=live),
             f"Deferred action execution: {job.id}",
             eager_start=True,
         )
@@ -638,16 +647,36 @@ class DeferredActionsManager:
             task.add_done_callback(self._execution_tasks.discard)
         return await task
 
-    async def _async_finish_execution(self, job: DeferredJob, revision: int) -> dict[str, Any]:
+    async def _async_finish_execution(
+        self, job: DeferredJob, revision: int, *, manual: bool, live: bool
+    ) -> dict[str, Any]:
+        def check_window() -> None:
+            now = utc_now()
+            if job.valid_until and now >= job.valid_until:
+                raise _WindowClosed(
+                    JobStatus.EXPIRED, "Validity cutoff passed before execution began"
+                )
+            if not manual and not self._in_window(job, now, live=live):
+                raise _WindowClosed(
+                    JobStatus.MISSED, "Execution time passed outside the allowed window"
+                )
+
         interrupted = False
         try:
             # Start eagerly inside the try, but release the queue lock before
             # calling user code. Even an immediate Stop must reach finalization.
             await asyncio.sleep(0)
+            check_window()
+            self._notify("job_started", job)
             await async_check_execution(self.hass, job, self.options)
             conditions_pass = await async_conditions_pass(self.hass, job)
             if conditions_pass:
-                warning = await async_execute_job(self.hass, job)
+                warning = await async_execute_job(self.hass, job, before_run=check_window)
+        except _WindowClosed as err:
+            status = err.status
+            last_error = None
+            terminal_reason = str(err)
+            event = f"job_{status.value}"
         except asyncio.CancelledError:
             if asyncio.current_task() in self._stop_requests:
                 status = JobStatus.CANCELLED
@@ -1661,8 +1690,7 @@ class DeferredActionsManager:
             job.modified_at = now
             job.revision += 1
             await self._durable_save_with_rollback_locked({job.id: snapshot})
-            task = self._start_locked(job)
-            self._notify("job_started", job)
+            task = self._start_locked(job, manual=True)
         return await task
 
     async def async_delete(self, job_id: str | JobSelector) -> dict[str, Any]:

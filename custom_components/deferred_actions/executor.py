@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from copy import deepcopy
 from typing import Any
 
@@ -140,9 +141,14 @@ async def async_run_script(hass: HomeAssistant, script: Script, **kwargs: Any) -
         raise ExecutionFailedError(f"Action sequence stopped ({reason})")
 
 
-async def async_execute_job(hass: HomeAssistant, job: DeferredJob) -> str | None:
+async def async_execute_job(
+    hass: HomeAssistant, job: DeferredJob, *, before_run: Callable[[], None]
+) -> str | None:
     """Execute a job through Home Assistant's script engine."""
     sequence = await async_compile_sequence(hass, job.sequence)
+    # Validation can yield while HA loads an integration. Check the deadline
+    # once more before the first effect, never between steps of a running job.
+    before_run()
     targets = inspect_targets(hass, job.sequence)
     if targets.warning and not targets.ready and len(sequence) == 1:
         raise ExecutionFailedError(targets.warning)

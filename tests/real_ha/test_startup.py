@@ -142,3 +142,74 @@ async def test_unloaded_entry_does_not_activate_on_start(hass, recorded):
     await hass.async_start()
     await hass.async_block_till_done()
     assert not manager.scheduler_active and not recorded
+
+
+@pytest.mark.parametrize(
+    ("manual", "deadline", "outcome"),
+    [
+        (False, True, "expired"),
+        (True, True, "expired"),
+        (False, False, "missed"),
+        (True, False, "completed"),
+    ],
+)
+async def test_time_advances_during_durable_claim(
+    hass, entry, recorded, freezer, monkeypatch, manual, deadline, outcome
+):
+    """Disk I/O can finish well after the callback or the Run now request."""
+    manager = entry.runtime_data.manager
+    when = utc_now() + timedelta(minutes=5)
+    item = await manager.async_create(
+        name="Slow disk",
+        execute_at=when,
+        sequence=[{"action": "probe.record"}],
+        overdue_policy="execute_within_grace",
+        overdue_grace={"seconds": 5},
+        valid_until=when + timedelta(seconds=10) if deadline else None,
+    )
+    job = manager.jobs[item["id"]]
+    save = manager._storage.async_save
+
+    async def delayed_save(jobs):
+        await save(jobs)
+        if jobs[job.id].status == JobStatus.EXECUTING:
+            freezer.move_to(when + timedelta(seconds=10))
+
+    monkeypatch.setattr(manager._storage, "async_save", delayed_save)
+    events = []
+    manager.async_subscribe(lambda ev: events.append(ev["event"]))
+    freezer.move_to(when)
+    if manual:
+        await manager.async_execute_now(job.id)
+    else:
+        await manager._async_due_callback(when)
+    assert job.status == outcome
+    assert len(recorded) == (outcome == "completed")
+    assert events.count("job_" + outcome) == 1
+    assert events.count("job_started") == (outcome == "completed")
+    saved, _ = await DeferredActionsStorage(hass).async_load()
+    assert saved[job.id].status == outcome
+
+
+async def test_cutoff_during_async_validation(hass, entry, recorded, freezer, monkeypatch):
+    from custom_components.deferred_actions import executor
+
+    manager = entry.runtime_data.manager
+    deadline = utc_now() + timedelta(minutes=5)
+    item = await manager.async_create(
+        name="Validate before cutoff",
+        delay={"minutes": 3},
+        sequence=[{"action": "probe.record"}],
+        valid_until=deadline,
+    )
+    compile_actions = executor.async_compile_sequence
+
+    async def delayed_validation(hass, steps):
+        compiled = await compile_actions(hass, steps)
+        freezer.move_to(deadline)
+        return compiled
+
+    monkeypatch.setattr(executor, "async_compile_sequence", delayed_validation)
+    result = await manager.async_execute_now(item["id"])
+    assert result["status"] == "expired"
+    assert not recorded
