@@ -87,6 +87,7 @@ export class DeferredActionsPanel extends LitElement {
   private readonly onDisconnected = () => {
     // Subscription IDs belong to one socket. Never unsubscribe an old ID
     // on its replacement, where HA may have assigned it to another client.
+    this.socketGeneration++;
     this.resetSession();
     this.waitingForSocket = true;
   };
@@ -103,6 +104,7 @@ export class DeferredActionsPanel extends LitElement {
   private panelSize?: ResizeObserver;
   private readonly dialogs = new DialogFocus();
   private connectionGeneration = 0;
+  private socketGeneration = 0;
   private refreshing = false;
   private bufferedPush: PushEvent[] = [];
 
@@ -230,6 +232,17 @@ export class DeferredActionsPanel extends LitElement {
 
   private async initialize(generation: number, attempt = 0): Promise<void> {
     this.refreshing = true;
+    const connection = this.hass.connection;
+    const socket = this.socketGeneration;
+    const retry = () => {
+      // Back off for about two minutes, then report a failed setup.
+      if (attempt >= 28) return false;
+      this.retryPanel = setTimeout(
+        () => void this.initialize(generation, attempt + 1),
+        Math.min(250 * 2 ** attempt, 5000),
+      );
+      return true;
+    };
     try {
       // HA can reconnect a mounted panel while bootstrapping integrations.
       // get_panels is a core command. Our entry publishes its panel only
@@ -237,25 +250,24 @@ export class DeferredActionsPanel extends LitElement {
       const panels = await this.hass.callWS<Record<string, unknown>>({ type: "get_panels" });
       if (generation !== this.connectionGeneration) return;
       if (!panels["deferred-actions"]) {
-        // Back off for about two minutes, then report a failed setup.
-        if (attempt >= 28)
-          throw new UserFacingError("Deferred Actions is unavailable. Check integration setup.");
-        this.retryPanel = setTimeout(
-          () => void this.initialize(generation, attempt + 1),
-          Math.min(250 * 2 ** attempt, 5000),
-        );
-        return;
+        if (retry()) return;
+        throw new UserFacingError("Deferred Actions is unavailable. Check integration setup.");
       }
       const unsubscribe = await subscribeJobs(this.hass, (event) => {
         if (generation === this.connectionGeneration) this.handlePush(event);
       });
       if (generation !== this.connectionGeneration) {
-        await unsubscribe();
+        // Detaching a live panel needs cleanup. After a disconnect, the same
+        // connection object may already be using this ID on its new socket.
+        if (socket === this.socketGeneration && connection.connected !== false) await unsubscribe();
         return;
       }
       this.unsubscribe = unsubscribe;
     } catch (error) {
       if (generation === this.connectionGeneration) {
+        // The entry can briefly unload after get_panels and before subscribe.
+        const code = (error as { code?: string } | null)?.code;
+        if ((code === "not_loaded" || code === "unknown_command") && retry()) return;
         this.refreshing = false;
         this.setError(error);
       }

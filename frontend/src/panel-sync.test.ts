@@ -199,3 +199,58 @@ it("shows degraded storage on the initial snapshot and tracks health without a j
   expect(panel.storageHealthy).toBe(true);
   expect(panel.jobs).toEqual([]);
 });
+
+it("never sends a pending old unsubscribe to the new socket", async () => {
+  const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
+  Object.defineProperty(panel, "isConnected", { value: true });
+  const old = vi.fn();
+  const current = vi.fn();
+  let resolve!: (unsubscribe: () => void) => void;
+  const waiting = new Promise((done) => { resolve = done; });
+  const subscribeMessage = vi.fn().mockReturnValueOnce(waiting).mockResolvedValueOnce(current);
+  const list = vi.fn(async () => ({ jobs: [], count: 0, more: false }));
+  panel.hass = {
+    connection: { subscribeMessage },
+    callWS: ({ type }: {type: string}) => type === "get_panels" ? registered : list(),
+  };
+  (panel.bindConnection as () => void)();
+  await vi.waitFor(() => expect(subscribeMessage).toHaveBeenCalledOnce());
+  (panel.onDisconnected as () => void)();
+  (panel.onReady as () => void)();
+  await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
+  resolve(old);
+  await new Promise((done) => setTimeout(done, 0));
+  expect(old).not.toHaveBeenCalled();
+  (panel.detachConnection as () => void)();
+  expect(current).toHaveBeenCalledOnce();
+});
+
+it.each(["not_loaded","unknown_command","unauthorized"])("handles a %s response during subscription", async (code) => {
+  vi.useFakeTimers();
+  try {
+    const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
+    Object.defineProperty(panel, "isConnected", { value: true });
+    const unsubscribe = vi.fn();
+    const subscribeMessage = vi.fn().mockRejectedValueOnce({code}).mockResolvedValueOnce(unsubscribe);
+    const list = vi.fn(async () => ({ jobs: [], count: 0, more: false }));
+    panel.hass = {
+      connection: { subscribeMessage },
+      callWS: ({type}: { type: string }) => type === "get_panels" ? registered : list(),
+    };
+    (panel.bindConnection as () => void)();
+    await vi.advanceTimersByTimeAsync(1500);
+    if (code === "unauthorized") {
+      expect(subscribeMessage).toHaveBeenCalledOnce();
+      expect(list).not.toHaveBeenCalled();
+      expect(panel.error).toContain("administrator");
+    } else {
+      expect(subscribeMessage).toHaveBeenCalledTimes(2);
+      expect(list).toHaveBeenCalledOnce();
+      expect(panel.error).toBeUndefined();
+    }
+    expect(vi.getTimerCount()).toBe(0);
+    (panel.detachConnection as () => void)();
+  } finally {
+    vi.useRealTimers();
+  }
+});
