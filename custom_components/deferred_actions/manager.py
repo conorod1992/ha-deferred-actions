@@ -146,7 +146,7 @@ class DeferredActionsManager:
 
     @property
     def available(self) -> bool:
-        return not self._unloaded
+        return self._loaded and not self._unloaded
 
     async def async_initialize(self) -> None:
         """Load storage only. Setup may still fail and HA may still be starting."""

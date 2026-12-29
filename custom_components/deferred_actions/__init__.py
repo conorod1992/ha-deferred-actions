@@ -50,6 +50,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: DeferredActionsConfigEnt
     entry.runtime_data = runtime
     unsubscribers = []
     cleanup_running = False
+    platforms_started = False
+    services_started = False
 
     async def _async_periodic_cleanup(_now) -> None:
         nonlocal cleanup_running
@@ -64,6 +66,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DeferredActionsConfigEnt
     try:
         await manager.async_initialize()
         unsubscribers.append(hass.async_add_shutdown_job(HassJob(manager.async_shutdown)))
+        services_started = True
         await async_register_services(hass)
         async_register_websocket_commands(hass)
         unsubscribers.append(
@@ -99,13 +102,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: DeferredActionsConfigEnt
             )
             runtime.panel_registered = True
 
+        platforms_started = True
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         unsubscribers.append(async_at_started(hass, manager.async_activate))
     except BaseException:
-        try:
-            await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-        except Exception:
-            _LOGGER.exception("Error unloading Deferred Actions platforms after setup failure")
+        if platforms_started:
+            try:
+                await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+            except Exception:
+                _LOGGER.exception("Error unloading Deferred Actions platforms after setup failure")
         for unsubscribe in reversed(unsubscribers):
             try:
                 unsubscribe()
@@ -116,10 +121,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: DeferredActionsConfigEnt
                 frontend.async_remove_panel(hass, PANEL_URL)
             except Exception:
                 _LOGGER.exception("Error removing Deferred Actions panel after setup failure")
-        try:
-            await async_unregister_services(hass)
-        except Exception:
-            _LOGGER.exception("Error unregistering Deferred Actions services after setup failure")
+        if services_started:
+            try:
+                await async_unregister_services(hass)
+            except Exception:
+                _LOGGER.exception(
+                    "Error unregistering Deferred Actions services after setup failure"
+                )
         try:
             await manager.async_unload(flush=False)
         except Exception:

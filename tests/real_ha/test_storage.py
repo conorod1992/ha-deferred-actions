@@ -181,3 +181,25 @@ async def test_create_and_update_with_mixed_case_and_csv(hass, entry, recorded):
     result = await manager.async_execute_now(job["id"])
     assert result["status"] == "completed", result["last_error"]
     assert recorded[0].data["entity_id"] == ["switch.probe", "switch.second"]
+
+
+async def test_failed_entry_load_has_no_live_resources_to_dispose(hass, entry, recorded, caplog):
+    """Retry a full HA entry setup without removing unregistered services or platforms."""
+    manager = entry.runtime_data.manager
+    job = await manager.async_create(
+        name="Original", sequence=[{"action": "probe.record"}], delay={"hours": 1}
+    )
+    path = Path(manager._storage._store.path)
+    before = await hass.async_add_executor_job(path.read_bytes)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    caplog.clear()
+    with patch(
+        "custom_components.deferred_actions.storage._read_queue", side_effect=PermissionError
+    ):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert "Error unloading entry" not in caplog.text
+    assert "Unable to remove unknown service" not in caplog.text
+    assert await hass.async_add_executor_job(path.read_bytes) == before
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    assert entry.runtime_data.manager.async_get(job_id=job["id"])["name"] == "Original"
+    assert not recorded
