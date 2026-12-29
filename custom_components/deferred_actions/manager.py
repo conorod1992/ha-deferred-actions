@@ -13,14 +13,12 @@ from typing import Any
 from uuid import uuid4
 
 from homeassistant.auth.models import User
-from homeassistant.const import EVENT_STATE_CHANGED, STATE_UNAVAILABLE
 from homeassistant.core import Context, CoreState, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_point_in_utc_time,
-    async_track_state_change_event,
 )
 from homeassistant.util import dt as dt_util
 
@@ -91,7 +89,7 @@ from .models import (
 )
 from .run_for import confirmed_off
 from .storage import DeferredActionsStorage
-from .targets import inspect_targets
+from .targets import async_watch_targets, inspect_targets
 from .tasks import async_wait_for_task
 
 _LOGGER = logging.getLogger(__name__)
@@ -543,14 +541,11 @@ class DeferredActionsManager:
         except (ValueError, KeyError, TypeError):
             # Invalid legacy input will be reported by the normal executor.
             return False
-        if not targets.warning:
+        if not targets.warning and not targets.missing_services:
             return False
 
         @callback
-        def state_changed(event):
-            state = event.data.get("new_state")
-            if state is None or state.state == STATE_UNAVAILABLE:
-                return
+        def recheck() -> None:
             wait = self._readiness.get(job.id)
             if wait and not wait.recheck:
                 wait.recheck = True
@@ -559,11 +554,7 @@ class DeferredActionsManager:
 
         if existing:
             existing.unsubscribe()
-        unsubscribe = (
-            self.hass.bus.async_listen(EVENT_STATE_CHANGED, state_changed)
-            if targets.unresolved
-            else async_track_state_change_event(self.hass, list(targets.missing), state_changed)
-        )
+        unsubscribe = async_watch_targets(self.hass, targets, recheck)
         self._readiness[job.id] = _ReadinessWait(deadline, unsubscribe)
         if not existing:
             self._snapshot_id = uuid4().hex

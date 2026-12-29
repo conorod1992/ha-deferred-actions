@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from homeassistant.const import STATE_UNAVAILABLE, Platform
-from homeassistant.core import HomeAssistant, ServiceCall, valid_entity_id
+from homeassistant.const import EVENT_SERVICE_REGISTERED, STATE_UNAVAILABLE, Platform
+from homeassistant.core import HomeAssistant, ServiceCall, callback, valid_entity_id
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.area_registry import EVENT_AREA_REGISTRY_UPDATED
+from homeassistant.helpers.device_registry import EVENT_DEVICE_REGISTRY_UPDATED
 from homeassistant.helpers.entity_component import DATA_INSTANCES
+from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.floor_registry import EVENT_FLOOR_REGISTRY_UPDATED
+from homeassistant.helpers.label_registry import EVENT_LABEL_REGISTRY_UPDATED
 from homeassistant.helpers.template import is_template_string
+
+from .models import literal_entities
 
 try:
     from homeassistant.helpers.target import (
@@ -118,6 +126,8 @@ class TargetStatus:
     ready: set[str] = field(default_factory=set)
     missing: set[str] = field(default_factory=set)
     unresolved: bool = False
+    registry_bound: bool = False
+    missing_services: set[tuple[str, str]] = field(default_factory=set)
 
     @property
     def warning(self) -> str | None:
@@ -156,10 +166,18 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
             continue
         if target.get("entity_id") in ("all", "none"):
             continue
+        domain, _, service = action.lower().partition(".")
+        if service and not hass.services.has_service(domain, service):
+            status.missing_services.add((domain, service))
         selected = _select(hass, action, target)
         if selected is None:
             status.unresolved = True
             continue
+        # A registry ID can follow a rename while a literal ID cannot.
+        if set(target) != {"entity_id"} or not selected.referenced.issubset(
+            literal_entities(target["entity_id"])
+        ):
+            status.registry_bound = True
         entities = _entities(action, selected)
         # Integrations can address a device directly without providing a
         # corresponding entity. Only rely on HA's registry for those targets.
@@ -177,3 +195,47 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
             else:
                 status.ready.add(entity)
     return status
+
+
+@callback
+def async_watch_targets(
+    hass: HomeAssistant, targets: TargetStatus, recheck: Callable[[], None]
+) -> Callable[[], None]:
+    """Wake a bounded startup wait on relevant state, membership or service changes."""
+    listeners: list[Callable[[], None]] = []
+
+    @callback
+    def state_changed(event):
+        state = event.data.get("new_state")
+        if state is not None and state.state != STATE_UNAVAILABLE:
+            recheck()
+
+    @callback
+    def registry_changed(_event):
+        recheck()
+
+    @callback
+    def registered(event):
+        if (event.data.get("domain"), event.data.get("service")) in targets.missing_services:
+            recheck()
+
+    if targets.missing:
+        listeners.append(async_track_state_change_event(hass, list(targets.missing), state_changed))
+    if targets.unresolved or targets.registry_bound:
+        for event_type in (
+            er.EVENT_ENTITY_REGISTRY_UPDATED,
+            EVENT_DEVICE_REGISTRY_UPDATED,
+            EVENT_AREA_REGISTRY_UPDATED,
+            EVENT_FLOOR_REGISTRY_UPDATED,
+            EVENT_LABEL_REGISTRY_UPDATED,
+        ):
+            listeners.append(hass.bus.async_listen(event_type, registry_changed))
+    if targets.missing_services:
+        listeners.append(hass.bus.async_listen(EVENT_SERVICE_REGISTERED, registered))
+
+    @callback
+    def unsubscribe():
+        for remove in listeners:
+            remove()
+
+    return unsubscribe

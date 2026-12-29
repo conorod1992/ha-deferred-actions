@@ -5,7 +5,9 @@ from datetime import timedelta
 
 import pytest
 from homeassistant.core import callback
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
 from custom_components.deferred_actions.const import DOMAIN
 from custom_components.deferred_actions.models import utc_now
@@ -262,3 +264,98 @@ async def test_edit_during_startup_wait_rechecks_the_current_revision(hass, entr
     assert len(recorded) == 1
     assert target in recorded[0].data["entity_id"]
     assert not manager._readiness
+
+
+@pytest.mark.parametrize("target_kind", ["area", "registry_id", "late_service"])
+async def test_wait_wakes_for_registry_or_service_without_an_old_entity_state_change(
+    hass, entry, recorded, target_kind
+):
+    manager = entry.runtime_data.manager
+    registry = er.async_get(hass)
+    area = ar.async_get(hass).async_create("Workshop")
+    entity = registry.async_get_or_create("switch", "probe", "tool", suggested_object_id="tool")
+    hass.states.async_set("switch.tool", "on")
+    targets = {
+        "area": {"area_id": area.id},
+        "registry_id": {"entity_id": entity.id},
+        "late_service": {"entity_id": "switch.tool"},
+    }
+
+    async def turn_off(call):
+        recorded.append(call)
+
+    if target_kind == "registry_id":
+        hass.states.async_set("switch.tool", "unavailable")
+    if target_kind != "late_service":
+        hass.services.async_register("switch", "turn_off", turn_off)
+    await hass.async_block_till_done()
+    job = await manager.async_create(
+        name="Workshop timer",
+        sequence=[{"action": "switch.turn_off", "target": targets[target_kind]}],
+        delay={"minutes": 5},
+        overdue_policy="execute",
+    )
+    pending = manager.jobs[job["id"]]
+    pending.execute_at = utc_now() - timedelta(seconds=5)
+    manager._startup_pending[pending.id] = pending.revision
+    completed = asyncio.Event()
+    manager.async_subscribe(lambda ev: completed.set() if ev["event"] == "job_completed" else None)
+    await manager._async_due_callback(utc_now())
+    assert pending.id in manager._readiness
+    assert pending.status == "pending" and not recorded
+    if target_kind == "area":
+        registry.async_update_entity(entity.entity_id, area_id=area.id)
+    elif target_kind == "registry_id":
+        registry.async_update_entity(entity.entity_id, new_entity_id="switch.ready")
+        hass.states.async_set("switch.ready", "on")
+    else:
+        hass.services.async_register("switch", "turn_off", turn_off)
+    async with asyncio.timeout(3):
+        await completed.wait()
+    assert pending.status == "completed" and len(recorded) == 1
+    assert not manager._readiness
+
+
+@pytest.mark.parametrize("release", ["cancel", "timeout", "unload"])
+async def test_readiness_watchers_are_removed_on_every_exit(hass, entry, recorded, release):
+    from homeassistant.const import EVENT_SERVICE_REGISTERED
+
+    manager = entry.runtime_data.manager
+    job = await manager.async_create(
+        name="Wait for registry",
+        sequence=[{"action": "switch.turn_off", "target": {"area_id": "not_yet_loaded"}}],
+        delay={"minutes": 10},
+        overdue_policy="execute",
+    )
+    pending = manager.jobs[job["id"]]
+    pending.execute_at = utc_now() - timedelta(seconds=5)
+    manager._startup_pending[pending.id] = pending.revision
+
+    def listener_counts():
+        counts = hass.bus.async_listeners()
+        return [
+            counts.get(key, 0)
+            for key in (
+                er.EVENT_ENTITY_REGISTRY_UPDATED,
+                ar.EVENT_AREA_REGISTRY_UPDATED,
+                dr.EVENT_DEVICE_REGISTRY_UPDATED,
+                EVENT_SERVICE_REGISTERED,
+            )
+        ]
+
+    before = listener_counts()
+    await manager._async_due_callback(utc_now())
+    assert listener_counts() == [n + 1 for n in before]
+    for _ in range(3):
+        manager._readiness[pending.id].recheck = True
+        await manager._async_due_callback(utc_now())
+        assert listener_counts() == [n + 1 for n in before]
+    if release == "cancel":
+        await manager.async_cancel(pending.id)
+    elif release == "timeout":
+        await manager._async_due_callback(utc_now() + timedelta(seconds=65))
+        assert pending.status == "failed"
+    else:
+        assert await manager.async_unload()
+    assert listener_counts() == before and not manager._readiness
+    assert not recorded
