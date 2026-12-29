@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import math
 import os
 from collections import Counter
-from contextlib import suppress
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -20,6 +18,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import STORAGE_KEY, STORAGE_MINOR_VERSION, STORAGE_VERSION
 from .models import DeferredActionsError, DeferredJob, StorageError, validate_json
+from .tasks import async_wait_for_task
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -183,14 +182,10 @@ class DeferredActionsStorage:
             self._store.async_save(snapshot), "Write deferred queue"
         )
         try:
-            await asyncio.shield(write)
+            await async_wait_for_task(write)
             verified = await self._hass.async_add_executor_job(
                 _verify_queue, Path(self._store.path), snapshot
             )
-        except asyncio.CancelledError:
-            with suppress(Exception):
-                await write
-            raise
         except Exception as err:
             raise StorageError("Could not save the Deferred Actions queue") from err
         if not verified:

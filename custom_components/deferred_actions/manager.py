@@ -92,6 +92,7 @@ from .models import (
 from .run_for import confirmed_off
 from .storage import DeferredActionsStorage
 from .targets import inspect_targets
+from .tasks import async_wait_for_task
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -693,7 +694,7 @@ class DeferredActionsManager:
                 raise
             self._execution_tasks.add(task)
             task.add_done_callback(self._execution_tasks.discard)
-        return await task
+        return await async_wait_for_task(task, interrupt=True)
 
     async def _async_finish_execution(
         self, job: DeferredJob, revision: int, *, manual: bool, live: bool
@@ -785,11 +786,7 @@ class DeferredActionsManager:
             self._finalize(job, revision, status, last_error, terminal_reason, event),
             f"Finalize deferred action {job.id}",
         )
-        try:
-            result = await asyncio.shield(final)
-        except asyncio.CancelledError:
-            await final
-            raise
+        result = await async_wait_for_task(final)
         if interrupted:
             raise asyncio.CancelledError
         return result
@@ -1721,7 +1718,7 @@ class DeferredActionsManager:
             job.revision += 1
             await self._durable_save_with_rollback_locked({job.id: snapshot})
             task = self._start_locked(job, manual=True)
-        return await task
+        return await async_wait_for_task(task, interrupt=True)
 
     async def async_delete(self, job_id: str | JobSelector) -> dict[str, Any]:
         async with self._lock:

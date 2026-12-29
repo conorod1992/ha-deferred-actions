@@ -6,7 +6,7 @@ import pytest
 from homeassistant.core import callback
 
 from custom_components.deferred_actions.const import DOMAIN
-from custom_components.deferred_actions.models import ConflictError
+from custom_components.deferred_actions.models import ConflictError, utc_now
 from custom_components.deferred_actions.storage import DeferredActionsStorage
 
 
@@ -88,4 +88,73 @@ async def test_running_key_is_protected_until_stop(hass, entry, recorded):
         **create, job_key="occupied", conflict_mode="reject_same_key"
     )
     assert manager.async_get(job_key="occupied")["id"] == replacement["id"]
+    assert not recorded
+
+
+async def test_repeated_cancellation_cannot_interrupt_a_finalizer_waiting_for_the_lock(
+    hass, entry, recorded, monkeypatch
+):
+    """Caller stop, timeout and reload can all request cancellation."""
+    manager = entry.runtime_data.manager
+    job_id, caller, events = await start_delay(hass, manager)
+    entered = asyncio.Event()
+    finalize = manager._finalize
+
+    async def observe(*args, **kwargs):
+        entered.set()
+        return await finalize(*args, **kwargs)
+
+    monkeypatch.setattr(manager, "_finalize", observe)
+    async with manager._lock:
+        caller.cancel()
+        async with asyncio.timeout(3):
+            await entered.wait()
+        for _ in range(3):
+            caller.cancel()
+            await asyncio.sleep(0)
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    await hass.async_block_till_done()
+    assert manager.jobs[job_id].status == "failed"
+    jobs, invalid = await DeferredActionsStorage(hass).async_load()
+    assert not invalid and jobs[job_id].status == "failed"
+    assert events.count("job_failed") == 1 and "job_completed" not in events
+    assert not recorded and not manager._running
+    await manager.async_delete(job_id)
+
+
+async def test_repeated_cancellation_does_not_abandon_an_inflight_store_write(
+    hass, entry, recorded, monkeypatch
+):
+    manager = entry.runtime_data.manager
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    finished = asyncio.Event()
+    store = manager._storage._store
+    real_save = store.async_save
+
+    async def save(data):
+        entered.set()
+        await release.wait()
+        await real_save(data)
+        finished.set()
+
+    monkeypatch.setattr(store, "async_save", save)
+    create = asyncio.create_task(
+        manager.async_create(
+            name="Cancelled create", delay={"hours": 1}, sequence=[{"action": "probe.record"}]
+        )
+    )
+    async with asyncio.timeout(3):
+        await entered.wait()
+    for _ in range(3):
+        create.cancel()
+        await asyncio.sleep(0)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await create
+    assert finished.is_set()
+    assert not manager.jobs
+    await manager._async_retry_storage(utc_now())
+    assert await DeferredActionsStorage(hass).async_load() == ({}, [])
     assert not recorded
