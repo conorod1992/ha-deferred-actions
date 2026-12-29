@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from custom_components.deferred_actions.runtime_manager import DeferredActionsManager
+from custom_components.deferred_actions.manager import DeferredActionsManager
 from custom_components.deferred_actions.services import async_run_for
 
 

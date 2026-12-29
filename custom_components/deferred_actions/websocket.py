@@ -5,8 +5,9 @@ from __future__ import annotations
 import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .const import DOMAIN
+from .const import DOMAIN, SIGNAL_PANEL
 from .models import AmbiguousJobError, DeferredActionsError, ManagerUnavailableError
 from .services import async_dispatch
 
@@ -76,7 +77,7 @@ def _make_handler(operation: str):
 def websocket_subscribe(hass: HomeAssistant, connection, msg):
     """Subscribe an authenticated administrator to queue changes."""
     try:
-        manager = _manager(hass)
+        _manager(hass)
     except DeferredActionsError as err:
         connection.send_error(msg["id"], err.code, str(err))
         return
@@ -87,7 +88,7 @@ def websocket_subscribe(hass: HomeAssistant, connection, msg):
         if connection.user and connection.user.is_active and connection.user.is_admin:
             connection.send_message(websocket_api.event_message(msg["id"], event))
 
-    connection.subscriptions[msg["id"]] = manager.async_subscribe(push)
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_PANEL, push)
 
 
 def async_register_websocket_commands(hass: HomeAssistant) -> None:

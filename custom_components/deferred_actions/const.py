@@ -80,6 +80,7 @@ MUTABLE_STATUSES: Final = {"pending", "paused"}
 EXECUTABLE_STATUSES: Final = {"pending", "paused", "failed", "missed"}
 
 SIGNAL_UPDATE: Final = f"{DOMAIN}_updated"
+SIGNAL_PANEL: Final = f"{DOMAIN}_panel"
 PANEL_URL: Final = "deferred-actions"
 PANEL_COMPONENT: Final = "deferred-actions-panel"
 PANEL_JS_URL: Final = "/deferred_actions_frontend/deferred-actions-panel.js"

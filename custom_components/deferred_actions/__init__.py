@@ -12,6 +12,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HassJob, HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.start import async_at_started
 from homeassistant.loader import async_get_integration
@@ -25,8 +26,9 @@ from .const import (
     PANEL_JS_URL,
     PANEL_URL,
     PLATFORMS,
+    SIGNAL_PANEL,
 )
-from .runtime_manager import DeferredActionsManager
+from .manager import DeferredActionsManager
 from .services import async_register_services, async_unregister_services
 from .websocket import async_register_websocket_commands
 
@@ -135,6 +137,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: DeferredActionsConfigEnt
         raise
     for unsubscribe in unsubscribers:
         entry.async_on_unload(unsubscribe)
+    # A config entry reload can leave the authenticated transport connected.
+    async_dispatcher_send(hass, SIGNAL_PANEL, {"event": "queue_reloaded"})
     return True
 
 

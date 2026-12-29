@@ -260,6 +260,11 @@ export class DeferredActionsPanel extends LitElement {
   }
 
   private handlePush(event: PushEvent): void {
+    if (event.event === "queue_reloaded") {
+      this.bufferedPush = [];
+      void this.refresh();
+      return;
+    }
     if (this.refreshing) {
       this.bufferedPush.push(event);
       return;

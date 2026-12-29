@@ -79,3 +79,33 @@ async def test_consistent_snapshot_paging_and_disconnected_listener(
     await manager.async_cancel(first["jobs"][0]["id"])
     assert (await page(3, 0))["result"]["snapshot_id"] != first["snapshot_id"]
     assert not (await page(4, -1))["success"]
+
+
+async def test_connected_admin_sees_new_manager_after_entry_reload(
+    hass, entry, recorded, hass_ws_client
+):
+    """The browser may stay connected across a reload or an options change."""
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/subscribe"})
+    assert (await client.receive_json())["success"]
+    original = entry.runtime_data.manager
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert not original.available
+    assert (await client.receive_json())["event"] == {"event": "queue_reloaded"}
+    await hass.services.async_call(
+        DOMAIN,
+        "create",
+        {"name": "Fresh", "sequence": {"action": "probe.record"}, "delay": "00:20:00"},
+        blocking=True,
+    )
+    created = (await client.receive_json())["event"]
+    assert created["event"] == "job_created"
+    assert created["job"]["name"] == "Fresh"
+    assert (await client.receive_json())["event"]["event"] == "queue_summary"
+    await client.send_json({"id": 2, "type": "unsubscribe_events", "subscription": 1})
+    assert (await client.receive_json())["success"]
+    await entry.runtime_data.manager.async_cancel(created["job"]["id"])
+    await client.send_json({"id": 3, "type": f"{DOMAIN}/list"})
+    assert (await client.receive_json())["id"] == 3
+    await client.close()

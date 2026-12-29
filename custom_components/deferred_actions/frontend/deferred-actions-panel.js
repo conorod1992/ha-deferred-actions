@@ -2664,6 +2664,10 @@ let I = class extends Re {
     }
   }
   handlePush(t) {
+    if (t.event === "queue_reloaded") {
+      this.bufferedPush = [], this.refresh();
+      return;
+    }
     if (this.refreshing) {
       this.bufferedPush.push(t);
       return;

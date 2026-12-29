@@ -58,6 +58,7 @@ from .const import (
     OVERDUE_POLICIES,
     SAFE_ACTIONS,
     SAFE_DATA_KEYS,
+    SIGNAL_PANEL,
     SIGNAL_UPDATE,
 )
 from .executor import (
@@ -299,16 +300,28 @@ class DeferredActionsManager:
         if job:
             payload["job"] = self._public(job)
         self._push(payload)
-        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+        try:
+            async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+        except Exception:
+            _LOGGER.exception("Deferred Actions dispatcher failed handling %s", event)
         if job and event.startswith("job_"):
-            self.hass.bus.async_fire(
-                EVENT_PREFIX + event.removeprefix("job_"), self._event_data(job)
-            )
+            try:
+                self.hass.bus.async_fire(
+                    EVENT_PREFIX + event.removeprefix("job_"), self._event_data(job)
+                )
+            except Exception:
+                _LOGGER.exception("Deferred Actions event bus failed handling %s", event)
         summary_event = {"event": "queue_summary", "summary": self.summary()}
         self._push(summary_event)
 
     @callback
     def _push(self, payload: dict[str, Any]) -> None:
+        # Panel subscriptions live as long as their WebSocket, including
+        # integration reloads. A failed observer cannot roll back a commit.
+        try:
+            async_dispatcher_send(self.hass, SIGNAL_PANEL, payload)
+        except Exception:
+            _LOGGER.exception("Deferred Actions panel update failed")
         for listener in tuple(self._listeners):
             try:
                 listener(payload)

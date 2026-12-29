@@ -21,12 +21,12 @@ describe("panel synchronization", () => {
     expect(panel.summary).toBe(summary);
   });
 
-  it("refreshes the queue when history is cleaned", () => {
+  it.each(["history_cleaned", "queue_reloaded"])("refreshes the queue after %s", (event) => {
     const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
     const refresh = vi.fn().mockResolvedValue(undefined);
     panel.refresh = refresh;
 
-    (panel.handlePush as (event: PushEvent) => void)({ event: "history_cleaned" });
+    (panel.handlePush as (event: PushEvent) => void)({ event });
 
     expect(refresh).toHaveBeenCalledOnce();
   });
