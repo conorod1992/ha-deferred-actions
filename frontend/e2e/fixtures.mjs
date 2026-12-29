@@ -172,22 +172,45 @@ export const test = base.extend({
       if (event.type() === "error") log.push(event.text());
     });
     const panel = page.locator("deferred-actions-panel");
-    const launchTransition = browserName === "webkit" && server.current.version.startsWith("2025.12.");
+    const launchTransition = server.current.version.startsWith("2025.12.");
     await page.addInitScript(({ oldHA, launchTransition }) => {
+      // HA 2025.12 sometimes asks twice to remove the same splash screen.
+      // Observe both calls without changing their arguments or results.
+      // Only the first transition's ready promise can be superseded.
+      let superseded;
+      if (launchTransition && document.startViewTransition) {
+        const original = document.startViewTransition;
+        let first;
+        document.startViewTransition = function (...args) {
+          const screen = document.getElementById("ha-launch-screen");
+          const transition = original.apply(this, args);
+          if (screen && new Error().stack?.includes(location.origin + "/frontend_latest/app.")) {
+            if (first?.screen === screen) {
+              superseded = first.transition.ready;
+              document.startViewTransition = original;
+              first = undefined;
+            } else {
+              first = { screen, transition };
+            }
+          }
+          return transition;
+        };
+      }
       window.addEventListener("unhandledrejection", (event) => {
         console.error("Unhandled rejection", event.reason?.code, event.reason?.message);
-        // HA 2025.12 calls startViewTransition twice when removing
-        // ha-launch-screen. WebKit can reject the first ready promise.
-        // Check the direct native caller and retain the console attachment.
         if (
-          launchTransition &&
+          superseded &&
+          event.promise === superseded &&
           event.reason?.name === "AbortError" &&
-          event.reason.message === "Old view transition aborted by new view transition." &&
-          event.reason.stack?.startsWith(
-            `startViewTransition@[native code]\n@${location.origin}/frontend_latest/app.`,
-          )
+          [
+            "Old view transition aborted by new view transition.",
+            "Transition was skipped. New ViewTransition started",
+          ].includes(event.reason.message)
         ) {
+          // HA's crash reporter would try to load the injected WebKit
+          // stack frame via web-inspector://. Keep this one in the test log.
           event.preventDefault();
+          event.stopImmediatePropagation();
         }
         if (
           oldHA &&
