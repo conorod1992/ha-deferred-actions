@@ -6,6 +6,7 @@ from copy import deepcopy
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.template import is_template_string
 
 from .const import INVERSE_ACTIONS
 from .models import InvalidActionError, normalize_entity_ids, paired_end_targets
@@ -28,6 +29,10 @@ def _freeze(hass: HomeAssistant, sequence: list[dict]) -> list[dict]:
         action = _action(step)
         if not isinstance(action, str):
             continue
+        if not is_template_string(action):
+            # Match HA's service-name normalization before pair detection.
+            action = action.lower()
+            step["action" if "action" in step else "service"] = action
         target = step.get("target")
         data = step.get("data")
         if action in _PAIRED:
@@ -70,8 +75,7 @@ def _freeze(hass: HomeAssistant, sequence: list[dict]) -> list[dict]:
                     not isinstance(item, str)
                     or not item.strip()
                     or item.strip().lower() in ("all", "none")
-                    or "{{" in item
-                    or "{%" in item
+                    or is_template_string(item)
                     for item in items
                 )
             ):
@@ -96,7 +100,15 @@ def build_sequences(hass: HomeAssistant, data: dict[str, Any]) -> tuple[list[dic
     target = data.get("target", flat)
     start, end = data.get("start_sequence"), data.get("end_sequence")
     shorthand = start is None and end is None
+    if start is not None and end is not None and target:
+        raise InvalidActionError("Put targets in each explicit run_for sequence")
+    if (start is not None and data.get("start_action")) or (
+        end is not None and data.get("end_action")
+    ):
+        raise InvalidActionError("Provide either an action or a sequence for each half of run_for")
     start_action = data.get("start_action")
+    if start_action and not is_template_string(start_action):
+        start_action = start_action.lower()
     end_action = data.get("end_action") or INVERSE_ACTIONS.get(start_action)
     if start is None:
         if not start_action or not target:
@@ -105,9 +117,8 @@ def build_sequences(hass: HomeAssistant, data: dict[str, Any]) -> tuple[list[dic
     if end is None:
         if not end_action or not target:
             raise InvalidActionError("Provide end_sequence or a target and a matching end action")
-        domain, _, service = end_action.partition(".")
-        if not service or not hass.services.has_service(domain, service):
-            raise InvalidActionError(f"The run_for end action {end_action} is unavailable")
+        if is_template_string(end_action):
+            raise InvalidActionError("A shorthand end action must be a literal service")
         end = [{"action": end_action, "target": target}]
     if not start or not end:
         raise InvalidActionError("Both run_for sequences must be non-empty")
@@ -123,7 +134,25 @@ def build_sequences(hass: HomeAssistant, data: dict[str, Any]) -> tuple[list[dic
         and end_steps[0].get("enabled", True) is not True
     ):
         raise InvalidActionError("The paired end action must be enabled")
+    validate_end_services(hass, end_steps)
     return start_steps, end_steps
+
+
+def validate_end_services(hass: HomeAssistant, end: list[dict]) -> None:
+    """Catch unavailable direct services before a paired start can have effects."""
+    if all(step.get("enabled", True) is False for step in end):
+        raise InvalidActionError("At least one run_for end step must be enabled")
+    for step in end:
+        action = _action(step)
+        if (
+            step.get("enabled", True) is not True
+            or not isinstance(action, str)
+            or is_template_string(action)
+        ):
+            continue
+        domain, _, service = action.partition(".")
+        if not service or not hass.services.has_service(domain, service):
+            raise InvalidActionError(f"The run_for end action {action} is unavailable")
 
 
 def recovery_sequence(

@@ -17,7 +17,13 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from .access import async_authorize, attribution
 from .const import DOMAIN
 from .models import DeferredActionsError, InvalidActionError, JobSelector
-from .run_for import TARGET_KEYS, build_sequences, confirmed_off, recovery_sequence
+from .run_for import (
+    TARGET_KEYS,
+    build_sequences,
+    confirmed_off,
+    recovery_sequence,
+    validate_end_services,
+)
 from .targets import inspect_targets
 
 _LOGGER = logging.getLogger(__name__)
@@ -352,6 +358,21 @@ async def async_run_for(
             await async_compile_sequence(manager.hass, recovery) if recovery else None
         )
         await manager.async_record_start(prepared, recovery, incomplete=incomplete)
+        # Compilation and journaling can yield to other automations. If the
+        # recorded rollback would now affect a previously-on device, abort
+        # without sending either half of the operation.
+        try:
+            validate_end_services(manager.hass, end_sequence)
+            if recovery_sequence(manager.hass, start_sequence, end_sequence) != (
+                recovery,
+                incomplete,
+            ):
+                raise InvalidActionError(
+                    "Target state changed while preparing run_for. Check the target and retry"
+                )
+        except BaseException:
+            await manager.async_fail_start(prepared, compensated=True)
+            raise
         try:
             start_script = Script(
                 manager.hass, start_runtime, "Deferred Actions run-for start", DOMAIN

@@ -42,7 +42,7 @@ run_for:
   description: Run a start action immediately and schedule an end action.
   target: {}
   fields:
-    name: {required: true, selector: {text: {}}}
+    name: {selector: {text: {}}}
     description: {selector: {text: {multiline: true}}}
     duration: {required: true, selector: {duration: {enable_day: true}}}
     start_action: {selector: {text: {}}}

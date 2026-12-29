@@ -13,6 +13,7 @@ from custom_components.deferred_actions.services import async_run_for
 @pytest.fixture
 async def manager(hass, mock_storage):
     hass.states.async_set("light.probe", "off")
+    hass.services.async_register("light", "turn_off", AsyncMock())
     item = DeferredActionsManager(hass, {})
     await item.async_initialize()
     item.async_activate(hass)

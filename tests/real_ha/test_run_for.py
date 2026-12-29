@@ -327,3 +327,49 @@ async def test_paired_actions_reject_hidden_selectors(hass, entry, switches, dat
     with pytest.raises(ServiceValidationError):
         await run(hass, data)
     assert not switches and not entry.runtime_data.manager.jobs
+
+
+@pytest.mark.parametrize("change", ["different_state", "lost_end_service"])
+async def test_recheck_before_dispatch_after_journal(hass, entry, switches, monkeypatch, change):
+    """Do not start or compensate using permissions from a stale state sample."""
+    manager = entry.runtime_data.manager
+    save = manager._storage.async_save
+
+    async def change_while_saving(jobs):
+        await save(jobs)
+        if manager._start_intents:
+            if change == "different_state":
+                hass.states.async_set("switch.heater", "on")
+            else:
+                hass.services.async_remove("switch", "turn_off")
+
+    monkeypatch.setattr(manager._storage, "async_save", change_while_saving)
+    data = pair()
+    data["start_sequence"].pop()
+    with pytest.raises(ServiceValidationError):
+        await run(hass, data)
+    assert not switches and not manager.jobs
+    assert not manager._create_reservations and not manager._start_intents
+    assert await DeferredActionsStorage(hass).async_load() == ({}, [])
+    assert hass.states.is_state("switch.heater", "on" if change == "different_state" else "off")
+
+
+@pytest.mark.parametrize("end", ["unregistered", "disabled", "mixed_selectors"])
+async def test_reject_unusable_or_ambiguous_explicit_end_before_start(hass, entry, switches, end):
+    data = pair()
+    data["start_sequence"].pop()
+    if end == "unregistered":
+        data["end_sequence"][0]["action"] = "switch.turn_of"
+    elif end == "disabled":
+        data["end_sequence"] = [
+            {
+                "action": "switch.turn_off",
+                "target": {"entity_id": "switch.heater"},
+                "enabled": False,
+            }
+        ] * 2
+    else:
+        data["target"] = {"entity_id": "switch.other"}
+    with pytest.raises(ServiceValidationError):
+        await run(hass, data)
+    assert not switches and not entry.runtime_data.manager.jobs
