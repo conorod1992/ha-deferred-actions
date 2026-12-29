@@ -99,7 +99,7 @@ For normal use, you do **not** need to write YAML.
 6. Choose its target entity, device or area.
 7. Save it.
 
-The new action appears in the **Pending** list.
+The **Active** list shows pending and running actions in separate groups.
 
 From there you can:
 

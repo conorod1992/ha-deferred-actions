@@ -1,7 +1,7 @@
 import { test, expect, command } from "./fixtures.mjs";
 
 test("Run now leaves Create available and Stop ends the remaining steps", async ({ panel, page }) => {
-  const name = "Long script";
+  const name = "Long running script";
   const { job } = await command(page, "create", {
     name,
     delay: "02:00:00",
@@ -13,6 +13,12 @@ test("Run now leaves Create available and Stop ends the remaining steps", async 
   await panel.locator(".confirmation button.primary").click();
   const stop = row.getByRole("button", { name: "Stop" });
   await expect(stop).toBeVisible();
+  const running = panel.locator("section.queue-group").filter({ hasText: name });
+  await expect(running.locator("h2")).toContainText("Running");
+  await expect(panel.locator("nav .active")).toContainText("Active");
+  const count = await panel.locator("article.job").count();
+  await expect(panel.locator("nav .active span")).toHaveText(String(count));
+  await panel.locator('input[type="search"]').fill("running");
   await panel.locator(".create-actions button.primary").click();
   await panel.locator("input[name=name]").fill("While running");
   await panel.locator(".action-editor .editor-mode-toggle").click();
@@ -20,6 +26,9 @@ test("Run now leaves Create available and Stop ends the remaining steps", async 
   await panel.locator(".editor-footer button.primary").click();
   await expect(panel.locator(".editor-dialog")).toHaveCount(0);
   await expect(panel.getByText("While running", { exact: true }).first()).toBeVisible();
+  const scheduled = panel.locator("section.queue-group").filter({ hasText: "While running" });
+  await expect(scheduled.locator("h2")).toContainText("Next");
+  await expect(panel.locator("nav .active span")).toHaveText(String(count + 1));
   await stop.click();
   await panel.locator(".confirmation button.primary").click();
   await expect(row).toHaveCount(0);

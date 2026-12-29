@@ -27,7 +27,7 @@ describe("job presentation", () => {
       effective_overdue_policy: "execute_within_grace",
       effective_overdue_grace_minutes: 5,
     } as DeferredJob;
-    expect(effectiveOverdueLabel(job)).toBe("Run only if less than 5 minutes late (inherited)");
+    expect(effectiveOverdueLabel(job)).toBe("Run only if at most 5 minutes late (inherited)");
     job.overdue_policy = "skip";
     job.effective_overdue_policy = "skip";
     expect(effectiveOverdueLabel(job)).toBe("Don’t run (job override)");
@@ -113,4 +113,27 @@ it("orders finished jobs by completion, modification and stable id", () => {
 it("retains warnings and distinguishes Stop from a cancelled timer", () => {
   expect(historyOutcome({status:"cancelled",terminal_reason:"Stopped by request"} as DeferredJob)).toBe("Stopped by request");
   expect(historyOutcome({status:"completed",terminal_reason:"Partial targets"} as DeferredJob)).toBe("Partial targets");
+});
+
+it("separates running jobs and compares actual instants including microseconds", () => {
+  const job = (id: string, execute_at: string, status = "pending") => ({ id, execute_at, status } as DeferredJob);
+  const groups = groupActiveJobs([
+    job("finished starting", "2026-03-16T08:01:00Z", "executing"),
+    job("early run", "2026-03-16T09:00:00Z", "executing"),
+    job("a", "2026-03-16T10:00:00.001200Z"),
+    job("b", "2026-03-16T10:00:00.001100Z"),
+    job("c", "2026-03-16T10:00:00Z"),
+    job("next", "2026-03-16T13:30:00+04:00"),
+  ], new Date("2026-03-16T08:30:00Z"));
+  expect(groups.map(({ label, jobs }) => [label, jobs.map(item => item.id)])).toEqual([
+    ["Running", ["finished starting", "early run"]], ["Next", ["next"]], ["Later today", ["c", "b", "a"]],
+  ]);
+});
+
+it("orders completions inside the same millisecond before breaking ties by id", () => {
+  const jobs = [
+    { id: "a", status: "completed", completed_at: "2026-01-01T10:10:00.100009Z" },
+    { id: "z", status: "completed", completed_at: "2026-01-01T10:10:00.100010Z" },
+  ] as DeferredJob[];
+  expect(jobs.sort(compareJobs).map(item => item.id)).toEqual(["z", "a"]);
 });

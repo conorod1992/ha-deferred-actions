@@ -19,25 +19,27 @@ export const localDate = (iso: string, timeZone?: string): string =>
     ...(timeZone ? { timeZone } : {}),
   }).format(new Date(iso));
 
-const dateKey = (value: Date, timeZone: string): string => {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(value);
+const dateKey = (value: Date, formatter: Intl.DateTimeFormat): string => {
+  const parts = formatter.formatToParts(value);
   const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
   return `${part("year")}-${part("month")}-${part("day")}`;
 };
 
-export type QueueGroup = "Paused" | "Overdue" | "Next" | "Later today" | "Tomorrow" | "Later";
+export type QueueGroup = "Running" | "Paused" | "Overdue" | "Next" | "Later today" | "Tomorrow" | "Later";
 export const groupActiveJobs = (
   jobs: DeferredJob[],
   now = new Date(),
   timeZone = "UTC",
 ): { label: QueueGroup; jobs: DeferredJob[] }[] => {
-  const ordered = [...jobs].sort((a, b) => a.execute_at.localeCompare(b.execute_at));
-  const today = dateKey(now, timeZone);
+  if (!jobs.length) return [];
+  const ordered = [...jobs].sort(compareJobs);
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const today = dateKey(now, formatter);
   const [year, month, day] = today.split("-").map(Number);
   const tomorrow = new Date(Date.UTC(year!, month! - 1, day! + 1)).toISOString().slice(0, 10);
   let usedNext = false;
@@ -45,18 +47,21 @@ export const groupActiveJobs = (
   for (const job of ordered) {
     const time = new Date(job.execute_at);
     let label: QueueGroup;
-    if (job.status === "paused") label = "Paused";
+    if (job.status === "executing") label = "Running";
+    else if (job.status === "paused") label = "Paused";
     else if (time.getTime() < now.getTime()) label = "Overdue";
     else if (!usedNext) {
       label = "Next";
       usedNext = true;
     } else {
-      const key = dateKey(time, timeZone);
+      const key = dateKey(time, formatter);
       label = key === today ? "Later today" : key === tomorrow ? "Tomorrow" : "Later";
     }
-    groups.set(label, [...(groups.get(label) ?? []), job]);
+    const group = groups.get(label);
+    if (group) group.push(job);
+    else groups.set(label, [job]);
   }
-  return (["Paused", "Overdue", "Next", "Later today", "Tomorrow", "Later"] as QueueGroup[]).flatMap(
+  return (["Running", "Paused", "Overdue", "Next", "Later today", "Tomorrow", "Later"] as QueueGroup[]).flatMap(
     (label) => (groups.has(label) ? [{ label, jobs: groups.get(label)! }] : []),
   );
 };
@@ -152,17 +157,25 @@ export const isHistoryStatus = (status: JobStatus): boolean =>
 export const effectiveOverdueLabel = (job: DeferredJob): string => {
   const inherited = job.overdue_policy ? "job override" : "inherited";
   if (job.effective_overdue_policy === "execute_within_grace") {
-    return `Run only if less than ${job.effective_overdue_grace_minutes} minutes late (${inherited})`;
+    return `Run only if at most ${job.effective_overdue_grace_minutes} minutes late (${inherited})`;
   }
   return `${job.effective_overdue_policy === "execute" ? "Run when Home Assistant comes back" : "Don’t run"} (${inherited})`;
 };
 import type { DeferredJob, JobStatus } from "./types";
 
+// HA sends RFC 3339 with optional microseconds. Date.parse stops at milliseconds.
+function compareInstants(a: string, b: string): number {
+  const millis = Date.parse(a) - Date.parse(b);
+  if (millis || a === b) return millis;
+  const micros = (iso: string) => Number((iso.match(/\.\d{3}(\d{1,3})/)?.[1] ?? "").padEnd(3, "0"));
+  return micros(a) - micros(b);
+}
+
 export function compareJobs(a: DeferredJob, b: DeferredJob): number {
   const historyA = isHistoryStatus(a.status);
   const historyB = isHistoryStatus(b.status);
   if (historyA !== historyB) return historyA ? 1 : -1;
-  const time = (job: DeferredJob) => Date.parse(job.completed_at || job.modified_at || job.execute_at);
-  const order = historyA ? time(b) - time(a) : Date.parse(a.execute_at) - Date.parse(b.execute_at);
+  const time = (job: DeferredJob) => job.completed_at || job.modified_at || job.execute_at;
+  const order = historyA ? compareInstants(time(b), time(a)) : compareInstants(a.execute_at, b.execute_at);
   return order || a.id.localeCompare(b.id);
 }

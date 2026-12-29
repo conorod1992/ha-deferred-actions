@@ -27,7 +27,7 @@ import {
 import { isoToLocalInput, localInputToIso } from "./timezone";
 import type { DeferredJob, HomeAssistant, PushEvent, QueueSummary } from "./types";
 
-type Tab = "Pending" | "Paused" | "Failed" | "History" | "All";
+type Tab = "Active" | "Paused" | "Failed" | "History" | "All";
 type EditorMode = "visual" | "yaml";
 type ScheduleMode = "delay" | "absolute";
 type CreationKind = "later" | "run_for";
@@ -45,7 +45,7 @@ export class DeferredActionsPanel extends LitElement {
   @property({ attribute: false }) hass!: HomeAssistant;
   @state() private jobs: DeferredJob[] = [];
   @state() private summary: QueueSummary = { pending: 0, paused: 0, failed: 0 };
-  @state() private tab: Tab = "Pending";
+  @state() private tab: Tab = "Active";
   @state() private selected?: DeferredJob;
   @state() private editor?: { job?: DeferredJob; mode: EditorMode };
   @state() private creationKind: CreationKind = "later";
@@ -330,7 +330,7 @@ export class DeferredActionsPanel extends LitElement {
   private recalculate(): void {
     const pending = this.jobs
       .filter((job) => job.status === "pending")
-      .sort((a, b) => a.execute_at.localeCompare(b.execute_at));
+      .sort(compareJobs);
     this.summary = {
       pending: pending.length,
       paused: this.jobs.filter((job) => job.status === "paused").length,
@@ -345,7 +345,7 @@ export class DeferredActionsPanel extends LitElement {
       .filter(
         (job) =>
           this.tab === "All" ||
-          (this.tab === "Pending" && ["pending", "executing"].includes(job.status)) ||
+          (this.tab === "Active" && ["pending", "executing"].includes(job.status)) ||
           (this.tab === "Paused" && job.status === "paused") ||
           (this.tab === "Failed" && job.status === "failed") ||
           (this.tab === "History" && isHistoryStatus(job.status)),
@@ -1260,7 +1260,7 @@ export class DeferredActionsPanel extends LitElement {
               <option value="">Use the integration default</option>
               <option value="execute">Run it when Home Assistant comes back</option>
               <option value="execute_within_grace">
-                Run it only if it is less than the grace period late
+                Run it within the grace period
               </option>
               <option value="skip">Don’t run it</option>
             </select></label
@@ -1477,7 +1477,7 @@ export class DeferredActionsPanel extends LitElement {
     if (this.overduePolicy === "execute") return "Run when Home Assistant comes back";
     if (this.overduePolicy === "skip") return "Don’t run when Home Assistant comes back";
     return this.overdueGraceMinutes
-      ? `Run only if less than ${this.overdueGraceMinutes} minutes late`
+      ? `Run only if at most ${this.overdueGraceMinutes} minutes late`
       : "Run only within the configured grace period";
   }
 
@@ -1722,6 +1722,7 @@ export class DeferredActionsPanel extends LitElement {
 
   protected render() {
     const visible = this.visibleJobs();
+    const running = this.jobs.filter((job) => job.status === "executing").length;
     const active = visible.filter((job) => ["pending", "paused", "executing"].includes(job.status));
     const inactive = visible.filter((job) => !["pending", "paused", "executing"].includes(job.status));
     const groups = groupActiveJobs(active, new Date(), this.timeZone);
@@ -1745,7 +1746,7 @@ export class DeferredActionsPanel extends LitElement {
           ? this.renderError()
           : nothing}
         <nav aria-label="Filter jobs">
-          ${(["Pending", "Paused", "Failed", "History"] as Tab[]).map(
+          ${(["Active", "Paused", "Failed", "History"] as Tab[]).map(
             (tab) =>
               html`<button
                 aria-pressed=${String(this.tab === tab)}
@@ -1757,8 +1758,8 @@ export class DeferredActionsPanel extends LitElement {
                 ${tab}${tab === "History"
                   ? nothing
                   : html`<span
-                      >${tab === "Pending"
-                        ? this.summary.pending
+                      >${tab === "Active"
+                        ? this.summary.pending + running
                         : tab === "Paused"
                           ? this.summary.paused
                           : this.summary.failed}</span
