@@ -42,8 +42,6 @@ def _freeze(hass: HomeAssistant, sequence: list[dict], *, starting: bool = False
                     ) from err
             if enabled is not None:
                 step["enabled"] = enabled
-                if not enabled:
-                    continue
         # HA also accepts a literal name under the legacy service_template
         # key. Treat it as the same action for selection, pairing and recovery.
         # Leave ambiguous inputs for HA's mutually exclusive field check.
@@ -62,6 +60,8 @@ def _freeze(hass: HomeAssistant, sequence: list[dict], *, starting: bool = False
             # Match HA's service-name normalization before pair detection.
             action = action.lower()
             step["action" if "action" in step else "service"] = action
+        if step.get("enabled") is False:
+            continue
         target = step.get("target")
         data = step.get("data")
         if action in _PAIRED:
@@ -146,6 +146,32 @@ def _freeze(hass: HomeAssistant, sequence: list[dict], *, starting: bool = False
     return steps
 
 
+def _pair_flags(
+    hass: HomeAssistant, steps: list[dict], actions: set[str]
+) -> tuple[set[str], set[str]]:
+    """Find explicit pairs disabled for a device, ignoring stale placeholders."""
+    active: set[str] = set()
+    disabled: set[str] = set()
+    for step in steps:
+        action = _action(step)
+        if not isinstance(action, str) or action not in actions:
+            continue
+        if step.get("enabled") is not False:
+            # Active paired steps already have concrete entity lists.
+            active.update(step["target"]["entity_id"])
+            continue
+        target = step.get("target")
+        if target is None:
+            data = step.get("data")
+            entity = step.get("entity_id") or (
+                data.get("entity_id") if isinstance(data, dict) else None
+            )
+            target = {"entity_id": entity} if entity else None
+        if isinstance(target, dict) and not is_template_string(str(target)):
+            disabled.update(resolve_targets(hass, action, target))
+    return active, disabled - active
+
+
 def build_sequences(hass: HomeAssistant, data: dict[str, Any]) -> tuple[list[dict], list[dict]]:
     """Accept both HA's flattened target arguments and nested service data."""
     flat = {key: data[key] for key in TARGET_KEYS if key in data}
@@ -185,6 +211,11 @@ def build_sequences(hass: HomeAssistant, data: dict[str, Any]) -> tuple[list[dic
             "Use explicit sequences for different targets"
         )
     validate_end_services(hass, end_steps)
+    if any(step.get("enabled") is False for step in (*start_steps, *end_steps)):
+        starts, disabled_starts = _pair_flags(hass, start_steps, set(INVERSE_ACTIONS))
+        ends, disabled_ends = _pair_flags(hass, end_steps, set(INVERSE_ACTIONS.values()))
+        if starts & disabled_ends or ends & disabled_starts:
+            raise InvalidActionError("Both actions of a declared run_for pair must be enabled")
     return start_steps, end_steps
 
 

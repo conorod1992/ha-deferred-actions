@@ -792,3 +792,53 @@ async def test_invalid_start_enable_template_cannot_have_earlier_effects(hass, e
     with pytest.raises(ServiceValidationError, match="enabled"):
         await run(hass, data)
     assert not switches and not entry.runtime_data.manager.jobs
+
+
+@pytest.mark.parametrize("half", ["start_sequence", "end_sequence"])
+async def test_delay_cannot_hide_an_explicitly_disabled_pair(hass, entry, switches, half):
+    data = pair()
+    data["start_sequence"].pop()
+    data[half][0]["enabled"] = False
+    data[half].append({"delay": "00:00:00"})
+    with pytest.raises(ServiceValidationError, match="enabled"):
+        await run(hass, data)
+    assert not switches and not entry.runtime_data.manager.jobs
+
+
+@pytest.mark.parametrize("half", ["start_sequence", "end_sequence"])
+@pytest.mark.parametrize("kind", ["entity_id", "area_id", "legacy"])
+async def test_another_device_cannot_cover_a_disabled_pair(hass, entry, switches, half, kind):
+    area = ar.async_get(hass).async_create("Boiler")
+    heater = er.async_get(hass).async_get_or_create(
+        "switch", "probe", "heater", suggested_object_id="heater"
+    )
+    er.async_get(hass).async_update_entity(heater.entity_id, area_id=area.id)
+    hass.states.async_set(heater.entity_id, "off")
+    hass.states.async_set("switch.pump", "off")
+    data = two_switches()
+    data["start_sequence"][0]["target"] = {"entity_id": heater.entity_id}
+    data["end_sequence"] = [
+        {"action": "switch.turn_off", "target": {"entity_id": name}}
+        for name in (heater.entity_id, "switch.pump")
+    ]
+    step = data[half][0]
+    step["enabled"] = "off"
+    if kind == "legacy":
+        step["data"] = step.pop("target")
+        step["service_template"] = step.pop("action").upper()
+    if kind == "area_id":
+        step["target"] = {"area_id": area.id}
+    with pytest.raises(ServiceValidationError, match="enabled"):
+        await run(hass, data)
+    assert not switches and not entry.runtime_data.manager.jobs
+
+
+async def test_disabled_copy_of_a_live_step_does_not_invalidate_the_pair(hass, entry, switches):
+    data = pair()
+    data["start_sequence"].pop()
+    for half in ("start_sequence", "end_sequence"):
+        data[half].append({**data[half][0], "enabled": False})
+    job = (await run(hass, data))["job"]
+    assert switches == ["turn_on"]
+    assert (await entry.runtime_data.manager.async_execute_now(job["id"]))["status"] == "completed"
+    assert switches == ["turn_on", "turn_off"]
