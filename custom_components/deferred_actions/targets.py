@@ -8,6 +8,7 @@ from typing import Any
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.helpers.template import is_template_string
 
 from .models import literal_entities
@@ -28,7 +29,7 @@ else:
         from homeassistant.helpers.target import TargetSelectorData as TargetSelection
 
 
-_ENTITY_DOMAINS = frozenset(Platform) | {"homeassistant"}
+_ENTITY_DOMAINS = frozenset(Platform) | {"homeassistant", "input_boolean"}
 
 
 def static_enabled(step: dict) -> bool | None:
@@ -45,9 +46,10 @@ def static_enabled(step: dict) -> bool | None:
         return None
 
 
-def uses_entity_targets(action: str) -> bool:
-    """Only HA platform services imply entities in the service domain."""
-    return action.partition(".")[0].lower() in _ENTITY_DOMAINS
+def uses_entity_targets(hass: HomeAssistant, action: str) -> bool:
+    """Recognize helper domains in addition to HA platforms and paired operations."""
+    domain = action.partition(".")[0].lower()
+    return domain in _ENTITY_DOMAINS or domain in hass.data.get(DATA_INSTANCES, {})
 
 
 def _select(hass: HomeAssistant, action: str, target: dict[str, Any]) -> SelectedEntities:
@@ -117,7 +119,7 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
             data = step.get("data")
             legacy = step.get("entity_id") or (
                 data.get("entity_id")
-                if uses_entity_targets(action) and isinstance(data, dict)
+                if uses_entity_targets(hass, action) and isinstance(data, dict)
                 else None
             )
             target = {"entity_id": legacy} if legacy else {}
@@ -139,7 +141,7 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
         # Integrations can address a device directly without providing a
         # corresponding entity. Only rely on HA's registry for those targets.
         direct: set[str] = set()
-        if not uses_entity_targets(action):
+        if not uses_entity_targets(hass, action):
             direct.update(selected.referenced_devices - selected.missing_devices)
             direct.update(selected.referenced_areas - selected.missing_areas)
             status.ready.update(direct)

@@ -57,7 +57,7 @@ def _freeze(hass: HomeAssistant, sequence: list[dict]) -> list[dict]:
         if target is None:
             supplied = step.get("entity_id") or (
                 data.get("entity_id")
-                if uses_entity_targets(action) and isinstance(data, dict)
+                if uses_entity_targets(hass, action) and isinstance(data, dict)
                 else None
             )
             if supplied:
@@ -87,7 +87,7 @@ def _freeze(hass: HomeAssistant, sequence: list[dict]) -> list[dict]:
                 raise InvalidActionError("run_for requires literal, non-empty targets")
             if key == "entity_id":
                 target[key] = normalize_entity_ids(items)
-        if set(target) == {"device_id"} and not uses_entity_targets(action):
+        if set(target) == {"device_id"} and not uses_entity_targets(hass, action):
             ids = target["device_id"]
             ids = [ids] if isinstance(ids, str) else ids
             devices = dr.async_get(hass)
