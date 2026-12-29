@@ -75,6 +75,8 @@ export class DeferredActionsPanel extends LitElement {
   @state() private quickDialog?: QuickDialog;
   @state() private error?: string;
   @state() private saving = false;
+  @state() private backgroundError?: ReturnType<typeof presentError>;
+  private draftId = 0;
   @state() private operations = new Set<string>();
   @state() private quarantined = 0;
   private trackedConnection?: HomeAssistant["connection"];
@@ -377,6 +379,7 @@ export class DeferredActionsPanel extends LitElement {
     job: DeferredJob,
     data: Record<string, unknown> = {},
   ): Promise<void> {
+    const dialog = this.quickDialog;
     const key = operation + "/" + job.id;
     if (this.operations.has(key)) return;
     this.operations = new Set(this.operations).add(key);
@@ -384,9 +387,14 @@ export class DeferredActionsPanel extends LitElement {
     this.errorDetails = undefined;
     try {
       await operateJob(this.hass, operation, job.id, { ...data, expected_revision: job.revision });
-      if (operation === "delete") this.selected = undefined;
+      if (operation === "delete" && this.selected?.id === job.id) this.selected = undefined;
     } catch (error) {
-      this.setError(error);
+      if (this.editor || this.confirmAction || dialog !== this.quickDialog ||
+          (this.selected && this.selected.id !== job.id)) {
+        this.backgroundError = presentError(error);
+      } else {
+        this.setError(error);
+      }
     } finally {
       const active = new Set(this.operations);
       active.delete(key);
@@ -401,6 +409,8 @@ export class DeferredActionsPanel extends LitElement {
   }
 
   private openEditor(job?: DeferredJob): void {
+    this.draftId++;
+    this.saving = false;
     const sequence = job?.sequence ?? [];
     this.visualActions = structuredClone(sequence);
     this.actionYaml = toYaml(sequence);
@@ -789,7 +799,7 @@ export class DeferredActionsPanel extends LitElement {
             <ha-icon icon="mdi:close"></ha-icon></button
           >${this.renderError()}
         </header>
-        <div class="editor-body">
+        <div class="editor-body" ?inert=${this.saving}>
           ${this.nativeReady === false
             ? html`<p role="status">
                 Home Assistant’s editors are unavailable. Use YAML or select targets below.
@@ -948,8 +958,10 @@ export class DeferredActionsPanel extends LitElement {
                 this.editor = undefined;
               }}
             >
-              Cancel</button
-            ><button class="primary" ?disabled=${this.saving}>${job ? "Save" : "Create"}</button>
+              ${this.saving ? "Close" : "Cancel"}</button
+            ><button class="primary" ?disabled=${this.saving}>
+              ${this.saving ? "Saving…" : job ? "Save" : "Create"}
+            </button>
           </div>
         </footer>
       </form>
@@ -1286,6 +1298,8 @@ export class DeferredActionsPanel extends LitElement {
 
   private async saveEditor(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    if (this.saving || !this.editor) return;
+    const draftId = this.draftId;
     this.error = undefined;
     this.errorDetails = undefined;
     const job = this.editor?.job;
@@ -1319,7 +1333,7 @@ export class DeferredActionsPanel extends LitElement {
           conflict_mode: String(form.get("conflict_mode") ?? "keep_all"),
         });
         await this.refresh();
-        this.editor = undefined;
+        if (this.draftId === draftId) this.editor = undefined;
         return;
       }
       const sequence = this.editor?.mode === "visual" ? this.visualActions : fromYaml(this.actionYaml);
@@ -1390,11 +1404,12 @@ export class DeferredActionsPanel extends LitElement {
           conflict_mode: String(form.get("conflict_mode") ?? "keep_all"),
         });
       }
-      this.editor = undefined;
+      if (this.draftId === draftId) this.editor = undefined;
     } catch (error) {
-      this.setError(error);
+      if (this.draftId === draftId && this.editor) this.setError(error);
+      else this.backgroundError = presentError(error);
     } finally {
-      this.saving = false;
+      if (this.draftId === draftId) this.saving = false;
     }
   }
 
@@ -1690,13 +1705,16 @@ export class DeferredActionsPanel extends LitElement {
   }
 
   private renderError() {
-    if (!this.error) return nothing;
+    const background = !this.error && !this.hasDialog ? this.backgroundError : undefined;
+    const message = background?.message ?? this.error;
+    const details = background ? background.details : this.errorDetails;
+    if (!message) return nothing;
     return html`<div class="banner" role="alert">
       <div>
-        ${this.error}${this.errorDetails
+        ${background ? "Earlier request failed. " : ""}${message}${details
           ? html`<details>
               <summary>Technical details</summary>
-              <code>${this.errorDetails}</code>
+              <code>${details}</code>
             </details>`
           : nothing}
       </div>
@@ -1705,8 +1723,11 @@ export class DeferredActionsPanel extends LitElement {
         class="icon"
         aria-label="Dismiss error"
         @click=${() => {
-          this.error = undefined;
-          this.errorDetails = undefined;
+          if (background) this.backgroundError = undefined;
+          else {
+            this.error = undefined;
+            this.errorDetails = undefined;
+          }
         }}
       >
         <ha-icon icon="mdi:close"></ha-icon>

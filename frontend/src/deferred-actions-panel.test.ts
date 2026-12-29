@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { DeferredJob, HomeAssistant } from "./types";
 
 let DeferredActionsPanel: typeof import("./deferred-actions-panel").DeferredActionsPanel;
@@ -57,4 +57,52 @@ describe("editor preview", () => {
     panel.conditionsYaml = "[";
     expect((panel.editorConditionCount as () => number | undefined)()).toBeUndefined();
   });
+});
+
+// A closed dialog can outlive the browser request when a service is slow.
+it.each(["success", "failure"])("keeps a new draft independent of a late save %s", async (outcome) => {
+  const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
+  vi.stubGlobal("FormData", class {
+    get(name: string) {
+      return ({ name: "First", delay_value: "20", delay_unit: "minutes" } as Record<string, string>)[name];
+    }
+  });
+  try {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve, reject) => {
+      finish = () => outcome === "success" ? resolve() : reject(new Error("First save failed"));
+    });
+    const callWS = vi.fn(() => pending);
+    panel.hass = { config: { time_zone: "UTC" }, callWS };
+    const open = panel.openEditor as () => void;
+    const submit = () => (panel.saveEditor as (event: unknown) => Promise<void>)({
+      preventDefault: () => undefined, currentTarget: {},
+    });
+    open.call(panel);
+    panel.visualActions = [{ action: "probe.first" }];
+    const first = submit();
+    const duplicate = submit();
+    expect(callWS).toHaveBeenCalledOnce();
+    panel.editor = undefined;
+    open.call(panel);
+    const draft = panel.editor;
+    expect(panel.saving).toBe(false);
+    panel.visualActions = [{ action: "probe.second" }];
+    let saved!: () => void;
+    callWS.mockImplementationOnce(() => new Promise<void>((resolve) => { saved = resolve; }));
+    const second = submit();
+    expect(callWS).toHaveBeenCalledTimes(2);
+    finish();
+    await Promise.all([first, duplicate]);
+    expect(panel.editor).toBe(draft);
+    expect(panel.saving).toBe(true);
+    expect(panel.error).toBeUndefined();
+    saved();
+    await second;
+    expect(panel.editor).toBeUndefined();
+    expect(panel.saving).toBe(false);
+    if (outcome === "failure") expect(panel.backgroundError).toBeDefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
