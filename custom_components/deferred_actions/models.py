@@ -104,6 +104,15 @@ def ensure_utc(value: datetime, field_name: str = "execute_at") -> datetime:
     return value.astimezone(UTC)
 
 
+@dataclass(frozen=True, slots=True)
+class JobSelector:
+    """Resolve the current record and its revision together under the mutation lock."""
+
+    job_id: str | None
+    job_key: str | None
+    expected_revision: int | None
+
+
 @dataclass(slots=True)
 class DeferredJob:
     """Persistent deferred action record."""

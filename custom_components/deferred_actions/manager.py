@@ -76,6 +76,7 @@ from .models import (
     InvalidStatusError,
     InvalidTimeError,
     JobNotFoundError,
+    JobSelector,
     JobStatus,
     ManagerUnavailableError,
     RevisionConflictError,
@@ -568,7 +569,7 @@ class DeferredActionsManager:
         task.add_done_callback(finished)
         return task
 
-    async def async_stop(self, job_id: str) -> dict[str, Any]:
+    async def async_stop(self, job_id: str | JobSelector) -> dict[str, Any]:
         """Stop remaining steps. Effects already dispatched cannot be undone."""
         async with self._lock:
             job = self.resolve(job_id=job_id)
@@ -749,34 +750,52 @@ class DeferredActionsManager:
         return policy, grace
 
     @staticmethod
-    def _parse_valid_until(value: str | datetime | None, execute_at: datetime) -> datetime | None:
+    def _timestamp(value: str | datetime, field: str) -> datetime:
+        """Interpret naive input only at the API boundary, never in the store."""
+        try:
+            if isinstance(value, str) and not any(
+                separator in value for separator in ("T", "t", " ")
+            ):
+                raise ValueError
+            parsed = datetime.fromisoformat(value) if isinstance(value, str) else value
+            if parsed.tzinfo is not None:
+                return ensure_utc(parsed, field)
+            zone = dt_util.DEFAULT_TIME_ZONE
+            candidates = {
+                ensure_utc(parsed.replace(tzinfo=zone, fold=fold), field) for fold in (0, 1)
+            }
+            valid = [
+                item for item in candidates if item.astimezone(zone).replace(tzinfo=None) == parsed
+            ]
+        except (AttributeError, TypeError, ValueError, OverflowError) as err:
+            raise InvalidTimeError(f"{field} must be an ISO date and time") from err
+        if not valid:
+            raise InvalidTimeError(f"{field} does not exist in {zone} due to a clock change")
+        if len(valid) != 1:
+            raise InvalidTimeError(
+                f"{field} is ambiguous in {zone}. Include an explicit UTC offset"
+            )
+        return valid[0]
+
+    @classmethod
+    def _parse_valid_until(
+        cls, value: str | datetime | None, execute_at: datetime
+    ) -> datetime | None:
         if value is None:
             return None
-        try:
-            parsed = datetime.fromisoformat(value) if isinstance(value, str) else value
-            cutoff = ensure_utc(parsed, "valid_until")
-        except (AttributeError, TypeError, ValueError) as err:
-            raise InvalidTimeError("valid_until is not a valid offset-aware timestamp") from err
+        cutoff = cls._timestamp(value, "valid_until")
         if cutoff <= execute_at:
             raise InvalidTimeError("valid_until must be after the scheduled execution time")
         return cutoff
 
-    @staticmethod
+    @classmethod
     def _calculate_time(
-        execute_at: str | datetime | None, delay: dict[str, float] | None
+        cls, execute_at: str | datetime | None, delay: dict[str, float] | None
     ) -> datetime:
         if (execute_at is None) == (delay is None):
             raise InvalidTimeError("Provide exactly one of execute_at or delay")
         if execute_at is not None:
-            try:
-                parsed = (
-                    datetime.fromisoformat(execute_at)
-                    if isinstance(execute_at, str)
-                    else execute_at
-                )
-                result = ensure_utc(parsed)
-            except (AttributeError, ValueError, TypeError) as err:
-                raise InvalidTimeError("execute_at is not a valid offset-aware timestamp") from err
+            result = cls._timestamp(execute_at, "execute_at")
         else:
             if not isinstance(delay, dict) or not delay:
                 raise InvalidTimeError("delay must be non-empty")
@@ -1181,13 +1200,30 @@ class DeferredActionsManager:
     def resolve(
         self,
         *,
-        job_id: str | None = None,
+        job_id: str | JobSelector | None = None,
         job_key: str | None = None,
         name: str | None = None,
         target_entity: str | None = None,
         most_recent_pending: bool = False,
     ) -> DeferredJob:
+        if isinstance(job_id, JobSelector):
+            selector = job_id
+            job = self.resolve(job_id=selector.job_id, job_key=selector.job_key)
+            if selector.job_key and job.status in HISTORY_STATUSES:
+                raise JobNotFoundError("No active job matched. Use a job_id for history")
+            if (
+                selector.expected_revision is not None
+                and selector.expected_revision != job.revision
+            ):
+                raise RevisionConflictError(
+                    f"Expected revision {selector.expected_revision}, current revision is {job.revision}"
+                )
+            return job
+        if not any((job_id, job_key, name, target_entity, most_recent_pending)):
+            raise ValueError("Specify a job selector")
         if job_id:
+            if any((job_key, name, target_entity, most_recent_pending)):
+                raise ValueError("Use job_id on its own")
             if job := self.jobs.get(job_id):
                 return job
             raise JobNotFoundError(f"Deferred action {job_id} was not found")
@@ -1202,6 +1238,9 @@ class DeferredActionsManager:
                 for j in matches
                 if target_entity in j.target_entities or target_entity in j.condition_entities
             ]
+        if job_key:
+            active = [j for j in matches if j.status not in HISTORY_STATUSES]
+            matches = active or matches
         if most_recent_pending:
             matches = [j for j in matches if j.status == JobStatus.PENDING]
             if matches:
@@ -1242,10 +1281,10 @@ class DeferredActionsManager:
         elif not include_history:
             jobs = [j for j in jobs if j.status not in HISTORY_STATUSES]
         if due_before:
-            before = ensure_utc(datetime.fromisoformat(due_before))
+            before = self._timestamp(due_before, "due_before")
             jobs = [j for j in jobs if j.execute_at <= before]
         if due_after:
-            after = ensure_utc(datetime.fromisoformat(due_after))
+            after = self._timestamp(due_after, "due_after")
             jobs = [j for j in jobs if j.execute_at >= after]
         if name_query:
             query = name_query.casefold()
@@ -1276,7 +1315,7 @@ class DeferredActionsManager:
 
     async def async_update(
         self,
-        job_id: str,
+        job_id: str | JobSelector,
         expected_revision: int | None = None,
         *,
         actor: Context | None = None,
@@ -1398,7 +1437,11 @@ class DeferredActionsManager:
             return self._public(job)
 
     async def async_reschedule(
-        self, job_id: str, *, execute_at: str | None = None, delay: dict[str, float] | None = None
+        self,
+        job_id: str | JobSelector,
+        *,
+        execute_at: str | None = None,
+        delay: dict[str, float] | None = None,
     ) -> dict[str, Any]:
         when = self._calculate_time(execute_at, delay)
         async with self._lock:
@@ -1415,7 +1458,9 @@ class DeferredActionsManager:
             self._notify("job_updated", job)
             return self._public(job)
 
-    async def async_extend(self, job_id: str, duration: dict[str, float]) -> dict[str, Any]:
+    async def async_extend(
+        self, job_id: str | JobSelector, duration: dict[str, float]
+    ) -> dict[str, Any]:
         seconds = timedelta(
             **{key: float(value) for key, value in duration.items()}
         ).total_seconds()
@@ -1438,7 +1483,9 @@ class DeferredActionsManager:
             self._notify("job_updated", job)
             return self._public(job)
 
-    async def async_snooze(self, job_id: str, duration: dict[str, float]) -> dict[str, Any]:
+    async def async_snooze(
+        self, job_id: str | JobSelector, duration: dict[str, float]
+    ) -> dict[str, Any]:
         """Move a pending job later relative to its current scheduled time."""
         try:
             seconds = timedelta(
@@ -1464,7 +1511,7 @@ class DeferredActionsManager:
             return self._public(job)
 
     async def _async_transition(
-        self, job_id: str, source: set[JobStatus], target: JobStatus, event: str
+        self, job_id: str | JobSelector, source: set[JobStatus], target: JobStatus, event: str
     ) -> dict[str, Any]:
         async with self._lock:
             job = self.resolve(job_id=job_id)
@@ -1482,18 +1529,22 @@ class DeferredActionsManager:
             self._notify(event, job)
             return self._public(job)
 
-    async def async_cancel(self, job_id: str) -> dict[str, Any]:
+    async def async_cancel(self, job_id: str | JobSelector) -> dict[str, Any]:
         return await self._async_transition(
             job_id, {JobStatus.PENDING, JobStatus.PAUSED}, JobStatus.CANCELLED, "job_cancelled"
         )
 
-    async def async_pause(self, job_id: str) -> dict[str, Any]:
+    async def async_pause(self, job_id: str | JobSelector) -> dict[str, Any]:
         return await self._async_transition(
             job_id, {JobStatus.PENDING}, JobStatus.PAUSED, "job_paused"
         )
 
     async def async_resume(
-        self, job_id: str, *, execute_at: str | None = None, delay: dict[str, float] | None = None
+        self,
+        job_id: str | JobSelector,
+        *,
+        execute_at: str | None = None,
+        delay: dict[str, float] | None = None,
     ) -> dict[str, Any]:
         replacement = (
             self._calculate_time(execute_at, delay)
@@ -1529,7 +1580,7 @@ class DeferredActionsManager:
             return self._public(job)
 
     async def async_execute_now(
-        self, job_id: str, *, actor: Context | None = None
+        self, job_id: str | JobSelector, *, actor: Context | None = None
     ) -> dict[str, Any]:
         async with self._lock:
             job = self.resolve(job_id=job_id)
@@ -1562,7 +1613,7 @@ class DeferredActionsManager:
             self._notify("job_started", job)
         return await task
 
-    async def async_delete(self, job_id: str) -> dict[str, Any]:
+    async def async_delete(self, job_id: str | JobSelector) -> dict[str, Any]:
         async with self._lock:
             job = self.resolve(job_id=job_id)
             if job.status == JobStatus.EXECUTING:
@@ -1576,14 +1627,15 @@ class DeferredActionsManager:
 
     async def async_duplicate(
         self,
-        job_id: str,
+        job_id: str | JobSelector,
         *,
         execute_at: str | None = None,
         delay: dict[str, float] | None = None,
         name: str | None = None,
         actor: Context | None = None,
     ) -> dict[str, Any]:
-        original = self.resolve(job_id=job_id)
+        async with self._lock:
+            original = deepcopy(self.resolve(job_id=job_id))
         when = self._calculate_time(execute_at, delay)
         validity_window = (
             original.valid_until - original.execute_at if original.valid_until else None
@@ -1661,7 +1713,7 @@ class DeferredActionsManager:
     ) -> dict[str, Any]:
         if not confirm_bulk or not any((statuses, before)):
             raise BulkConfirmationError("confirm_bulk and a selector are required")
-        before_dt = ensure_utc(datetime.fromisoformat(before)) if before else None
+        before_dt = self._timestamp(before, "before") if before else None
         history_statuses = {JobStatus(value) for value in HISTORY_STATUSES}
         wanted = {JobStatus(value) for value in statuses} if statuses else history_statuses
         invalid_statuses = wanted - history_statuses

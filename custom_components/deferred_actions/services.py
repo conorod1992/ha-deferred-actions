@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import datetime
 from functools import partial
 from typing import Any
@@ -14,7 +15,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from .access import async_authorize, attribution
 from .const import DOMAIN
-from .models import DeferredActionsError, InvalidActionError
+from .models import DeferredActionsError, InvalidActionError, JobSelector
 from .run_for import TARGET_KEYS, build_sequences, recovery_sequence
 from .targets import inspect_targets
 
@@ -48,9 +49,23 @@ _DURATION_FIELDS = ("days", "hours", "minutes", "seconds", "milliseconds")
 
 
 def _duration_schema(number_validator):
-    return vol.Schema(
-        {vol.Optional(key): number_validator for key in _DURATION_FIELDS},
-        extra=vol.PREVENT_EXTRA,
+    def parse_clock(value):
+        if not isinstance(value, str) or not (
+            match := re.fullmatch(r"(-?)([0-9]{2,9}):([0-5][0-9]):([0-5][0-9])", value)
+        ):
+            raise vol.Invalid("Use HH:MM:SS or a duration mapping")
+        sign, hours, minutes, seconds = match.groups()
+        if sign and number_validator is not _SIGNED_NUMBER:
+            raise vol.Invalid("A duration must not be negative")
+        total = int(hours) * 3600 + int(minutes) * 60 + int(seconds)
+        return {"seconds": -total if sign else total}
+
+    return vol.Any(
+        vol.Schema(
+            {vol.Optional(key): number_validator for key in _DURATION_FIELDS},
+            extra=vol.PREVENT_EXTRA,
+        ),
+        parse_clock,
     )
 
 
@@ -61,20 +76,32 @@ _NULLABLE_TIMESTAMP = vol.Any(None, str, datetime)
 _OVERDUE_POLICY = vol.In(("execute", "skip", "execute_within_grace"))
 _CONFLICT_MODE = vol.In(("keep_all", "replace_same_key", "cancel_same_key", "reject_same_key"))
 _NONEMPTY_STRING = vol.All(str, lambda value: value.strip(), vol.Length(min=1))
-_JOB_ID_ONLY = vol.Schema({vol.Required("job_id"): str}, extra=vol.PREVENT_EXTRA)
+_SEQUENCE = vol.Any(list, vol.All(dict, lambda item: [item]))
+_CONDITIONS = vol.Any(list, vol.All(vol.Any(dict, str), lambda item: [item]))
+
+
+def _selector_fields(key="job_key"):
+    return {
+        vol.Exclusive("job_id", "selector"): _NONEMPTY_STRING,
+        vol.Exclusive(key, "selector"): _NONEMPTY_STRING,
+        vol.Optional("expected_revision"): vol.All(vol.Coerce(int), vol.Range(min=1)),
+    }
+
+
+_JOB_SELECTOR = vol.Schema(_selector_fields(), extra=vol.PREVENT_EXTRA)
 
 _CREATE_FIELDS = {
     vol.Required("name"): _NONEMPTY_STRING,
-    vol.Required("sequence"): list,
+    vol.Required("sequence"): _SEQUENCE,
     vol.Optional("execute_at"): _TIMESTAMP,
     vol.Optional("delay"): _DURATION_SCHEMA,
-    vol.Optional("conditions"): list,
+    vol.Optional("conditions"): _CONDITIONS,
     vol.Optional("condition_failure"): vol.In(("skip", "cancel", "fail")),
     vol.Optional("overdue_policy"): _OVERDUE_POLICY,
     vol.Optional("overdue_grace"): _DURATION_SCHEMA,
     vol.Optional("valid_until"): _TIMESTAMP,
     vol.Optional("description"): vol.Any(None, str),
-    vol.Optional("job_key"): vol.Any(None, str),
+    vol.Optional("job_key"): vol.Any(None, _NONEMPTY_STRING),
     vol.Optional("tags"): [str],
     vol.Optional("source"): str,
     vol.Optional("target_entities"): [str],
@@ -93,7 +120,7 @@ SERVICE_SCHEMAS = {
             vol.Optional("execute_at"): _TIMESTAMP,
             vol.Optional("delay"): _DURATION_SCHEMA,
             vol.Optional("description"): vol.Any(None, str),
-            vol.Optional("job_key"): vol.Any(None, str),
+            vol.Optional("job_key"): vol.Any(None, _NONEMPTY_STRING),
             vol.Optional("tags"): [str],
             vol.Optional("conflict_mode"): _CONFLICT_MODE,
             vol.Optional("conditions"): list,
@@ -110,10 +137,10 @@ SERVICE_SCHEMAS = {
             vol.Required("duration"): _DURATION_SCHEMA,
             vol.Optional("start_action"): str,
             vol.Optional("end_action"): str,
-            vol.Optional("start_sequence"): list,
-            vol.Optional("end_sequence"): list,
+            vol.Optional("start_sequence"): _SEQUENCE,
+            vol.Optional("end_sequence"): _SEQUENCE,
             vol.Optional("description"): vol.Any(None, str),
-            vol.Optional("job_key"): vol.Any(None, str),
+            vol.Optional("job_key"): vol.Any(None, _NONEMPTY_STRING),
             vol.Optional("tags"): [str],
             vol.Optional("conflict_mode"): _CONFLICT_MODE,
             **{vol.Optional(key): vol.Any(str, [str]) for key in TARGET_KEYS},
@@ -123,8 +150,8 @@ SERVICE_SCHEMAS = {
     ),
     "get": vol.Schema(
         {
-            vol.Optional("job_id"): str,
-            vol.Optional("job_key"): str,
+            vol.Optional("job_id"): _NONEMPTY_STRING,
+            vol.Optional("job_key"): _NONEMPTY_STRING,
             vol.Optional("name"): str,
             vol.Optional("target_entity"): str,
             vol.Optional("most_recent_pending"): bool,
@@ -152,7 +179,7 @@ SERVICE_SCHEMAS = {
             vol.Optional("due_before"): str,
             vol.Optional("due_after"): str,
             vol.Optional("name_query"): str,
-            vol.Optional("job_key"): str,
+            vol.Optional("job_key"): _NONEMPTY_STRING,
             vol.Optional("tag"): str,
             vol.Optional("source"): str,
             vol.Optional("target_entity"): str,
@@ -164,14 +191,13 @@ SERVICE_SCHEMAS = {
     ),
     "update": vol.Schema(
         {
-            vol.Required("job_id"): str,
-            vol.Optional("expected_revision"): vol.All(vol.Coerce(int), vol.Range(min=1)),
+            **_selector_fields("lookup_job_key"),
             vol.Optional("name"): _NONEMPTY_STRING,
             vol.Optional("description"): vol.Any(None, str),
-            vol.Optional("sequence"): list,
-            vol.Optional("job_key"): vol.Any(None, str),
+            vol.Optional("sequence"): _SEQUENCE,
+            vol.Optional("job_key"): vol.Any(None, _NONEMPTY_STRING),
             vol.Optional("tags"): [str],
-            vol.Optional("conditions"): vol.Any(None, list),
+            vol.Optional("conditions"): vol.Any(None, _CONDITIONS),
             vol.Optional("condition_failure"): vol.In(("skip", "cancel", "fail")),
             vol.Optional("overdue_policy"): vol.Any(None, _OVERDUE_POLICY),
             vol.Optional("overdue_grace"): vol.Any(None, _DURATION_SCHEMA),
@@ -182,36 +208,36 @@ SERVICE_SCHEMAS = {
     ),
     "reschedule": vol.Schema(
         {
-            vol.Required("job_id"): str,
+            **_selector_fields(),
             vol.Optional("execute_at"): _TIMESTAMP,
             vol.Optional("delay"): _DURATION_SCHEMA,
         },
         extra=vol.PREVENT_EXTRA,
     ),
     "extend": vol.Schema(
-        {vol.Required("job_id"): str, vol.Required("duration"): _SIGNED_DURATION_SCHEMA},
+        {**_selector_fields(), vol.Required("duration"): _SIGNED_DURATION_SCHEMA},
         extra=vol.PREVENT_EXTRA,
     ),
     "snooze": vol.Schema(
-        {vol.Required("job_id"): str, vol.Required("duration"): _DURATION_SCHEMA},
+        {**_selector_fields(), vol.Required("duration"): _DURATION_SCHEMA},
         extra=vol.PREVENT_EXTRA,
     ),
-    "cancel": _JOB_ID_ONLY,
-    "delete": _JOB_ID_ONLY,
-    "pause": _JOB_ID_ONLY,
+    "cancel": _JOB_SELECTOR,
+    "delete": _JOB_SELECTOR,
+    "pause": _JOB_SELECTOR,
     "resume": vol.Schema(
         {
-            vol.Required("job_id"): str,
+            **_selector_fields(),
             vol.Optional("execute_at"): _TIMESTAMP,
             vol.Optional("delay"): _DURATION_SCHEMA,
         },
         extra=vol.PREVENT_EXTRA,
     ),
-    "execute_now": _JOB_ID_ONLY,
-    "stop": _JOB_ID_ONLY,
+    "execute_now": _JOB_SELECTOR,
+    "stop": _JOB_SELECTOR,
     "duplicate": vol.Schema(
         {
-            vol.Required("job_id"): str,
+            **_selector_fields(),
             vol.Optional("name"): str,
             vol.Optional("execute_at"): _TIMESTAMP,
             vol.Optional("delay"): _DURATION_SCHEMA,
@@ -223,7 +249,7 @@ SERVICE_SCHEMAS = {
             vol.Required("confirm_bulk"): bool,
             vol.Optional("statuses"): [vol.In(("pending", "paused"))],
             vol.Optional("tag"): str,
-            vol.Optional("job_key"): str,
+            vol.Optional("job_key"): _NONEMPTY_STRING,
         },
         extra=vol.PREVENT_EXTRA,
     ),
@@ -335,6 +361,16 @@ async def async_dispatch(
     user = await async_authorize(manager.hass, context, allow_restricted=operation == "create_safe")
     if {"attribution", "actor", "linkage", "restricted_user"} & data.keys():
         raise ValueError("Attribution is assigned by Home Assistant")
+    if panel:
+        full_snapshot = operation == "list" and "limit" in data and data["limit"] is None
+        if full_snapshot:
+            del data["limit"]
+        try:
+            data = SERVICE_SCHEMAS[operation](data)
+        except vol.Invalid as err:
+            raise ValueError(str(err)) from err
+        if full_snapshot:
+            data["limit"] = None
     origin = "frontend" if panel else "service"
     if operation == "create":
         label = data.pop("source", origin)
@@ -369,6 +405,12 @@ async def async_dispatch(
     if operation in {"update", "duplicate", "execute_now"}:
         data["actor"] = context
     if operation in SERVICE_NAMES:
+        key_field = "lookup_job_key" if operation == "update" else "job_key"
+        job_id = data.pop("job_id", None)
+        key = data.pop(key_field, None)
+        if bool(job_id) == bool(key):
+            raise ValueError(f"Provide exactly one of job_id or {key_field}")
+        data["job_id"] = JobSelector(job_id, key, data.pop("expected_revision", None))
         return {"job": await getattr(manager, f"async_{operation}")(**data)}
     raise ServiceValidationError(f"Unknown Deferred Actions operation: {operation}")
 

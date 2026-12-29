@@ -1,0 +1,130 @@
+"""Check public selectors, clock strings and HA's configured time zone."""
+
+import asyncio
+from datetime import datetime, timedelta
+
+import pytest
+import voluptuous as vol
+from homeassistant.exceptions import ServiceValidationError
+
+from custom_components.deferred_actions.const import DOMAIN
+
+CREATE = {
+    "name": "Probe",
+    "delay": "00:20:00",
+    "sequence": {"action": "probe.record"},
+    "job_key": "probe",
+}
+
+
+@pytest.fixture
+def call(hass, entry, recorded):
+    async def invoke(operation, **data):
+        result = await hass.services.async_call(
+            DOMAIN, operation, data, blocking=True, return_response=True
+        )
+        return result["job"]
+
+    return invoke
+
+
+async def test_active_beats_history_and_rename(call):
+    first = await call("create", **CREATE)
+    assert first["sequence"] == [CREATE["sequence"]]
+    await call("cancel", job_key="probe")
+    assert (await call("get", job_key="probe"))["id"] == first["id"]
+    with pytest.raises(ServiceValidationError):
+        await call("delete", job_key="probe")
+    current = await call("create", **CREATE)
+    assert (await call("get", job_key="probe"))["id"] == current["id"]
+    paused = await call("pause", job_key="probe")
+    assert paused["status"] == "paused"
+    await call("resume", job_key="probe")
+    shifted = await call("extend", job_key="probe", duration="-00:05:00")
+    assert datetime.fromisoformat(shifted["execute_at"]) == datetime.fromisoformat(
+        current["execute_at"]
+    ) - timedelta(minutes=5)
+    renamed = await call(
+        "update", lookup_job_key="probe", job_key="new", sequence={"action": "probe.record"}
+    )
+    assert renamed["job_key"] == "new"
+    assert (await call("execute_now", job_key="new"))["status"] == "completed"
+    assert (await call("delete", job_id=first["id"]))["deleted"]["id"] == first["id"]
+
+
+async def test_no_guessing_or_empty_selectors(call):
+    first = await call("create", **CREATE, conflict_mode="keep_all")
+    await call("create", **CREATE, conflict_mode="keep_all")
+    for selector in (
+        {"job_key": "probe"},
+        {},
+        {"job_key": " "},
+        {"job_key": "probe", "job_id": first["id"]},
+    ):
+        for command in ("get", "cancel"):
+            with pytest.raises((ServiceValidationError, vol.Invalid)):
+                await call(command, **selector)
+    assert (await call("get", job_id=first["id"]))["status"] == "pending"
+
+
+async def test_revision_is_checked_inside_lock(call):
+    first = await call("create", **CREATE)
+    results = await asyncio.gather(
+        *(
+            call(
+                "snooze", job_key="probe", duration="00:04:00", expected_revision=first["revision"]
+            )
+            for _ in range(2)
+        ),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(result, ServiceValidationError) for result in results) == 1
+    assert (await call("get", job_key="probe"))["revision"] == first["revision"] + 1
+    await call("cancel", job_id=first["id"])
+    replacement = await call("create", **CREATE)
+    with pytest.raises(ServiceValidationError):
+        await call("cancel", job_id=first["id"], expected_revision=first["revision"])
+    assert (await call("get", job_key="probe"))["id"] == replacement["id"]
+
+
+async def test_websocket_shorthand_and_validation(hass, entry, recorded, hass_ws_client):
+    client = await hass_ws_client(hass)
+    for index, (command, data) in enumerate(
+        (
+            ("create", {**CREATE, "conditions": "{{ true }}"}),
+            ("snooze", {"job_key": "probe", "duration": "00:10:00"}),
+            ("cancel", {"job_id": "x", "job_key": "probe"}),
+            ("list", {"limit": None}),
+        ),
+        1,
+    ):
+        await client.send_json({"id": index, "type": f"{DOMAIN}/{command}", "data": data})
+        response = await client.receive_json()
+        assert response["success"] is (index != 3), response
+        if index == 4:
+            assert response["result"]["count"] == 1
+
+
+async def test_ha_clock_gap_and_fold(call, hass, freezer):
+    freezer.move_to("2026-01-05T00:00:00+00:00")
+    await hass.config.async_set_time_zone("Europe/Dublin")
+    data = {k: v for k, v in CREATE.items() if k != "delay"}
+    for at in ("2026-03-29T01:30:00", "2026-10-25T01:30:00", "2026-06-05"):
+        with pytest.raises(ServiceValidationError):
+            await call("create", **data, execute_at=at)
+    job = await call(
+        "create", **data, execute_at="2026-06-01T10:30", valid_until="2026-11-01T12:00"
+    )
+    assert job["execute_at"] == "2026-06-01T09:30:00Z"
+    assert job["valid_until"] == "2026-11-01T12:00:00Z"
+    for offset, hour in (("+01:00", "00"), ("+00:00", "01")):
+        result = await call(
+            "reschedule", job_key="probe", execute_at=f"2026-10-25T01:30:00{offset}"
+        )
+        assert result["execute_at"] == f"2026-10-25T{hour}:30:00Z"
+
+
+async def test_clock_duration_rejects_bad_fields(call):
+    for delay in ("-00:01:00", "00:60:00", "1:30", "00:01:60", "00:00:00"):
+        with pytest.raises((ServiceValidationError, vol.Invalid)):
+            await call("create", **{**CREATE, "delay": delay})

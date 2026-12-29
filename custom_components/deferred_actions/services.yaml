@@ -83,7 +83,8 @@ update:
   name: Update
   description: Edit mutable fields, optionally using optimistic revision control.
   fields:
-    job_id: {required: true, selector: {text: {}}}
+    job_id: {description: Use an ID for history or to disambiguate a key., selector: {text: {}}}
+    lookup_job_key: {description: Select one active job by key instead of ID., selector: {text: {}}}
     expected_revision: {selector: {number: {min: 1, mode: box}}}
     name: {selector: {text: {}}}
     description: {selector: {text: {multiline: true}}}
@@ -100,53 +101,78 @@ reschedule:
   name: Reschedule
   description: Replace a job's execution time.
   fields:
-    job_id: {required: true, selector: {text: {}}}
+    job_id: {description: Use an ID for history or to disambiguate a key., selector: {text: {}}}
+    job_key: {description: Select one active job by key instead of ID., selector: {text: {}}}
+    expected_revision: {selector: {number: {min: 1, mode: box}}}
     execute_at: {selector: {text: {}}}
     delay: {selector: {duration: {enable_day: true}}}
 extend:
   name: Extend
   description: Move the execution time by a signed duration.
   fields:
-    job_id: {required: true, selector: {text: {}}}
+    job_id: {description: Use an ID for history or to disambiguate a key., selector: {text: {}}}
+    job_key: {description: Select one active job by key instead of ID., selector: {text: {}}}
+    expected_revision: {selector: {number: {min: 1, mode: box}}}
     duration: {required: true, selector: {object: {}}}
 snooze:
   name: Snooze
   description: Move a pending job later relative to its current scheduled time.
   fields:
-    job_id: {required: true, selector: {text: {}}}
+    job_id: {description: Use an ID for history or to disambiguate a key., selector: {text: {}}}
+    job_key: {description: Select one active job by key instead of ID., selector: {text: {}}}
+    expected_revision: {selector: {number: {min: 1, mode: box}}}
     duration: {required: true, selector: {duration: {enable_day: true}}}
 cancel:
   name: Cancel
   description: Cancel and retain a pending or paused job.
-  fields: {job_id: {required: true, selector: {text: {}}}}
+  fields:
+    job_id: {description: Use an ID for history or to disambiguate a key., selector: {text: {}}}
+    job_key: {description: Select one active job by key instead of ID., selector: {text: {}}}
+    expected_revision: {selector: {number: {min: 1, mode: box}}}
 delete:
   name: Delete
   description: Permanently delete one non-executing job.
-  fields: {job_id: {required: true, selector: {text: {}}}}
+  fields:
+    job_id: {description: Use an ID for history or to disambiguate a key., selector: {text: {}}}
+    job_key: {description: Select one active job by key instead of ID., selector: {text: {}}}
+    expected_revision: {selector: {number: {min: 1, mode: box}}}
 pause:
   name: Pause
   description: Exclude a pending job from scheduling.
-  fields: {job_id: {required: true, selector: {text: {}}}}
+  fields:
+    job_id: {description: Use an ID for history or to disambiguate a key., selector: {text: {}}}
+    job_key: {description: Select one active job by key instead of ID., selector: {text: {}}}
+    expected_revision: {selector: {number: {min: 1, mode: box}}}
 resume:
   name: Resume
   description: Resume a paused job, optionally at a replacement time.
   fields:
-    job_id: {required: true, selector: {text: {}}}
+    job_id: {description: Use an ID for history or to disambiguate a key., selector: {text: {}}}
+    job_key: {description: Select one active job by key instead of ID., selector: {text: {}}}
+    expected_revision: {selector: {number: {min: 1, mode: box}}}
     execute_at: {selector: {text: {}}}
     delay: {selector: {duration: {enable_day: true}}}
 execute_now:
   name: Execute now
   description: Immediately claim and execute one eligible job.
-  fields: {job_id: {required: true, selector: {text: {}}}}
+  fields:
+    job_id: {description: Use an ID for history or to disambiguate a key., selector: {text: {}}}
+    job_key: {description: Select one active job by key instead of ID., selector: {text: {}}}
+    expected_revision: {selector: {number: {min: 1, mode: box}}}
 stop:
   name: Stop running job
   description: Stop the remaining steps of a running job. Earlier effects will remain.
-  fields: {job_id: {required: true, selector: {text: {}}}}
+  fields:
+    job_id: {description: Use an ID for history or to disambiguate a key., selector: {text: {}}}
+    job_key: {description: Select one active job by key instead of ID., selector: {text: {}}}
+    expected_revision: {selector: {number: {min: 1, mode: box}}}
 duplicate:
   name: Duplicate
   description: Copy a job to a new ID and execution time.
   fields:
-    job_id: {required: true, selector: {text: {}}}
+    job_id: {description: Use an ID for history or to disambiguate a key., selector: {text: {}}}
+    job_key: {description: Select one active job by key instead of ID., selector: {text: {}}}
+    expected_revision: {selector: {number: {min: 1, mode: box}}}
     name: {selector: {text: {}}}
     execute_at: {selector: {text: {}}}
     delay: {selector: {duration: {enable_day: true}}}

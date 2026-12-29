@@ -285,13 +285,9 @@ data:
 
 When using the **sidebar UI**, choose the date and time normally.
 
-When calling `deferred_actions.create` directly and supplying `execute_at`, the timestamp must include an explicit UTC offset. For example:
+For actions and the panel, `execute_at` and `valid_until` accept ISO datetimes. Include an offset for an exact instant, for example `2030-08-02T23:00:00+01:00`. Without an offset, `2030-08-02T23:00:00` uses Home Assistant's configured time zone. A local time in a daylight-saving gap is invalid. If the clock repeats an hour, supply an explicit offset to choose which occurrence to use.
 
-```text
-2026-08-02T23:00:00+01:00
-```
-
-Timestamps without an offset are rejected to avoid ambiguity around daylight-saving changes.
+A single action mapping is valid wherever a sequence is accepted. Durations accept a mapping such as `{minutes: 20}` or quoted `"00:20:00"`. Only `extend` accepts a negative duration.
 
 ---
 
@@ -408,6 +404,8 @@ Omitting a selector never means "everything".
 ## Job keys and conflict handling
 
 A deferred action can optionally have a `job_key`.
+
+For a single-job command, use either `job_id` or `job_key`. A key selects one active job, including a paused or running job. More than one active match is ambiguous. Use the ID to change history. A `get` by key prefers the active match and can return a unique historical job when none is active. For `update`, select by `lookup_job_key` or ID and use `job_key` for the replacement. Include `expected_revision` to reject a stale command. For delayed controls such as phone buttons, always bind to an ID and revision together. A replacement can reuse a key and start at the same revision.
 
 This is useful when several scheduled actions represent the same logical timer or purpose.
 
