@@ -1,21 +1,28 @@
 """Exercise Home Assistant's real config entry, storage, and action pipeline."""
 
+from pathlib import Path
+
 import pytest
 from homeassistant.config_entries import ConfigEntryState
+from pytest_homeassistant_custom_component import common
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.deferred_actions.const import DOMAIN
 
 
 @pytest.fixture
-def hass_config_dir(hass_tmp_config_dir):
+def hass_config_dir(tmp_path):
     """Use a fresh config directory, including .storage, for each test."""
-    return hass_tmp_config_dir
+    return str(tmp_path)
 
 
 @pytest.fixture
-def hass_storage():
+def hass_storage(hass_config_dir, monkeypatch):
     """Disable the HA test plugin's implicit in-memory storage patch."""
+    # The 2024.12 plugin predates the hass_config_dir fixture.
+    monkeypatch.setattr(
+        common, "get_test_config_dir", lambda *args: str(Path(hass_config_dir, *args))
+    )
     return {}
 
 

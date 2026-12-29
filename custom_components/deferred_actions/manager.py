@@ -97,6 +97,7 @@ class DeferredActionsManager:
         self._execution_tasks: set[asyncio.Task[Any]] = set()
         self._create_reservations: dict[str, str] = {}
         self._unloaded = False
+        self._loaded = False
 
     @property
     def scheduler_active(self) -> bool:
@@ -109,12 +110,13 @@ class DeferredActionsManager:
     async def async_initialize(self) -> None:
         """Load storage, recover overdue jobs, and start scheduling."""
         self.jobs, self.invalid_records = await self._storage.async_load()
+        self._loaded = True
         await self.async_cleanup_history()
         await self._async_recover_overdue()
         async with self._lock:
             self._async_reschedule_locked()
 
-    async def async_unload(self) -> bool:
+    async def async_unload(self, *, flush: bool = True) -> bool:
         """Stop callbacks and flush storage."""
         async with self._lock:
             self._unloaded = True
@@ -136,8 +138,9 @@ class DeferredActionsManager:
                     self._async_reschedule_locked()
                 return False
         self._listeners.clear()
-        async with self._lock:
-            await self._storage.async_save(self.jobs)
+        if flush and self._loaded:
+            async with self._lock:
+                await self._storage.async_save(self.jobs)
         return True
 
     def update_options(self, options: dict[str, Any]) -> None:

@@ -1,12 +1,17 @@
-"""Storage adapter for Deferred Actions."""
+"""Versioned, atomic storage for Deferred Actions."""
 
 from __future__ import annotations
 
+import json
 import logging
+import os
+from collections import Counter
 from copy import deepcopy
+from pathlib import Path
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.storage import Store
 
 from .const import STORAGE_KEY, STORAGE_MINOR_VERSION, STORAGE_VERSION
@@ -15,57 +20,103 @@ from .models import DeferredActionsError, DeferredJob
 _LOGGER = logging.getLogger(__name__)
 
 
-class _DeferredActionsStore(Store[dict[str, Any]]):
-    """Store with an explicit forward migration hook."""
+def _read_queue(path: Path) -> dict[str, Any]:
+    """Read the HA envelope before a migration can write or discard anything.
 
-    async def _async_migrate_func(
-        self, old_major_version: int, old_minor_version: int, old_data: dict[str, Any]
-    ) -> dict[str, Any]:
-        if old_major_version == 1 and old_minor_version <= STORAGE_MINOR_VERSION:
-            old_data.setdefault("schema_version", 1)
-            old_data.setdefault("jobs", [])
-            return old_data
-        raise NotImplementedError
+    Store.async_load may turn corrupt or empty files into a first install, or
+    return startup cache data. Only a genuinely absent file is an empty queue.
+    """
+    try:
+        original = path.read_bytes()
+    except FileNotFoundError:
+        return {"schema_version": STORAGE_VERSION, "jobs": []}
+    envelope = json.loads(original)
+    if not isinstance(envelope, dict) or envelope.get("key") != STORAGE_KEY:
+        raise ValueError("Invalid Deferred Actions storage envelope")
+    minor = envelope.get("minor_version", 1)
+    if (
+        envelope.get("version") != STORAGE_VERSION
+        or type(minor) is not int
+        or not 1 <= minor <= STORAGE_MINOR_VERSION
+    ):
+        raise ValueError("Unsupported Deferred Actions storage version")
+    raw = envelope.get("data")
+    if (
+        not isinstance(raw, dict)
+        or raw.get("schema_version", 1) != STORAGE_VERSION
+        or not isinstance(raw.get("jobs"), list)
+    ):
+        raise ValueError("Invalid Deferred Actions queue")
+    if minor < STORAGE_MINOR_VERSION:
+        # Keep the original contents, including quarantined records, before
+        # converting older rows. Never replace a previous upgrade backup.
+        backup = path.with_name(f"{path.name}.v{STORAGE_VERSION}.{minor}.bak")
+        try:
+            with os.fdopen(
+                os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb"
+            ) as stream:
+                stream.write(original)
+        except FileExistsError:
+            if backup.read_bytes() != original:
+                raise ValueError(
+                    "A different upgrade backup exists. Preserve it and move it aside"
+                ) from None
+    return raw
 
 
 class DeferredActionsStorage:
-    """Versioned Home Assistant storage wrapper."""
+    """Read a validated HA envelope and use HA Store for atomic writes."""
 
     def __init__(self, hass: HomeAssistant) -> None:
-        self._store: Store[dict[str, Any]] = _DeferredActionsStore(
+        self._hass = hass
+        self._store: Store[dict[str, Any]] = Store(
             hass,
             STORAGE_VERSION,
             STORAGE_KEY,
             minor_version=STORAGE_MINOR_VERSION,
             atomic_writes=True,
+            private=True,
         )
         self._quarantined_records: list[Any] = []
+        self._loaded = False
 
     async def async_load(self) -> tuple[dict[str, DeferredJob], list[dict[str, Any]]]:
-        """Load valid jobs and return quarantined invalid records."""
-        raw = await self._store.async_load() or {"schema_version": 1, "jobs": []}
+        """Load valid jobs, retaining every rejected record for recovery."""
+        self._loaded = False
+        try:
+            raw = await self._hass.async_add_executor_job(_read_queue, Path(self._store.path))
+        except (OSError, ValueError) as err:
+            raise ConfigEntryNotReady(f"Cannot safely read {STORAGE_KEY}: {err}") from err
         jobs: dict[str, DeferredJob] = {}
         invalid: list[dict[str, Any]] = []
-        records = raw.get("jobs", []) if isinstance(raw, dict) else []
-        if not isinstance(records, list):
-            records = [records]
+        records = raw["jobs"]
+        ids = Counter(
+            record["id"]
+            for record in records
+            if isinstance(record, dict) and isinstance(record.get("id"), str)
+        )
         self._quarantined_records = []
         for record in records:
             try:
                 job = DeferredJob.from_storage(record)
+                if ids[job.id] != 1:
+                    raise ValueError("Duplicate stored job ID")
                 jobs[job.id] = job
-            except (DeferredActionsError, KeyError, TypeError, ValueError) as err:
-                _LOGGER.warning("Ignoring invalid stored deferred action: %s", err)
+            except (DeferredActionsError, KeyError, TypeError, ValueError, OverflowError) as err:
+                _LOGGER.warning("Quarantined an invalid deferred action (%s)", type(err).__name__)
                 self._quarantined_records.append(deepcopy(record))
                 raw_record_id = record.get("id") if isinstance(record, dict) else None
                 record_id = (
                     str(raw_record_id)[:100] if isinstance(raw_record_id, (int, str)) else None
                 )
-                invalid.append({"error": str(err)[:200], "record_id": record_id})
+                invalid.append({"error": type(err).__name__, "record_id": record_id})
+        self._loaded = True
         return jobs, invalid
 
     def _data(self, jobs: dict[str, DeferredJob]) -> dict[str, Any]:
         """Build a snapshot without dropping quarantined raw records."""
+        if not self._loaded:
+            raise RuntimeError("Cannot write an uninitialized Deferred Actions store")
         return {
             "schema_version": STORAGE_VERSION,
             "jobs": [

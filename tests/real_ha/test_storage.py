@@ -1,0 +1,118 @@
+"""Focused storage quarantine tests."""
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from homeassistant.exceptions import ConfigEntryNotReady
+
+from custom_components.deferred_actions.const import STORAGE_KEY, STORAGE_MINOR_VERSION
+from custom_components.deferred_actions.manager import DeferredActionsManager
+from custom_components.deferred_actions.models import DeferredJob
+from custom_components.deferred_actions.storage import DeferredActionsStorage
+
+
+def _valid_record() -> dict:
+    now = datetime(2026, 8, 26, 12, tzinfo=UTC)
+    return DeferredJob(
+        id="valid",
+        name="Valid job",
+        execute_at=now,
+        sequence=[{"action": "light.turn_off"}],
+        created_at=now,
+        modified_at=now,
+    ).to_storage()
+
+
+async def test_invalid_record_survives_save_and_restart(hass) -> None:
+    invalid = {"id": "broken", "name": "Broken", "sequence": "not-a-list"}
+    first = DeferredActionsStorage(hass)
+    path = Path(first._store.path)
+    await hass.async_add_executor_job(_write_store, path, [_valid_record(), invalid])
+    jobs, diagnostics = await first.async_load()
+    assert list(jobs) == ["valid"]
+    assert len(diagnostics) == 1
+    assert diagnostics[0]["record_id"] == "broken"
+    await first.async_save(jobs)
+    saved = json.loads(await hass.async_add_executor_job(path.read_bytes))
+    assert saved["data"]["jobs"][1] == invalid
+    second = DeferredActionsStorage(hass)
+    restarted_jobs, restarted_diagnostics = await second.async_load()
+    assert list(restarted_jobs) == ["valid"]
+    assert restarted_diagnostics[0]["record_id"] == "broken"
+
+
+def _write_store(path, jobs, minor=STORAGE_MINOR_VERSION):
+    path.parent.mkdir(exist_ok=True)
+    data = {
+        "key": STORAGE_KEY,
+        "version": 1,
+        "minor_version": minor,
+        "data": {"schema_version": 1, "jobs": jobs},
+    }
+    path.write_text(json.dumps(data))
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        b"",
+        b"{",
+        b"null",
+        b"{}",
+        b"[]",
+        b'{"key":"deferred_actions.jobs","version":1,"data":{"jobs":{}}}',
+        b'{"key":"deferred_actions.jobs","version":1,"data":{}}',
+        b'{"key":"deferred_actions.jobs","version":2,"data":{"jobs":[]}}',
+        b'{"key":"deferred_actions.jobs","version":1,"minor_version":99,"data":{"jobs":[]}}',
+    ],
+)
+async def test_bad_store_never_flushed(hass, contents):
+    manager = DeferredActionsManager(hass, {})
+    path = Path(manager._storage._store.path)
+    await hass.async_add_executor_job(_write_store, path, [])
+    await hass.async_add_executor_job(path.write_bytes, contents)
+    with pytest.raises(ConfigEntryNotReady):
+        await manager.async_initialize()
+    assert await manager.async_unload()
+    with pytest.raises(RuntimeError, match="uninitialized"):
+        await manager._storage.async_save({})
+    assert not manager.scheduler_active
+    assert await hass.async_add_executor_job(path.read_bytes) == contents
+
+
+async def test_transient_read_failure_and_setup_retry(hass):
+    manager = DeferredActionsManager(hass, {})
+    path = Path(manager._storage._store.path)
+    record = _valid_record()
+    record["status"] = "paused"
+    original = await hass.async_add_executor_job(_write_store, path, [record])
+    with (
+        patch(
+            "custom_components.deferred_actions.storage._read_queue", side_effect=PermissionError
+        ),
+        pytest.raises(ConfigEntryNotReady),
+    ):
+        await manager.async_initialize()
+    assert await manager.async_unload(flush=False)
+    assert await hass.async_add_executor_job(path.read_bytes) == original
+    replacement = DeferredActionsManager(hass, {})
+    await replacement.async_initialize()
+    assert list(replacement.jobs) == ["valid"]
+    await replacement.async_unload()
+
+
+async def test_duplicate_ids_retained_without_running_and_backup_preserved(hass):
+    store = DeferredActionsStorage(hass)
+    path = Path(store._store.path)
+    rows = [_valid_record(), _valid_record()]
+    original = await hass.async_add_executor_job(_write_store, path, rows, 1)
+    jobs, invalid = await store.async_load()
+    assert not jobs and len(invalid) == 2
+    await store.async_save(jobs)
+    assert json.loads(await hass.async_add_executor_job(path.read_bytes))["data"]["jobs"] == rows
+    backup = path.with_name(f"{path.name}.v1.1.bak")
+    assert await hass.async_add_executor_job(backup.read_bytes) == original

@@ -116,7 +116,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DeferredActionsConfigEnt
         except Exception:
             _LOGGER.exception("Error unregistering Deferred Actions services after setup failure")
         try:
-            await manager.async_unload()
+            await manager.async_unload(flush=False)
         except Exception:
             _LOGGER.exception("Error unloading Deferred Actions manager after setup failure")
         raise
