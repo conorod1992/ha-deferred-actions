@@ -219,3 +219,66 @@ async def test_active_user_losing_control_after_create_cannot_run(hass, entry, r
     assert outcome["status"] == "failed"
     assert "Unauthorized" in outcome["last_error"]
     assert not recorded
+
+
+@pytest.mark.parametrize("role", ["admin", "restricted"])
+async def test_policy_change_while_compiling_must_prevent_dispatch(
+    hass, entry, recorded, hass_admin_user, role, monkeypatch
+):
+    """Use real HA validation, then simulate a change before Script starts."""
+    from custom_components.deferred_actions import executor
+
+    manager = entry.runtime_data.manager
+    if role == "admin":
+        user = hass_admin_user
+        operation, data = "create", dict(CREATE)
+    else:
+        user = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
+        operation, data = "create_safe", dict(SAFE)
+
+        async def turn_off(call):
+            recorded.append(call)
+
+        hass.services.async_register("switch", "turn_off", turn_off)
+    result = await async_dispatch(manager, operation, data, Context(user_id=user.id))
+    compile_actions = executor.async_compile_sequence
+
+    async def delayed_validation(*args):
+        runtime = await compile_actions(*args)
+        if role == "admin":
+            await hass.auth.async_update_user(user, group_ids=[GROUP_ID_USER])
+        else:
+            manager.update_options({"safe_blocked_actions": ["switch.turn_off"]})
+        return runtime
+
+    monkeypatch.setattr(executor, "async_compile_sequence", delayed_validation)
+    outcome = await manager.async_execute_now(result["job"]["id"])
+    assert not recorded
+    assert outcome["status"] == "failed"
+    assert ("Unauthorized" if role == "admin" else "blocked") in outcome["last_error"]
+
+
+async def test_revocation_during_start_journal_prevents_run_for(
+    hass, entry, hass_admin_user, recorded, monkeypatch
+):
+    manager = entry.runtime_data.manager
+    journal = manager.async_record_start
+
+    async def delayed_journal(*args, **kwargs):
+        await journal(*args, **kwargs)
+        await hass.auth.async_update_user(hass_admin_user, group_ids=[GROUP_ID_USER])
+
+    monkeypatch.setattr(manager, "async_record_start", delayed_journal)
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            DOMAIN,
+            "run_for",
+            {
+                "duration": "00:20:00",
+                "start_sequence": {"action": "probe.record"},
+                "end_sequence": {"action": "probe.record"},
+            },
+            blocking=True,
+            context=Context(user_id=hass_admin_user.id),
+        )
+    assert not recorded and not manager.jobs and not manager._start_intents

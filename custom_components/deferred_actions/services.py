@@ -362,6 +362,8 @@ async def async_run_for(
         # recorded rollback would now affect a previously-on device, abort
         # without sending either half of the operation.
         try:
+            if context is not None:
+                await async_authorize(manager.hass, context)
             validate_end_services(manager.hass, end_sequence)
             if recovery_sequence(manager.hass, start_sequence, end_sequence) != (
                 recovery,

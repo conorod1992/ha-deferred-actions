@@ -720,6 +720,10 @@ class DeferredActionsManager:
                     JobStatus.MISSED, "Execution time passed outside the allowed window"
                 )
 
+        async def before_run() -> None:
+            await async_check_execution(self.hass, job, self.options)
+            check_window()
+
         interrupted = False
         try:
             # Start eagerly inside the try, but release the queue lock before
@@ -730,7 +734,7 @@ class DeferredActionsManager:
             await async_check_execution(self.hass, job, self.options)
             conditions_pass = await async_conditions_pass(self.hass, job)
             if conditions_pass:
-                warning = await async_execute_job(self.hass, job, before_run=check_window)
+                warning = await async_execute_job(self.hass, job, before_run=before_run)
                 if job.linkage.get("phase") == "recovering" and (
                     job.linkage.get("incomplete")
                     or warning

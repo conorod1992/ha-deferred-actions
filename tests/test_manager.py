@@ -121,7 +121,7 @@ async def test_due_execution_is_durable_before_action_starts(manager) -> None:
     manager._storage.async_save.reset_mock()
 
     async def assert_claim_saved(_hass, stored_job, *, before_run) -> None:
-        before_run()
+        await before_run()
         assert manager._storage.async_save.await_count == 1
         assert stored_job.status == JobStatus.EXECUTING
 
@@ -146,7 +146,7 @@ async def test_unload_cancels_owned_in_flight_execution(manager) -> None:
     cancelled = asyncio.Event()
 
     async def wait_forever(_hass, _job, *, before_run) -> None:
-        before_run()
+        await before_run()
         started.set()
         try:
             await asyncio.Event().wait()
