@@ -217,3 +217,48 @@ async def test_real_entity_service_still_requires_a_matching_entity(hass, entry,
         )
         assert (await manager.async_execute_now(job["id"]))["status"] == "failed"
     assert not recorded
+
+
+@pytest.mark.parametrize("kind", ["rename", "retarget", "new_grace", "reschedule"])
+async def test_edit_during_startup_wait_rechecks_the_current_revision(hass, entry, recorded, kind):
+    manager = entry.runtime_data.manager
+    job = await prepare(manager, "boiler")
+    job.execute_at = manager._activated_at - timedelta(seconds=5)
+    manager._startup_pending[job.id] = job.revision
+    await manager._async_due_callback(utc_now())
+    first_deadline = manager._readiness[job.id].deadline
+    target = "switch.replacement" if kind == "retarget" else "switch.boiler"
+    changes = {
+        "rename": {"name": "Still warming up"},
+        "retarget": {"sequence": [{"action": "probe.record", "target": {"entity_id": target}}]},
+        "new_grace": {"overdue_grace": {"seconds": 20}},
+        "reschedule": {"delay": {"hours": 1}},
+    }
+    updated = await manager.async_update(job.id, expected_revision=job.revision, **changes[kind])
+    if kind == "reschedule":
+        assert not updated["waiting_for_targets"]
+        assert job.id not in manager._startup_pending
+        assert job.id not in manager._readiness
+        return
+    assert updated["waiting_for_targets"]
+    await manager._async_due_callback(utc_now())
+    assert job.status == "pending" and not recorded
+    assert manager._startup_pending[job.id] == job.revision
+    expected = (
+        job.execute_at + timedelta(seconds=20, microseconds=1)
+        if kind == "new_grace"
+        else first_deadline
+    )
+    assert manager._readiness[job.id].deadline == expected
+    done = asyncio.Event()
+    manager.async_subscribe(lambda ev: done.set() if ev["event"] == "job_completed" else None)
+    if kind == "retarget":
+        hass.states.async_set("switch.boiler", "on")
+        await hass.async_block_till_done()
+        assert not recorded
+    hass.states.async_set(target, "on")
+    async with asyncio.timeout(3):
+        await done.wait()
+    assert len(recorded) == 1
+    assert target in recorded[0].data["entity_id"]
+    assert not manager._readiness

@@ -454,10 +454,20 @@ class DeferredActionsManager:
             return
         for key, revision in list(self._startup_pending.items()):
             job = self.jobs.get(key)
-            if job is None or job.status != JobStatus.PENDING or job.revision != revision:
-                self._startup_pending.pop(key)
-                if wait := self._readiness.pop(key, None):
-                    wait.unsubscribe()
+            if job is not None and job.status == JobStatus.PENDING:
+                if job.revision == revision:
+                    continue
+                # Editing an overdue job must not turn it into a live timer.
+                # Re-evaluate the edited targets and window, keeping the cap
+                # anchored to activation. A future reschedule ends the wait.
+                if job.execute_at <= utc_now():
+                    self._startup_pending[key] = job.revision
+                    if wait := self._readiness.get(key):
+                        wait.recheck = True
+                    continue
+            self._startup_pending.pop(key)
+            if wait := self._readiness.pop(key, None):
+                wait.unsubscribe()
         wake_times = [
             wait.deadline
             if (wait := self._readiness.get(j.id)) and not wait.recheck
