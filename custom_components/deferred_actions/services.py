@@ -123,7 +123,7 @@ SERVICE_SCHEMAS = {
             vol.Optional("job_key"): vol.Any(None, _NONEMPTY_STRING),
             vol.Optional("tags"): [str],
             vol.Optional("conflict_mode"): _CONFLICT_MODE,
-            vol.Optional("conditions"): list,
+            vol.Optional("conditions"): _SEQUENCE,
             vol.Optional("condition_failure"): vol.In(("skip", "cancel", "fail")),
             vol.Optional("overdue_policy"): _OVERDUE_POLICY,
             vol.Optional("overdue_grace"): _DURATION_SCHEMA,

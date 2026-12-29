@@ -210,6 +210,8 @@ class DeferredJob:
         for key in ("terminal_reason", "last_error"):
             if values.get(key) is not None and not isinstance(values[key], str):
                 raise ValueError(f"Stored {key} is invalid")
+        if not isinstance(values["attribution"].get("restricted", False), bool):
+            raise ValueError("Stored restriction flag is invalid")
         for key in ("created_by_user_id", "execution_user_id"):
             user_id = values["attribution"].get(key)
             if user_id is not None and (not isinstance(user_id, str) or not user_id.strip()):

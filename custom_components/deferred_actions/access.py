@@ -8,8 +8,15 @@ from homeassistant.auth.models import User
 from homeassistant.auth.permissions.const import POLICY_CONTROL, POLICY_READ
 from homeassistant.core import Context, HomeAssistant, valid_entity_id
 from homeassistant.exceptions import Unauthorized
+from homeassistant.helpers.template import is_template_string
 
-from .const import CONF_SAFE_ALLOWED_DOMAINS, CONF_SAFE_BLOCKED_ACTIONS, CONFLICT_KEEP_ALL
+from .const import (
+    CONF_SAFE_ALLOWED_DOMAINS,
+    CONF_SAFE_BLOCKED_ACTIONS,
+    CONFLICT_KEEP_ALL,
+    SAFE_ACTIONS,
+    SAFE_DATA_KEYS,
+)
 from .models import DeferredJob, UnsafeActionError
 
 
@@ -35,6 +42,94 @@ async def async_authorize(
     return user
 
 
+def _contains_template(value: Any) -> bool:
+    if isinstance(value, str):
+        return is_template_string(value)
+    if isinstance(value, dict):
+        return any(
+            _contains_template(key) or _contains_template(item) for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(_contains_template(item) for item in value)
+    return False
+
+
+def validate_safe_config(
+    requested: str | None,
+    entities: list[str],
+    service_data: dict,
+    conditions: list[dict],
+    options: dict,
+) -> None:
+    """Apply the same allowlist at ingress and before any stored restricted job runs."""
+    if not isinstance(requested, str) or requested.count(".") != 1:
+        raise UnsafeActionError("action must be a literal domain.action name")
+    if _contains_template(requested):
+        raise UnsafeActionError("templates are not allowed by create_safe")
+    domain, operation = requested.split(".", 1)
+    allowed_domains = set(options[CONF_SAFE_ALLOWED_DOMAINS])
+    blocked_actions = set(options[CONF_SAFE_BLOCKED_ACTIONS])
+    if requested in blocked_actions:
+        raise UnsafeActionError(f"{requested} is explicitly blocked")
+    if domain not in allowed_domains:
+        raise UnsafeActionError(f"domain {domain} is not enabled for safe scheduling")
+    if operation not in SAFE_ACTIONS.get(domain, set()):
+        raise UnsafeActionError(f"{requested} is not in the conservative safe action set")
+    if (
+        not isinstance(entities, list)
+        or not entities
+        or any(
+            not isinstance(entity, str)
+            or _contains_template(entity)
+            or entity.strip() != entity
+            or not valid_entity_id(entity)
+            or entity.split(".", 1)[0] != domain
+            for entity in entities
+        )
+    ):
+        raise UnsafeActionError("target_entities must be literal entity IDs in the action domain")
+    if not isinstance(service_data, dict):
+        raise UnsafeActionError("Safe action data must be a mapping")
+    unsupported = set(service_data) - SAFE_DATA_KEYS
+    if unsupported:
+        raise UnsafeActionError(
+            f"service data keys are not allowed: {', '.join(sorted(unsupported))}"
+        )
+    if _contains_template(service_data):
+        raise UnsafeActionError("templates are not allowed by create_safe")
+    for item in conditions or []:
+        if not isinstance(item, dict) or item.get("condition") not in {
+            "state",
+            "numeric_state",
+        }:
+            raise UnsafeActionError(
+                "create_safe only accepts simple state or numeric_state conditions"
+            )
+        allowed_condition_keys = (
+            {"condition", "entity_id", "state", "attribute"}
+            if item.get("condition") == "state"
+            else {"condition", "entity_id", "above", "below", "attribute"}
+        )
+        if set(item) - allowed_condition_keys:
+            raise UnsafeActionError("safe condition contains unsupported fields")
+        condition_entities = item.get("entity_id")
+        condition_entities = (
+            [condition_entities] if isinstance(condition_entities, str) else condition_entities
+        )
+        if (
+            _contains_template(item)
+            or not isinstance(condition_entities, list)
+            or not condition_entities
+            or any(
+                not isinstance(entity, str)
+                or entity.strip() != entity
+                or not valid_entity_id(entity)
+                for entity in condition_entities
+            )
+        ):
+            raise UnsafeActionError("safe conditions require literal entity IDs and no templates")
+
+
 def check_safe_permissions(user: User, targets: list[str], conditions: list[dict]) -> None:
     """Require control of every target and read access to condition inputs."""
     for target in targets:
@@ -47,8 +142,8 @@ def check_safe_permissions(user: User, targets: list[str], conditions: list[dict
         for key in ("above", "below", "state"):
             value = condition.get(key)
             for item in value if isinstance(value, list) else [value]:
-                if isinstance(item, str) and valid_entity_id(item):
-                    inputs.append(item)
+                if isinstance(item, str) and valid_entity_id(item.lower()):
+                    inputs.append(item.lower())
         for entity in inputs:
             if not user.permissions.check_entity(entity, POLICY_READ):
                 raise Unauthorized(user_id=user.id, entity_id=entity)
@@ -75,13 +170,16 @@ async def async_check_execution(hass: HomeAssistant, job: DeferredJob, options: 
     if limited:
         if user is None:
             raise Unauthorized
-        action = job.sequence[0]["action"]
-        if (
-            action.partition(".")[0] not in options[CONF_SAFE_ALLOWED_DOMAINS]
-            or action in options[CONF_SAFE_BLOCKED_ACTIONS]
-        ):
-            raise UnsafeActionError("This restricted action is no longer enabled")
-        check_safe_permissions(user, job.target_entities, job.conditions)
+        if len(job.sequence) != 1 or set(job.sequence[0]) != {"action", "target", "data"}:
+            raise UnsafeActionError("Expected one restricted action")
+        step = job.sequence[0]
+        target = step["target"]
+        if not isinstance(target, dict) or set(target) != {"entity_id"}:
+            raise UnsafeActionError("Expected only literal entity targets")
+        entities = target["entity_id"]
+        validate_safe_config(step["action"], entities, step["data"], job.conditions, options)
+        # Check the literal dispatch targets, independent of the queue's search indexes.
+        check_safe_permissions(user, entities, job.conditions)
 
 
 def needs_review(job: DeferredJob) -> bool:

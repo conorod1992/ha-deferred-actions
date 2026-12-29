@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from homeassistant.auth.models import User
 from homeassistant.const import EVENT_STATE_CHANGED, STATE_UNAVAILABLE
-from homeassistant.core import Context, CoreState, HomeAssistant, callback, valid_entity_id
+from homeassistant.core import Context, CoreState, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
@@ -30,6 +30,7 @@ from .access import (
     check_safe_permissions,
     needs_review,
     restrict_conflict_mode,
+    validate_safe_config,
 )
 from .const import (
     CONDITION_CANCEL,
@@ -42,8 +43,6 @@ from .const import (
     CONF_OVERDUE_GRACE_MINUTES,
     CONF_OVERDUE_POLICY,
     CONF_READY_TIMEOUT,
-    CONF_SAFE_ALLOWED_DOMAINS,
-    CONF_SAFE_BLOCKED_ACTIONS,
     CONFLICT_CANCEL,
     CONFLICT_KEEP_ALL,
     CONFLICT_MODES,
@@ -56,8 +55,6 @@ from .const import (
     OVERDUE_EXECUTE,
     OVERDUE_GRACE,
     OVERDUE_POLICIES,
-    SAFE_ACTIONS,
-    SAFE_DATA_KEYS,
     SIGNAL_PANEL,
     SIGNAL_UPDATE,
 )
@@ -1175,16 +1172,6 @@ class DeferredActionsManager:
             await self.async_abort_create(prepared)
             raise
 
-    @staticmethod
-    def _contains_template(value: Any) -> bool:
-        if isinstance(value, str):
-            return "{{" in value or "{%" in value
-        if isinstance(value, dict):
-            return any(DeferredActionsManager._contains_template(item) for item in value.values())
-        if isinstance(value, list):
-            return any(DeferredActionsManager._contains_template(item) for item in value)
-        return False
-
     async def async_create_safe(
         self,
         *,
@@ -1219,69 +1206,9 @@ class DeferredActionsManager:
         if bool(action) == bool(service):
             raise UnsafeActionError("Provide exactly one of action or service")
         requested = action or service
-        if not isinstance(requested, str) or requested.count(".") != 1:
-            raise UnsafeActionError("action must be a literal domain.action name")
-        if self._contains_template(requested):
-            raise UnsafeActionError("templates are not allowed by create_safe")
-        domain, operation = requested.split(".", 1)
-        allowed_domains = set(self.options[CONF_SAFE_ALLOWED_DOMAINS])
-        blocked_actions = set(self.options[CONF_SAFE_BLOCKED_ACTIONS])
-        if requested in blocked_actions:
-            raise UnsafeActionError(f"{requested} is explicitly blocked")
-        if domain not in allowed_domains:
-            raise UnsafeActionError(f"domain {domain} is not enabled for safe scheduling")
-        if operation not in SAFE_ACTIONS.get(domain, set()):
-            raise UnsafeActionError(f"{requested} is not in the conservative safe action set")
         entities = [target_entities] if isinstance(target_entities, str) else list(target_entities)
-        if not entities or any(
-            not isinstance(entity, str)
-            or self._contains_template(entity)
-            or not valid_entity_id(entity)
-            or entity.split(".", 1)[0] != domain
-            for entity in entities
-        ):
-            raise UnsafeActionError(
-                "target_entities must be literal entity IDs in the action domain"
-            )
         service_data = dict(data or {})
-        unsupported = set(service_data) - SAFE_DATA_KEYS
-        if unsupported:
-            raise UnsafeActionError(
-                f"service data keys are not allowed: {', '.join(sorted(unsupported))}"
-            )
-        if self._contains_template(service_data):
-            raise UnsafeActionError("templates are not allowed by create_safe")
-        for item in conditions or []:
-            if not isinstance(item, dict) or item.get("condition") not in {
-                "state",
-                "numeric_state",
-            }:
-                raise UnsafeActionError(
-                    "create_safe only accepts simple state or numeric_state conditions"
-                )
-            allowed_condition_keys = (
-                {"condition", "entity_id", "state", "attribute"}
-                if item.get("condition") == "state"
-                else {"condition", "entity_id", "above", "below", "attribute"}
-            )
-            if set(item) - allowed_condition_keys:
-                raise UnsafeActionError("safe condition contains unsupported fields")
-            condition_entities = item.get("entity_id")
-            condition_entities = (
-                [condition_entities] if isinstance(condition_entities, str) else condition_entities
-            )
-            if (
-                self._contains_template(item)
-                or not isinstance(condition_entities, list)
-                or not condition_entities
-                or any(
-                    not isinstance(entity, str) or not valid_entity_id(entity)
-                    for entity in condition_entities
-                )
-            ):
-                raise UnsafeActionError(
-                    "safe conditions require literal entity IDs and no templates"
-                )
+        validate_safe_config(requested, entities, service_data, conditions or [], self.options)
         safe_attribution = dict(attribution or {})
         safe_attribution["interface"] = "create_safe"
         if restricted_user:
