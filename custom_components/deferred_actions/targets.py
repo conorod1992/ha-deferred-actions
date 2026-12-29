@@ -7,6 +7,7 @@ from typing import Any
 
 from homeassistant.const import STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.template import is_template_string
 
 from .models import literal_entities
@@ -28,6 +29,20 @@ else:
 
 
 _ENTITY_DOMAINS = frozenset(Platform) | {"homeassistant"}
+
+
+def static_enabled(step: dict) -> bool | None:
+    """Match HA's literal enabled values without rendering templates early."""
+    value = step.get("enabled", True)
+    if isinstance(value, bool):
+        return value
+    try:
+        return cv.boolean(value)
+    except Exception:
+        # The HA action schema also accepts templates. Its boolean validator
+        # can raise either voluptuous.Invalid or probatio.Invalid across HA
+        # versions. Leave any non-literal value for HA to validate and render.
+        return None
 
 
 def uses_entity_targets(action: str) -> bool:
@@ -95,7 +110,7 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
     status = TargetStatus()
     for step in sequence:
         action = step.get("action") or step.get("service")
-        if not isinstance(action, str) or step.get("enabled", True) is not True:
+        if not isinstance(action, str) or static_enabled(step) is not True:
             continue
         target = step.get("target")
         if not target:

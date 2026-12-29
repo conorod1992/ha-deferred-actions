@@ -158,3 +158,55 @@ automation:
     hass.states.async_set("switch.probe", "off")
     assert (await call(hass, "execute_now", job_id=job.id))["status"] == "completed"
     assert len(recorded) == 1
+
+
+@pytest.mark.parametrize("enabled", [False, "false"])
+async def test_disabled_sequence_is_skipped(hass, entry, recorded, enabled):
+    job = await call(
+        hass,
+        "create",
+        name="Disabled",
+        delay="00:05:00",
+        sequence=[{"action": "probe.record", "enabled": enabled}] * 2,
+    )
+    result = await call(hass, "execute_now", job_id=job["id"])
+    assert result["status"] == "skipped"
+    assert "disabled" in result["terminal_reason"].lower() and not recorded
+
+
+async def test_quoted_enabled_still_checks_missing_entity(hass, entry, recorded):
+    job = await call(
+        hass,
+        "create",
+        name="Offline",
+        delay="00:05:00",
+        sequence={
+            "action": "probe.record",
+            "enabled": "true",
+            "target": {"entity_id": "switch.absent"},
+        },
+    )
+    result = await call(hass, "execute_now", job_id=job["id"])
+    assert result["status"] == "failed" and not recorded
+
+
+async def test_mixed_enabled_and_template_steps_keep_runtime_semantics(hass, entry, recorded):
+    job = await call(
+        hass,
+        "create",
+        name="Conditional step",
+        delay="00:05:00",
+        sequence=[
+            {"action": "probe.record", "enabled": "off", "data": {"kind": "disabled"}},
+            {
+                "action": "probe.record",
+                "enabled": "{{ 2 + 3 == 5 }}",
+                "data": {"kind": "{{ states('switch.probe') }}"},
+            },
+        ],
+    )
+    assert job["sequence"][1]["enabled"] == "{{ 2 + 3 == 5 }}"
+    hass.states.async_set("switch.probe", "off")
+    outcome = await call(hass, "execute_now", job_id=job["id"])
+    assert outcome["status"] == "completed"
+    assert [call.data["kind"] for call in recorded] == ["off"]

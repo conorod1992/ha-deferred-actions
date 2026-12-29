@@ -149,6 +149,8 @@ async def async_execute_job(
     # Validation can yield while HA loads an integration. Recheck authority
     # and time before the first effect, never between steps of a running job.
     await before_run()
+    if all(step.get("enabled", True) is False for step in sequence):
+        raise ScriptAborted("All action steps are disabled")
     targets = inspect_targets(hass, job.sequence)
     if targets.warning and not targets.ready and len(sequence) == 1:
         raise ExecutionFailedError(targets.warning)
