@@ -43,7 +43,7 @@ test("keyboard-only dialog focus, Escape and return focus", async ({ panel, page
   await page.keyboard.press("Enter");
   const search = page
     .getByPlaceholder("Search", { exact: true })
-    .or(page.getByRole("textbox", { name: "Search action" }))
+    .or(page.getByRole("textbox", { name: /^Search(?: actions?)?$/i }))
     .first();
   await expect(search).toBeVisible();
   await expect(search).toBeFocused();

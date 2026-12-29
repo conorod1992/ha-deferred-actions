@@ -1,5 +1,20 @@
 import { test, expect, command } from "./fixtures.mjs";
 
+// HA 2025.12 presents a dialog with list items and text chips. Other HA
+// releases expose options and named buttons. Assert the selected label
+// inside the actual picker, then verify the saved IDs and service effects.
+const targetOption = (page, label) =>
+  page
+    .getByRole("option", { name: label })
+    // Supporting text may also mention the area of a device or entity.
+    .or(
+      page.getByRole("dialog", { name: "Select option" }).locator('[slot="headline"]').filter({ hasText: label }),
+    )
+    .first();
+
+const selectedLabel = (picker, label) =>
+  picker.getByRole("button", { name: label }).or(picker.getByText(label)).first();
+
 test("native action and condition editors preserve nested YAML and targets", async ({ panel, page }) => {
   const name = "Nested heating schedule";
   const { job } = await command(page, "create", {
@@ -29,7 +44,7 @@ test("native action and condition editors preserve nested YAML and targets", asy
   await actions.locator("ha-automation-action-row").first().getByRole("heading").first().click();
   const saved = actions.locator("ha-target-picker").first();
   await expect(saved).toBeVisible();
-  await expect(saved.getByRole("button", { name: /Heater relay/ }).first()).toBeVisible();
+  await expect(selectedLabel(saved, /Heater relay/)).toBeVisible();
   for (const section of [actions, conditions]) {
     await section.locator(".editor-mode-toggle").click();
     await expect(section.locator("textarea.yaml")).toBeVisible();
@@ -48,7 +63,13 @@ for (const kind of ["device", "area", "entity"]) {
     const name = "Timed heater by " + kind;
     await panel.locator(".create-actions button").first().click();
     await panel.locator("input[name=name]").fill(name);
-    await panel.locator("select[aria-label='Start action']").selectOption("switch.turn_on");
+    const start = panel.locator("select[aria-label='Start action']");
+    const initial = await panel.evaluate((element) =>
+      element.hass.services.light?.turn_on ? "light" : "switch",
+    );
+    await expect(start).toHaveValue(initial + ".turn_on");
+    await expect(panel.locator("select[aria-label='End action']")).toHaveValue(initial + ".turn_off");
+    await start.selectOption("switch.turn_on");
     await expect(panel.locator("select[aria-label='End action']")).toHaveValue("switch.turn_off");
     const target = panel.locator(".run-target ha-target-picker");
     await expect(target).toBeVisible();
@@ -66,10 +87,13 @@ for (const kind of ["device", "area", "entity"]) {
       )
       .first();
     if (await search.isVisible()) await search.fill(kind === "entity" ? "Heater relay" : "Kitchen");
-    const option = page.getByRole("option", { name: label }).first();
+    const option = targetOption(page, label);
     await expect(option).toBeVisible();
     await option.click();
-    await expect(target.getByRole("button", { name: label }).first()).toBeVisible();
+    await expect(selectedLabel(target, label)).toBeVisible();
+    await expect
+      .poll(() => panel.evaluate((element, key) => Boolean(element.runForTarget[key]?.length), kind + "_id"))
+      .toBe(true);
     await panel.locator(".editor-footer button.primary").click();
     await expect(panel.locator(".editor-dialog")).toHaveCount(0);
     const job = (await command(page, "get", { name })).job;
@@ -91,7 +115,7 @@ test("add actions and conditions using the native editors", async ({ panel, page
     .click();
   const input = page
     .getByPlaceholder("Search", { exact: true })
-    .or(page.getByRole("textbox", { name: "Search action" }))
+    .or(page.getByRole("textbox", { name: /^Search(?: actions?)?$/i }))
     .first();
   await input.fill("turn off");
   const pick = page
@@ -107,11 +131,8 @@ test("add actions and conditions using the native editors", async ({ panel, page
       .getByRole("button", { name: /add target/i })
       .first()
       .click();
-  await page
-    .getByRole("option", { name: /^Heater relay/ })
-    .first()
-    .click();
-  await expect(target.getByRole("button", { name: /Heater relay/ }).first()).toBeVisible();
+  await targetOption(page, /^Heater relay/).click();
+  await expect(selectedLabel(target, /Heater relay/)).toBeVisible();
   const conditions = panel.locator(".conditions-editor");
   await conditions.locator("summary").click();
   await conditions
@@ -120,7 +141,7 @@ test("add actions and conditions using the native editors", async ({ panel, page
     .click();
   await page
     .getByPlaceholder("Search", { exact: true })
-    .or(page.getByRole("textbox", { name: "Search condition" }))
+    .or(page.getByRole("textbox", { name: /^Search(?: conditions?)?$/i }))
     .first()
     .fill("time");
   await page

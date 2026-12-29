@@ -83,7 +83,7 @@ export const test = base.extend({
         unavailable.add("TypeError: Importing a module script failed.");
       }
     });
-    // HA 2024.12 ha-sidebar also unsubscribes its old persistent notification
+    // HA 2024.12 and 2025.12 ha-sidebar also unsubscribes its old persistent notification
     // ID after reconnect. Only account for that precise WS response and its
     // corresponding rejection, never for a panel or unknown subscription.
     const notificationIds = new Set();
@@ -151,10 +151,24 @@ export const test = base.extend({
       if (event.type() === "error") log.push(event.text());
     });
     const panel = page.locator("deferred-actions-panel");
-    const legacy = server.current.version.startsWith("2024.12.");
-    await page.addInitScript((oldHA) => {
+    const legacy = /^202[45]\.12\./.test(server.current.version);
+    const launchTransition = browserName === "webkit" && server.current.version.startsWith("2025.12.");
+    await page.addInitScript(({ oldHA, launchTransition }) => {
       window.addEventListener("unhandledrejection", (event) => {
         console.error("Unhandled rejection", event.reason?.code, event.reason?.message);
+        // HA 2025.12 calls startViewTransition twice when removing
+        // ha-launch-screen. WebKit can reject the first ready promise.
+        // Check the direct native caller and retain the console attachment.
+        if (
+          launchTransition &&
+          event.reason?.name === "AbortError" &&
+          event.reason.message === "Old view transition aborted by new view transition." &&
+          event.reason.stack?.startsWith(
+            `startViewTransition@[native code]\n@${location.origin}/frontend_latest/app.`,
+          )
+        ) {
+          event.preventDefault();
+        }
         if (
           oldHA &&
           event.reason?.code === "not_found" &&
@@ -165,7 +179,7 @@ export const test = base.extend({
           event.preventDefault();
         }
       });
-    }, legacy);
+    }, { oldHA: legacy, launchTransition });
     await login(page, server, "admin");
     await expect(panel.locator("h1")).toHaveText("Deferred Actions", { timeout: 30_000 });
     await use(panel);
