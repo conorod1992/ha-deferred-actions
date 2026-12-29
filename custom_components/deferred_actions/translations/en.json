@@ -71,6 +71,9 @@
     }
   },
   "exceptions": {
+    "not_loaded": {"message": "Deferred Actions is reloading. Wait for setup to finish and try again."},
+    "job_key_conflict": {"message": "Another active job uses this key."},
+    "execution_failed": {"message": "The deferred action could not finish."},
     "storage_unavailable": {"message": "The queue could not be saved. Check storage and try again."},
     "invalid_condition": {"message": "The execution conditions are invalid."},
     "unsafe_action": {"message": "The requested action is not allowed by restricted scheduling."}

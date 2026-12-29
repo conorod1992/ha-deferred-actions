@@ -4,7 +4,7 @@ create:
   fields:
     name: {required: true, selector: {text: {}}}
     description: {selector: {text: {multiline: true}}}
-    execute_at: {description: Offset-aware ISO 8601 date-time., selector: {text: {}}}
+    execute_at: {description: ISO date and time. Defaults to the Home Assistant time zone., selector: {text: {}}}
     delay: {selector: {duration: {enable_day: true}}}
     sequence: {required: true, selector: {object: {}}}
     job_key: {selector: {text: {}}}
@@ -17,8 +17,8 @@ create:
       selector: {select: {translation_key: condition_failure, options: [skip, cancel, fail]}}
     overdue_policy:
       selector: {select: {translation_key: overdue_policy, options: [execute, skip, execute_within_grace]}}
-    overdue_grace: {description: Optional grace duration for execute_within_grace., selector: {duration: {enable_day: true}}}
-    valid_until: {description: Offset-aware absolute validity cutoff., selector: {text: {}}}
+    overdue_grace: {description: Optional time limit for overdue actions., selector: {duration: {enable_day: true}}}
+    valid_until: {description: ISO date and time after which the job must never start., selector: {text: {}}}
 create_safe:
   name: Create (restricted)
   description: Schedule one conservatively allowed literal action. This is not a complete permission sandbox.
@@ -27,7 +27,7 @@ create_safe:
     action: {required: true, description: Literal service/action such as light.turn_off., selector: {text: {}}}
     target_entities: {required: true, selector: {entity: {multiple: true}}}
     data: {description: Limited non-template action data., selector: {object: {}}}
-    execute_at: {description: Offset-aware ISO 8601 date-time., selector: {text: {}}}
+    execute_at: {description: ISO date and time. Defaults to the Home Assistant time zone., selector: {text: {}}}
     delay: {selector: {duration: {enable_day: true}}}
     description: {selector: {text: {multiline: true}}}
     job_key: {selector: {text: {}}}
@@ -36,7 +36,7 @@ create_safe:
     condition_failure: {default: skip, selector: {select: {translation_key: condition_failure, options: [skip, cancel, fail]}}}
     overdue_policy: {selector: {select: {translation_key: overdue_policy, options: [execute, skip, execute_within_grace]}}}
     overdue_grace: {selector: {duration: {enable_day: true}}}
-    valid_until: {description: Offset-aware absolute validity cutoff., selector: {text: {}}}
+    valid_until: {description: ISO date and time after which the job must never start., selector: {text: {}}}
 run_for:
   name: Run for
   description: Run a start action immediately and schedule an end action.

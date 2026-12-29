@@ -384,6 +384,10 @@ class DeferredActionsManager:
     async def _durable_save_with_rollback_locked(self, snapshots: dict[str, DeferredJob]) -> None:
         """Persist queue state, restoring existing records if persistence fails."""
         try:
+            # Authorization or action validation may have yielded while this
+            # entry was being replaced. The new manager now owns the file.
+            if not self.available:
+                raise ManagerUnavailableError("Deferred Actions is reloading")
             await self._save_and_schedule_locked()
         except BaseException:
             self.jobs.update(snapshots)
@@ -857,6 +861,23 @@ class DeferredActionsManager:
             raise ValueError(f"conflict_mode must be one of {', '.join(CONFLICT_MODES)}")
         return name.strip(), list(tags), list(target_entities)
 
+    def _key_matches(self, candidate: DeferredJob, mode: str) -> list[DeferredJob]:
+        """Never implicitly cancel, replace or adopt the key of a live execution."""
+        key = candidate.job_key
+        if not key:
+            return []
+        matches = []
+        for existing in self.jobs.values():
+            if existing.job_key != key:
+                continue
+            if existing.status in {JobStatus.PENDING, JobStatus.PAUSED}:
+                matches.append(existing)
+            elif existing.status == JobStatus.EXECUTING and (
+                mode != CONFLICT_KEEP_ALL or candidate.attribution.get("restricted")
+            ):
+                raise ConflictError("A running job already uses that job key")
+        return matches
+
     async def async_prepare_create(
         self,
         *,
@@ -927,13 +948,7 @@ class DeferredActionsManager:
         async with self._lock:
             if self._unloaded:
                 raise ConflictError("The manager is unloading")
-            matches = [
-                j
-                for j in self.jobs.values()
-                if job_key
-                and j.job_key == job_key
-                and j.status in {JobStatus.PENDING, JobStatus.PAUSED}
-            ]
+            matches = self._key_matches(job, mode)
             if matches and mode == CONFLICT_REJECT:
                 raise ConflictError(f"An active job already uses job_key {job_key}")
             if job_key and mode != CONFLICT_KEEP_ALL:
@@ -1000,13 +1015,7 @@ class DeferredActionsManager:
             ):
                 raise ConflictError("The create reservation is no longer valid")
             try:
-                matches = [
-                    job
-                    for job in self.jobs.values()
-                    if candidate.job_key
-                    and job.job_key == candidate.job_key
-                    and job.status in {JobStatus.PENDING, JobStatus.PAUSED}
-                ]
+                matches = self._key_matches(candidate, mode)
                 if candidate.attribution.get("restricted") and (
                     matches or candidate.job_key in self._create_reservations
                 ):
@@ -1279,6 +1288,8 @@ class DeferredActionsManager:
     async def async_read(self, operation: str, *, panel: bool, **filters: Any) -> dict[str, Any]:
         """Do not publish an in-flight mutation that may still roll back."""
         async with self._lock:
+            if not self.available:
+                raise ManagerUnavailableError("Deferred Actions is reloading")
             if operation == "get":
                 return {"job": self.async_get(**filters)}
             result = self.async_list(**filters)
@@ -1432,7 +1443,7 @@ class DeferredActionsManager:
                             for other in self.jobs.values()
                             if other.id != job.id
                             and other.job_key == new_job_key
-                            and other.status in {JobStatus.PENDING, JobStatus.PAUSED}
+                            and other.status not in HISTORY_STATUSES
                         ),
                         None,
                     )

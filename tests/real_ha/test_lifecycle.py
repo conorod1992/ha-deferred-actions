@@ -3,8 +3,12 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from custom_components.deferred_actions.const import DOMAIN, STORAGE_KEY
+from custom_components.deferred_actions.models import ManagerUnavailableError
 from custom_components.deferred_actions.services import SERVICE_NAMES
+from custom_components.deferred_actions.storage import DeferredActionsStorage
 
 
 async def test_real_panel_and_reload(hass, entry, recorded, hass_ws_client):
@@ -109,3 +113,26 @@ async def test_connected_admin_sees_new_manager_after_entry_reload(
     await client.send_json({"id": 3, "type": f"{DOMAIN}/list"})
     assert (await client.receive_json())["id"] == 3
     await client.close()
+
+
+async def test_stale_manager_cannot_overwrite_reloaded_queue(hass, entry, recorded):
+    old = entry.runtime_data.manager
+    first = await old.async_create(
+        name="First", delay={"hours": 1}, sequence=[{"action": "probe.record"}]
+    )
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    current = entry.runtime_data.manager
+    second = await current.async_create(
+        name="Second", delay={"hours": 1}, sequence=[{"action": "probe.record"}]
+    )
+    with pytest.raises(ManagerUnavailableError):
+        await old.async_delete(first["id"])
+    with pytest.raises(ManagerUnavailableError):
+        await old.async_cancel_all(confirm_bulk=True, statuses=["pending"])
+    with pytest.raises(ManagerUnavailableError):
+        await old.async_read("list", panel=True)
+    jobs, invalid = await DeferredActionsStorage(hass).async_load()
+    assert not invalid
+    assert set(jobs) == {first["id"], second["id"]}
+    assert all(job.status == "pending" for job in jobs.values())
+    assert not old.scheduler_active and not recorded

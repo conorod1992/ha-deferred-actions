@@ -457,7 +457,9 @@ data:
         entity_id: switch.office_heater
 ```
 
-Available conflict modes are:
+A running script cannot be replaced or cancelled by a key conflict. Stop it explicitly before using that key with a conflict policy. Administrators can use `keep_all` for concurrent jobs and select each by ID.
+
+Available conflict modes include the following.
 
 - `keep_all`
 - `replace_same_key`
