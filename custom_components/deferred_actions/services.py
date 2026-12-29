@@ -22,6 +22,7 @@ from .run_for import (
     build_sequences,
     confirmed_off,
     recovery_sequence,
+    start_segments,
     validate_end_services,
 )
 from .targets import inspect_targets
@@ -358,37 +359,48 @@ async def async_run_for(
     )
 
     async def start_and_arm() -> dict[str, Any]:
-        recovery, incomplete = recovery_sequence(manager.hass, start_sequence, end_sequence)
-        recovery_runtime = (
-            await async_compile_sequence(manager.hass, recovery) if recovery else None
-        )
-        await manager.async_record_start(prepared, recovery, incomplete=incomplete)
-        # Compilation and journaling can yield to other automations. If the
-        # recorded rollback would now affect a previously-on device, abort
-        # without sending either half of the operation.
+        recovery: list[dict] = []
+        recovery_runtime = None
+        incomplete = journaled = started = False
+        variables = None
         try:
-            if context is not None:
-                await async_authorize(manager.hass, context)
-            validate_end_services(manager.hass, end_sequence)
-            if recovery_sequence(manager.hass, start_sequence, end_sequence) != (
-                recovery,
-                incomplete,
-            ):
-                raise InvalidActionError(
-                    "Target state changed while preparing run_for. Check the target and retry"
+            for segment in start_segments(start_sequence, end_sequence):
+                steps = start_sequence[segment]
+                planned, partial = recovery_sequence(manager.hass, steps, end_sequence, recovery)
+                compiled = await async_compile_sequence(manager.hass, planned) if planned else None
+                await manager.async_record_start(
+                    prepared, planned, incomplete=incomplete or partial
                 )
-        except BaseException:
-            await manager.async_fail_start(prepared, compensated=True)
-            raise
-        try:
-            start_script = Script(
-                manager.hass, start_runtime, "Deferred Actions run-for start", DOMAIN
-            )
-            await async_run_script(manager.hass, start_script, context=context)
+                journaled = True
+                # A save can yield to other automations. Only roll back earlier
+                # dispatches if this step can no longer be started safely.
+                if context is not None:
+                    await async_authorize(manager.hass, context)
+                validate_end_services(manager.hass, end_sequence)
+                if recovery_sequence(manager.hass, steps, end_sequence, recovery) != (
+                    planned,
+                    partial,
+                ):
+                    raise InvalidActionError(
+                        "Target state changed while preparing run_for. Check the target and retry"
+                    )
+                start_script = Script(
+                    manager.hass, start_runtime[segment], "Deferred Actions run-for start", DOMAIN
+                )
+                recovery, recovery_runtime = planned, compiled
+                incomplete |= partial
+                started = True
+                result = await async_run_script(
+                    manager.hass, start_script, context=context, run_variables=variables
+                )
+                if segment.stop < len(start_sequence) and result is not None:
+                    variables = dict(result.variables)
             prepared.job.execute_at = manager._calculate_time(None, duration)
             return await manager.async_commit_create(prepared)
         except BaseException:
-            compensated = False
+            if not journaled:
+                raise
+            compensated = not started
             if recovery_runtime:
                 try:
                     async with asyncio.timeout(10):

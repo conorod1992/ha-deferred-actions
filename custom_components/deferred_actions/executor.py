@@ -11,7 +11,12 @@ from typing import Any
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import condition
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.script import DATA_SCRIPTS, Script, async_validate_actions_config
+from homeassistant.helpers.script import (
+    DATA_SCRIPTS,
+    Script,
+    ScriptRunResult,
+    async_validate_actions_config,
+)
 from homeassistant.helpers.trace import StopReason, script_execution_cv, script_execution_get
 from homeassistant.helpers.typing import ConfigType
 
@@ -127,11 +132,13 @@ async def _async_release_script(hass: HomeAssistant, script: Script) -> None:
         del registry[id(script)]
 
 
-async def async_run_script(hass: HomeAssistant, script: Script, **kwargs: Any) -> None:
+async def async_run_script(
+    hass: HomeAssistant, script: Script, **kwargs: Any
+) -> ScriptRunResult | None:
     """Capture only this script's stop reason without leaking into caller traces."""
     token = script_execution_cv.set(StopReason())
     try:
-        await script.async_run(**kwargs)
+        result = await script.async_run(**kwargs)
         reason = script_execution_get()
     finally:
         script_execution_cv.reset(token)
@@ -140,6 +147,7 @@ async def async_run_script(hass: HomeAssistant, script: Script, **kwargs: Any) -
         raise ScriptAborted("Action sequence stopped early, for example on a false condition step")
     if reason not in {None, "finished"}:
         raise ExecutionFailedError(f"Action sequence stopped ({reason})")
+    return result
 
 
 async def async_run_recovery(

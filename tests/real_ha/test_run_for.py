@@ -3,13 +3,14 @@
 import asyncio
 
 import pytest
-from homeassistant.core import callback
+from homeassistant.core import SupportsResponse, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.deferred_actions.const import DOMAIN
+from custom_components.deferred_actions.models import utc_now
 from custom_components.deferred_actions.storage import DeferredActionsStorage
 
 
@@ -603,3 +604,90 @@ async def test_one_failed_turn_off_does_not_skip_other_recovery_domains(
     assert not rejected
     (failed_job,) = jobs.values()
     assert failed_job.status == "failed" and failed_job.last_error
+
+
+def two_switches():
+    data = pair()
+    data["start_sequence"][1] = {"action": "switch.turn_on", "target": {"entity_id": "switch.pump"}}
+    data["end_sequence"][0]["target"]["entity_id"] = ["switch.heater", "switch.pump"]
+    return data
+
+
+async def test_first_direct_failure_never_compensates_a_later_unreached_turn_on(
+    hass, entry, switches
+):
+    """The journal and immediate compensation must agree on which steps could have run."""
+    hass.states.async_set("switch.pump", "off")
+    recovery = []
+
+    async def turn_on(call):
+        saved, rejected = await DeferredActionsStorage(hass).async_load()
+        assert not rejected
+        recovery.extend(next(iter(saved.values())).linkage["recovery"])
+        hass.states.async_set("switch.heater", "on")
+        # A separate action turns the pump on while the first call is running.
+        hass.states.async_set("switch.pump", "on")
+        raise HomeAssistantError("stopped in first direct action")
+
+    hass.services.async_register("switch", "turn_on", turn_on)
+    data = two_switches()
+    with pytest.raises(HomeAssistantError, match="stopped in first direct action"):
+        await run(hass, data)
+    assert hass.states.is_state("switch.pump", "on")
+    assert hass.states.is_state("switch.heater", "off")
+    assert recovery == [{"action": "switch.turn_off", "target": {"entity_id": ["switch.heater"]}}]
+
+
+async def test_progressive_journal_preserves_service_responses_and_context(hass, entry, switches):
+    hass.states.async_set("switch.pump", "off")
+    calls = []
+
+    async def turn_on(call):
+        calls.append(call)
+        hass.states.async_set(call.data["entity_id"][0], "on")
+        if call.return_response:
+            return {"value": 21}
+        return None
+
+    hass.services.async_register(
+        "switch", "turn_on", turn_on, supports_response=SupportsResponse.OPTIONAL
+    )
+    data = two_switches()
+    data["start_sequence"][0]["response_variable"] = "previous"
+    data["start_sequence"][1]["data"] = {"number": "{{ previous.value * 2 }}"}
+    result = await run(hass, data)
+    assert len(calls) == 2 and calls[1].data["number"] == 42
+    assert calls[0].context.id == calls[1].context.id
+    await entry.runtime_data.manager.async_execute_now(result["job"]["id"])
+    assert hass.states.is_state("switch.pump", "off") and hass.states.is_state(
+        "switch.heater", "off"
+    )
+
+
+@pytest.mark.parametrize("change", ["write_error", "new_state"])
+async def test_second_journal_failure_compensates_only_the_first_call(
+    hass, entry, switches, monkeypatch, change
+):
+    hass.states.async_set("switch.pump", "off")
+    manager = entry.runtime_data.manager
+    save = manager._storage._store.async_save
+
+    async def during_second_save(data):
+        if data["jobs"] and manager._start_intents:
+            recovery = data["jobs"][0]["linkage"]["recovery"]
+            if len(recovery[0]["target"]["entity_id"]) == 2:
+                if change == "write_error":
+                    raise OSError("second write failed")
+                hass.states.async_set("switch.pump", "on")
+        await save(data)
+
+    monkeypatch.setattr(manager._storage._store, "async_save", during_second_save)
+    with pytest.raises(HomeAssistantError):
+        await run(hass, two_switches())
+    assert switches == ["turn_on", "turn_off"]
+    assert hass.states.is_state("switch.heater", "off")
+    assert hass.states.is_state("switch.pump", "on" if change == "new_state" else "off")
+    assert not manager._create_reservations and not manager._start_intents
+    if change == "write_error":
+        await manager._async_retry_storage(utc_now())
+    assert await DeferredActionsStorage(hass).async_load() == ({}, [])

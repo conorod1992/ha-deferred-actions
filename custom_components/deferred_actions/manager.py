@@ -1096,11 +1096,15 @@ class DeferredActionsManager:
             intent.linkage.update(
                 operation="run_for", phase="starting", recovery=recovery, incomplete=incomplete
             )
+            previous = self._start_intents.get(intent.id)
             self._start_intents[intent.id] = intent
             try:
                 await self._save_and_schedule_locked()
             except BaseException:
-                self._start_intents.pop(intent.id, None)
+                if previous is None:
+                    self._start_intents.pop(intent.id, None)
+                else:
+                    self._start_intents[intent.id] = previous
                 raise
 
     async def async_fail_start(self, prepared: _PreparedCreate, *, compensated: bool) -> None:

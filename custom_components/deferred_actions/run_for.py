@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from itertools import pairwise
 from typing import Any
 
 from homeassistant.core import HomeAssistant, SupportsResponse
@@ -194,8 +195,33 @@ def validate_end_services(hass: HomeAssistant, end: list[dict]) -> None:
             raise InvalidActionError(f"Invalid run_for end action {action}: {err}") from err
 
 
+def start_segments(start: list[dict], end: list[dict]) -> list[slice]:
+    """Journal each consecutive direct turn-on only when it can be reached.
+
+    Keep the remainder of the HA script intact, including all control flow.
+    """
+    boundaries = [0]
+    if paired_end_targets(end):
+        first = True
+        for index, step in enumerate(start):
+            if step.get("enabled", True) is False:
+                continue
+            inverse = INVERSE_ACTIONS.get(_action(step))
+            if (
+                step.get("enabled", True) is not True
+                or not inverse
+                or not inverse.endswith(".turn_off")
+            ):
+                break
+            if not first:
+                boundaries.append(index)
+            first = False
+    boundaries.append(len(start))
+    return [slice(left, right) for left, right in pairwise(boundaries)]
+
+
 def recovery_sequence(
-    hass: HomeAssistant, start: list[dict], end: list[dict]
+    hass: HomeAssistant, start: list[dict], end: list[dict], previous: list[dict] | None = None
 ) -> tuple[list[dict], bool]:
     """Pair the initial direct turn-on steps with known, literal turn-off targets.
 
@@ -203,7 +229,7 @@ def recovery_sequence(
     A partial rollback still requires a visible record for manual review.
     """
     allowed = paired_end_targets(end)
-    recovery: dict[str, set[str]] = {}
+    recovery = paired_end_targets(previous) if previous else {}
     direct = True
     incomplete = False
     for step in start:
@@ -219,6 +245,8 @@ def recovery_sequence(
             direct = False
             continue
         for entity in step["target"]["entity_id"]:
+            if entity in recovery.get(inverse, ()):
+                continue
             if (
                 direct
                 and entity in allowed.get(inverse, ())
