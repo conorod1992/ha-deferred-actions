@@ -1270,6 +1270,7 @@ export class DeferredActionsPanel extends LitElement {
                 >Grace period (minutes)<input
                   name="overdue_grace_minutes"
                   type="number"
+                  step="any"
                   min="0"
                   .value=${this.overdueGraceMinutes}
                   @input=${(event: InputEvent) => {
@@ -1333,14 +1334,18 @@ export class DeferredActionsPanel extends LitElement {
           : this.validUntil
             ? this.localWallTimeToIso(this.validUntil)
             : null;
+      const tagText = String(form.get("tags") ?? "");
+      const description = String(form.get("description") ?? "");
       const common = {
         name: String(form.get("name")).trim(),
-        description: String(form.get("description") ?? "") || null,
-        job_key: this.jobKey.trim() || null,
-        tags: String(form.get("tags") ?? "")
-          .split(",")
-          .map((tag) => tag.trim())
-          .filter(Boolean),
+        // Preserve API values the text controls cannot round-trip on their own.
+        description: job && description === (job.description ?? "").replace(/\r\n?/g, "\n")
+          ? job.description ?? null
+          : description || null,
+        job_key: this.jobKey === job?.job_key ? job.job_key : this.jobKey.trim() || null,
+        tags: job && tagText === job.tags.join(", ").replace(/[\r\n]/g, "")
+          ? job.tags
+          : tagText.split(",").map((tag) => tag.trim()).filter(Boolean),
         target_entities: this.resolutionEntities,
         sequence,
         conditions,
@@ -1584,8 +1589,11 @@ export class DeferredActionsPanel extends LitElement {
     const form = new FormData(event.currentTarget as HTMLFormElement);
     if (dialog.kind === "reschedule") {
       try {
-        const executeAt = this.localWallTimeToIso(`${String(form.get("date"))}T${String(form.get("time"))}`);
-        await this.operate("reschedule", dialog.job, { execute_at: executeAt });
+        const wallTime = `${String(form.get("date"))}T${String(form.get("time"))}`;
+        // The minute picker loses seconds and the original offset of a repeated hour.
+        if (wallTime !== isoToLocalInput(dialog.job.execute_at, this.timeZone)) {
+          await this.operate("reschedule", dialog.job, { execute_at: this.localWallTimeToIso(wallTime) });
+        }
       } catch (error) {
         this.setError(error);
         return;

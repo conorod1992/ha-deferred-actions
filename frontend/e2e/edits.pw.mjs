@@ -1,6 +1,6 @@
 import { test, expect, command } from "./fixtures.mjs";
 
-async function open(panel, page, name, operation = "Edit") {
+async function open(panel, page, name, operation = "Edit", overrides = {}) {
   const { job } = await command(page, "create", {
     name,
     job_key: name,
@@ -8,6 +8,7 @@ async function open(panel, page, name, operation = "Edit") {
     execute_at: "2032-07-07T10:15:56Z",
     valid_until: "2032-07-07T11:10:46Z",
     sequence: [{ action: "switch.turn_off", target: { entity_id: "switch.heater" } }],
+    ...overrides,
   });
   const row = panel.locator("article.job").filter({ hasText: name });
   await row.getByTitle("More actions").click();
@@ -86,4 +87,43 @@ test("reschedule starts at the configured HA time and rejects a repeated hour", 
   await dialog.locator("button.primary").click();
   await expect(dialog.getByRole("alert")).toContainText("Don’t run after");
   await expect(dialog.locator("[name=time]")).toHaveValue("10:30");
+});
+
+test("applying an untouched reschedule preserves the exact DST fold and revision", async ({ panel, page }) => {
+  const job = await open(panel, page, "Preserve DST fold", "Reschedule", {
+    execute_at: "2032-10-31T01:30:25.123456Z",
+    valid_until: null,
+  });
+  const dialog = panel.locator("form.dialog.small");
+  await expect(dialog.locator("[name=time]")).toHaveValue("01:30");
+  await dialog.locator("button.primary").click();
+  await expect(dialog).toHaveCount(0);
+  const updated = (await command(page, "get", { job_id: job.id })).job;
+  expect(updated.execute_at).toBe(job.execute_at);
+  expect(updated.revision).toBe(job.revision);
+});
+
+test("renaming preserves API metadata, conditions and a fractional grace period", async ({ panel, page }) => {
+  const job = await open(panel, page, "Metadata round trip", "Edit", {
+    tags: ["rooms, hall", " Heating "],
+    job_key: " exact key ",
+    description: "First line\r\nSecond line",
+    conditions: [{ condition: "state", entity_id: "switch.heater", state: "off" }],
+    condition_failure: "fail",
+    overdue_policy: "execute_within_grace",
+    overdue_grace: { seconds: 90 },
+  });
+  const editor = panel.locator(".editor-dialog");
+  await expect(editor.locator("[name=overdue_policy]")).toHaveValue("execute_within_grace");
+  await expect(editor.locator("[name=condition_failure]")).toHaveValue("fail");
+  await expect(editor.locator("[name=overdue_grace_minutes]")).toHaveValue("1.5");
+  await editor.locator("[name=name]").fill("New name only");
+  await editor.locator("button.primary").click();
+  await expect(editor).toHaveCount(0);
+  const updated = (await command(page, "get", { job_id: job.id })).job;
+  expect(updated.name).toBe("New name only");
+  expect(updated.revision).toBe(job.revision + 1);
+  for (const field of ["tags", "job_key", "description", "condition_failure", "overdue_policy", "overdue_grace", "conditions", "sequence"]) {
+    expect(updated[field], field).toEqual(job[field]);
+  }
 });
