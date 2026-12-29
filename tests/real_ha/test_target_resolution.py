@@ -428,3 +428,21 @@ async def test_registered_end_entity_can_load_later(hass, entry, helper):
     )
     assert job["status"] == "pending" and hass.states.is_state(helper.entity_id, "on")
     assert known.entity_id in job["sequence"][0]["target"]["entity_id"]
+
+
+@pytest.mark.parametrize("top_valid", [False, True])
+async def test_legacy_entity_id_overrides_explicit_entity_like_ha(hass, helper, top_valid):
+    valid, missing = helper.entity_id, "input_boolean.unknown"
+    step = {
+        "action": "input_boolean.turn_on",
+        "entity_id": valid if top_valid else missing,
+        "target": {"entity_id": missing if top_valid else valid},
+    }
+    job = await service(hass, "create", name="Overlapping targets", delay="00:05:00", sequence=step)
+    result = await service(hass, "execute_now", job_id=job["id"])
+    if top_valid:
+        assert result["status"] == "completed" and not result["terminal_reason"]
+        assert hass.states.is_state(valid, "on")
+    else:
+        assert result["status"] == "failed" and missing in result["last_error"]
+        assert hass.states.is_state(valid, "off")

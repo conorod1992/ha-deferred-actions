@@ -171,9 +171,11 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
             if isinstance(data, dict):
                 data_targets.update({key: data[key] for key in TARGET_KEYS if key in data})
         target = data_targets.copy() if entity_service else {}
+        target.update(explicit)
+        # HA applies the legacy step-level entity_id last, replacing only
+        # that field while retaining other explicit selectors.
         if "entity_id" in step:
             target["entity_id"] = step["entity_id"]
-        target.update(explicit)
         if is_template_string(str(target)):
             continue
         domain, _, service = action.lower().partition(".")
