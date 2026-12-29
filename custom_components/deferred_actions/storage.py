@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 from collections import Counter
 from contextlib import suppress
@@ -23,6 +24,21 @@ from .models import DeferredActionsError, DeferredJob, StorageError
 _LOGGER = logging.getLogger(__name__)
 
 
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject duplicate fields, especially a second jobs array hiding the first."""
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate object field in Deferred Actions storage")
+    return result
+
+
+def _finite_number(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite number in Deferred Actions storage")
+    return number
+
+
 def _read_queue(path: Path) -> dict[str, Any]:
     """Read the HA envelope before a migration can write or discard anything.
 
@@ -33,12 +49,18 @@ def _read_queue(path: Path) -> dict[str, Any]:
         original = path.read_bytes()
     except FileNotFoundError:
         return {"schema_version": STORAGE_VERSION, "jobs": []}
-    envelope = json.loads(original)
+    envelope = json.loads(
+        original,
+        object_pairs_hook=_unique_fields,
+        parse_float=_finite_number,
+        parse_constant=_finite_number,
+    )
     if not isinstance(envelope, dict) or envelope.get("key") != STORAGE_KEY:
         raise ValueError("Invalid Deferred Actions storage envelope")
     minor = envelope.get("minor_version", 1)
     if (
-        envelope.get("version") != STORAGE_VERSION
+        type(envelope.get("version")) is not int
+        or envelope.get("version") != STORAGE_VERSION
         or type(minor) is not int
         or not 1 <= minor <= STORAGE_MINOR_VERSION
     ):
@@ -46,6 +68,7 @@ def _read_queue(path: Path) -> dict[str, Any]:
     raw = envelope.get("data")
     if (
         not isinstance(raw, dict)
+        or type(raw.get("schema_version", 1)) is not int
         or raw.get("schema_version", 1) != STORAGE_VERSION
         or not isinstance(raw.get("jobs"), list)
     ):
@@ -113,7 +136,12 @@ class DeferredActionsStorage:
                 record_id = (
                     str(raw_record_id)[:100] if isinstance(raw_record_id, (int, str)) else None
                 )
-                invalid.append({"error": type(err).__name__, "record_id": record_id})
+                reason = "invalid_record"
+                if isinstance(raw_record_id, str) and ids[raw_record_id] > 1:
+                    reason = "duplicate_id"
+                elif isinstance(err, DeferredActionsError):
+                    reason = err.code
+                invalid.append({"error": reason, "record_id": record_id})
         self._loaded = True
         if raw.get("_upgrade"):
             try:

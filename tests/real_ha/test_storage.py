@@ -9,6 +9,7 @@ import pytest
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from custom_components.deferred_actions.const import STORAGE_KEY, STORAGE_MINOR_VERSION
+from custom_components.deferred_actions.diagnostics import async_get_config_entry_diagnostics
 from custom_components.deferred_actions.manager import DeferredActionsManager
 from custom_components.deferred_actions.models import DeferredJob
 from custom_components.deferred_actions.storage import DeferredActionsStorage
@@ -66,6 +67,11 @@ def _write_store(path, jobs, minor=STORAGE_MINOR_VERSION):
         b"[]",
         b'{"key":"deferred_actions.jobs","version":1,"data":{"jobs":{}}}',
         b'{"key":"deferred_actions.jobs","version":1,"data":{}}',
+        b'{"key":"deferred_actions.jobs","version":true,"data":{"jobs":[]}}',
+        b'{"key":"deferred_actions.jobs","version":1,"data":{"schema_version":true,"jobs":[]}}',
+        b'{"key":"deferred_actions.jobs","version":1,"data":{"jobs":[{}],"jobs":[]}}',
+        b'{"key":"deferred_actions.jobs","version":1,"data":{"jobs":[NaN]}}',
+        b'{"key":"deferred_actions.jobs","version":1,"data":{"jobs":[1e9999]}}',
         b'{"key":"deferred_actions.jobs","version":2,"data":{"jobs":[]}}',
         b'{"key":"deferred_actions.jobs","version":1,"minor_version":99,"data":{"jobs":[]}}',
     ],
@@ -203,3 +209,54 @@ async def test_failed_entry_load_has_no_live_resources_to_dispose(hass, entry, r
     assert await hass.config_entries.async_reload(entry.entry_id)
     assert entry.runtime_data.manager.async_get(job_id=job["id"])["name"] == "Original"
     assert not recorded
+
+
+async def test_invalid_cutoffs_and_untrusted_recovery_are_preserved_without_dispatch(hass):
+    store = DeferredActionsStorage(hass)
+    path = Path(store._store.path)
+    template = {
+        **_valid_record(),
+        "status": "executing",
+        "sequence": [{"action": "switch.turn_off", "target": {"entity_id": ["switch.heater"]}}],
+    }
+    rows = []
+    for value in (False, "", 0):
+        rows.append({**template, "id": str(len(rows)), "valid_until": value})
+    for recovery in (
+        [{"action": "probe.record"}],
+        [{"action": "switch.turn_off", "target": {"entity_id": ["switch.other"]}}],
+        [
+            {
+                "action": "switch.turn_off",
+                "target": {"entity_id": ["switch.heater"]},
+                "data": {"unexpected": True},
+            }
+        ],
+    ):
+        rows.append(
+            {
+                **template,
+                "id": str(len(rows)),
+                "linkage": {"phase": "starting", "operation": "run_for", "recovery": recovery},
+            }
+        )
+    await hass.async_add_executor_job(_write_store, path, rows)
+    jobs, rejected = await store.async_load()
+    assert not jobs and len(rejected) == len(rows)
+    await store.async_save(jobs)
+    assert json.loads(await hass.async_add_executor_job(path.read_bytes))["data"]["jobs"] == rows
+
+
+async def test_quarantine_diagnostics_report_categories_without_record_data(hass, entry):
+    store = entry.runtime_data.manager._storage
+    path = Path(store._store.path)
+    row = {**_valid_record(), "id": "private_id", "name": "private_name"}
+    broken = {**row, "id": "private_other", "conditions": ["private_condition"]}
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_add_executor_job(_write_store, path, [row, row, broken])
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    report = await async_get_config_entry_diagnostics(hass, entry)
+    assert report["storage_healthy"]
+    assert report["invalid_stored_record_count"] == 3
+    assert report["invalid_stored_record_reasons"] == {"duplicate_id": 2, "invalid_condition": 1}
+    assert "private_" not in json.dumps(report)

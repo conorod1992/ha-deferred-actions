@@ -9,6 +9,8 @@ from typing import Any
 
 from homeassistant.core import valid_entity_id
 
+from .const import INVERSE_ACTIONS
+
 
 class JobStatus(StrEnum):
     """A deferred job state."""
@@ -168,9 +170,9 @@ class DeferredJob:
             raise ValueError("Stored job sequence contains a non-object action")
         for key in ("execute_at", "created_at", "modified_at"):
             values[key] = ensure_utc(datetime.fromisoformat(values[key]))
-        if values.get("completed_at"):
+        if values.get("completed_at") is not None:
             values["completed_at"] = ensure_utc(datetime.fromisoformat(values["completed_at"]))
-        if values.get("valid_until"):
+        if values.get("valid_until") is not None:
             values["valid_until"] = ensure_utc(
                 datetime.fromisoformat(values["valid_until"]), "valid_until"
             )
@@ -203,7 +205,16 @@ class DeferredJob:
         for key in ("attribution", "linkage"):
             if not isinstance(values.get(key), dict):
                 raise ValueError(f"Stored {key} is invalid")
-        if not isinstance(values.get("revision"), int) or values["revision"] < 1:
+        if not isinstance(values.get("source", "unknown"), str):
+            raise ValueError("Stored source is invalid")
+        for key in ("terminal_reason", "last_error"):
+            if values.get(key) is not None and not isinstance(values[key], str):
+                raise ValueError(f"Stored {key} is invalid")
+        for key in ("created_by_user_id", "execution_user_id"):
+            user_id = values["attribution"].get(key)
+            if user_id is not None and (not isinstance(user_id, str) or not user_id.strip()):
+                raise ValueError("Stored attribution is invalid")
+        if type(values.get("revision")) is not int or values["revision"] < 1:
             raise ValueError("Stored revision is invalid")
         if (
             not values["terminal_reason"]
@@ -235,7 +246,39 @@ class DeferredJob:
         if values["valid_until"] and values["valid_until"] <= values["execute_at"]:
             raise InvalidTimeError("Stored valid_until must be after execute_at")
         values["status"] = JobStatus(values["status"])
-        return cls(**values)
+        job = cls(**values)
+        if job.linkage.get("phase") == "starting" and job.linkage.get("recovery"):
+            job._validate_recovery()
+        return job
+
+    def _validate_recovery(self) -> None:
+        """Only a literal subset of the recorded end targets can be auto-recovered."""
+        steps = self.linkage["recovery"]
+        end = self.sequence[0]
+        action = end.get("action") or end.get("service")
+        target = end.get("target")
+        if (
+            self.status != JobStatus.EXECUTING
+            or self.linkage.get("operation") != "run_for"
+            or len(self.sequence) != 1
+            or end.get("enabled", True) is not True
+            or action not in INVERSE_ACTIONS.values()
+            or not action.endswith(".turn_off")
+            or not isinstance(target, dict)
+            or not isinstance(steps, list)
+            or len(steps) != 1
+            or not isinstance(steps[0], dict)
+            or not isinstance(steps[0].get("target"), dict)
+        ):
+            raise InvalidActionError("Invalid run_for recovery marker")
+        entities = normalize_entity_ids(steps[0]["target"].get("entity_id"))
+        if (
+            not entities
+            or steps != [{"action": action, "target": {"entity_id": entities}}]
+            or not set(entities).issubset(normalize_entity_ids(target.get("entity_id")))
+            or any(entity.partition(".")[0] != action.partition(".")[0] for entity in entities)
+        ):
+            raise InvalidActionError("Invalid run_for recovery targets")
 
     def public_dict(self, local_tz: Any, now: datetime | None = None) -> dict[str, Any]:
         """Return JSON-safe public data with UTC and local time."""
