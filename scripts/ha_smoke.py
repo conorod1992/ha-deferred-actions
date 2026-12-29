@@ -288,6 +288,83 @@ async def interrupt(hass, profile, calls, name):
     assert statuses(profile)[name] == "failed"
 
 
+async def interrupt_pair(hass: HomeAssistant, profile: Path, calls: list[dict]):
+    """Exit during a second dispatch, with a third device still unreached."""
+    hass.states.async_set("fan.vent", "off")
+    hass.states.async_set("switch.pump", "off")
+
+    async def turn_on(call):
+        assert hass.states.is_state("switch.heater", "on")
+        hass.states.async_set("fan.vent", "on")
+        # This change belongs to another user, not the third start step.
+        hass.states.async_set("switch.pump", "on")
+        # Leave both the original interrupted script and this start on disk.
+        await interrupt(hass, profile, calls, "Abrupt exit")
+
+    async def unexpected(call):
+        raise AssertionError("Recovery belongs to the next boot")
+
+    hass.services.async_register("fan", "turn_on", turn_on)
+    hass.services.async_register("fan", "turn_off", unexpected)
+    await call(
+        hass,
+        "run_for",
+        name="Interrupted start",
+        duration="00:20:00",
+        start_sequence=[
+            {"service_template": "switch.turn_on", "target": {"entity_id": "switch.heater"}},
+            {"action": "fan.turn_on", "target": {"entity_id": "fan.vent"}, "enabled": "{{ true }}"},
+            {"action": "switch.turn_on", "target": {"entity_id": "switch.pump"}},
+        ],
+        end_sequence=[
+            {
+                "action": "switch.turn_off",
+                "target": {"entity_id": ["switch.heater", "switch.pump"]},
+            },
+            {"action": "fan.turn_off", "target": {"entity_id": "fan.vent"}},
+        ],
+    )
+    raise AssertionError("Expected the process to exit during the second start")
+
+
+async def recover_pair(hass: HomeAssistant, entry):
+    """Reconnect the three simulated devices with their states at process exit."""
+    effects = []
+
+    async def turn_off(call):
+        for entity in call.data["entity_id"]:
+            effects.append(entity)
+            hass.states.async_set(entity, "off")
+
+    finished = asyncio.Event()
+    manager = entry.runtime_data.manager
+
+    def observe(update):
+        job = update.get("job", {})
+        if job.get("name") == "Interrupted start" and job["status"] in {"completed", "failed"}:
+            finished.set()
+
+    unsubscribe = manager.async_subscribe(observe)
+    # The fan service registers last, after the startup readiness check.
+    for entity in ("switch.heater", "fan.vent", "switch.pump"):
+        hass.states.async_set(entity, "on")
+    hass.services.async_register("switch", "turn_off", turn_off)
+    hass.services.async_register("fan", "turn_off", turn_off)
+    try:
+        async with asyncio.timeout(10):
+            await finished.wait()
+    finally:
+        unsubscribe()
+    assert manager.async_get(name="Interrupted start")["status"] == "completed"
+    assert hass.states.is_state("switch.heater", "off")
+    assert hass.states.is_state("fan.vent", "off")
+    assert hass.states.is_state("switch.pump", "on")
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.manager.async_get(name="Interrupted start")["status"] == "completed"
+    assert sorted(effects) == ["fan.vent", "switch.heater"]
+
+
 async def run_stage(profile: Path, phase: str):
     hass, entry, calls = await boot(profile, prepare(profile))
     try:
@@ -301,8 +378,7 @@ async def run_stage(profile: Path, phase: str):
         elif phase == "crash":
             assert manager.async_get(name="Shutdown")["status"] == "failed"
             assert not calls
-            await interrupt(hass, profile, calls, "Abrupt exit")
-            raise AssertionError("Expected the process to exit")
+            await interrupt_pair(hass, profile, calls)
         elif phase == "recover":
             for _ in range(500):
                 if manager.async_get(name="Abrupt exit")["status"] == "failed":
@@ -312,6 +388,8 @@ async def run_stage(profile: Path, phase: str):
             assert manager.async_get(name="Shutdown")["status"] == "failed"
             assert manager.async_get(name="Outage")["status"] == "completed"
             assert not manager.invalid_records
+            await recover_pair(hass, entry)
+            assert not entry.runtime_data.manager.invalid_records
         elif phase == "rollback":
             assert not manager.invalid_records
             assert {j.name: j.status.value for j in manager.jobs.values()} == LEGACY_JOBS
@@ -373,7 +451,19 @@ def main():
         assert statuses(profile)["Shutdown"] == "failed"
         run(profile, "crash")
         assert statuses(profile)["Abrupt exit"] == "executing"
+        assert statuses(profile)["Interrupted start"] == "executing"
+        marker = next(
+            job["linkage"]
+            for job in snapshot(profile)["data"]["jobs"]
+            if job["name"] == "Interrupted start"
+        )
+        assert marker["phase"] == "starting"
+        assert marker["recovery"] == [
+            {"action": "switch.turn_off", "target": {"entity_id": ["switch.heater"]}},
+            {"action": "fan.turn_off", "target": {"entity_id": ["fan.vent"]}},
+        ]
         run(profile, "recover")
+        assert statuses(profile)["Interrupted start"] == "completed"
         assert statuses(profile)["Abrupt exit"] == "failed"
         assert backup.read_bytes() == original
         # Both processes have stopped. Restore the original snapshot and boot
