@@ -115,6 +115,7 @@ async def _boot_reserved(hass: HomeAssistant, port: int):
         "automation": [],
         "script": {},
         "switch": [],
+        "input_boolean": {"paired": {"initial": False}},
     }
     assert await bootstrap.async_from_config_dict(config, hass) is hass
     await hass.async_start()

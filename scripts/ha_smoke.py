@@ -28,6 +28,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import __version__
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 PREVIOUS = "55330c9973b504c7478d1ba17d6cc6d65b73cc17"
@@ -134,6 +135,61 @@ async def storage_outage(hass, manager, path, calls):
     assert all(j.name != "Rejected" for j in manager.jobs.values())
 
 
+async def exercise_paired_helpers(hass: HomeAssistant, profile: Path, calls: list[dict]):
+    """Use a real HA helper alongside the harness relay on every supported version."""
+    helper = er.async_get(hass).async_get("input_boolean.paired")
+    assert helper and hass.states.is_state(helper.entity_id, "off")
+    timer = await call(
+        hass,
+        "run_for",
+        name="Registry reference",
+        start_action="input_boolean.turn_on",
+        target={"entity_id": helper.id},
+        duration="00:05:00",
+    )
+    assert hass.states.is_state(helper.entity_id, "on")
+    assert timer["sequence"][0]["target"]["entity_id"] == [helper.entity_id]
+    result = await call(hass, "execute_now", job_id=timer["id"])
+    assert result["status"] == "completed" and hass.states.is_state(helper.entity_id, "off")
+
+    # The false condition interrupts a real script after two independent
+    # effects. Disabled rows must not break either turn-off pairing.
+    disabled = {"delay": "00:00:30", "enabled": "off"}
+    try:
+        await call(
+            hass,
+            "run_for",
+            name="Interrupted pair",
+            duration="00:05:00",
+            start_sequence=[
+                {"action": "switch.turn_on", "target": {"entity_id": "switch.heater"}},
+                disabled,
+                {"action": "input_boolean.turn_on", "data": {"entity_id": helper.entity_id}},
+                {
+                    "action": "probe.record",
+                    "data": {
+                        "relay": "{{ states('switch.heater') }}",
+                        "helper": "{{ states('input_boolean.paired') }}",
+                    },
+                },
+                {"condition": "state", "entity_id": "switch.heater", "state": "off"},
+            ],
+            end_sequence=[
+                disabled,
+                {"action": "switch.turn_off", "target": {"entity_id": "switch.heater"}},
+                {"action": "input_boolean.turn_off", "target": {"entity_id": helper.id}},
+            ],
+        )
+    except ServiceValidationError:
+        pass
+    else:
+        raise AssertionError("An interrupted start cannot arm a timer")
+    assert calls.pop() == {"relay": "on", "helper": "on"}
+    assert hass.states.is_state("switch.heater", "off")
+    assert hass.states.is_state(helper.entity_id, "off")
+    assert "Interrupted pair" not in statuses(profile)
+
+
 async def exercise(hass, entry, profile, calls):
     manager = entry.runtime_data.manager
     assert statuses(profile) == LEGACY_JOBS
@@ -181,6 +237,8 @@ async def exercise(hass, entry, profile, calls):
     assert timer["target_entities"] == ["switch.heater"]
     await call(hass, "execute_now", job_id=timer["id"])
     assert hass.states.is_state("switch.heater", "off")
+
+    await exercise_paired_helpers(hass, profile, calls)
 
     # Simulate the timer being delivered well past a 30-minute grace period.
     late = await call(
@@ -232,34 +290,39 @@ async def interrupt(hass, profile, calls, name):
 
 async def run_stage(profile: Path, phase: str):
     hass, entry, calls = await boot(profile, prepare(profile))
-    manager = entry.runtime_data.manager
-    if phase == "seed":
-        await seed(manager)
-    elif phase == "upgrade":
-        await exercise(hass, entry, profile, calls)
-        await interrupt(hass, profile, calls, "Shutdown")
-        return
-    elif phase == "crash":
-        assert manager.async_get(name="Shutdown")["status"] == "failed"
+    try:
+        manager = entry.runtime_data.manager
+        if phase == "seed":
+            await seed(manager)
+        elif phase == "upgrade":
+            await exercise(hass, entry, profile, calls)
+            await interrupt(hass, profile, calls, "Shutdown")
+            return
+        elif phase == "crash":
+            assert manager.async_get(name="Shutdown")["status"] == "failed"
+            assert not calls
+            await interrupt(hass, profile, calls, "Abrupt exit")
+            raise AssertionError("Expected the process to exit")
+        elif phase == "recover":
+            for _ in range(500):
+                if manager.async_get(name="Abrupt exit")["status"] == "failed":
+                    break
+                await asyncio.sleep(0.01)
+            assert manager.async_get(name="Abrupt exit")["status"] == "failed"
+            assert manager.async_get(name="Shutdown")["status"] == "failed"
+            assert manager.async_get(name="Outage")["status"] == "completed"
+            assert not manager.invalid_records
+        elif phase == "rollback":
+            assert not manager.invalid_records
+            assert {j.name: j.status.value for j in manager.jobs.values()} == LEGACY_JOBS
+        else:
+            raise ValueError(phase)
         assert not calls
-        await interrupt(hass, profile, calls, "Abrupt exit")
-        raise AssertionError("Expected the process to exit")
-    elif phase == "recover":
-        for _ in range(500):
-            if manager.async_get(name="Abrupt exit")["status"] == "failed":
-                break
-            await asyncio.sleep(0.01)
-        assert manager.async_get(name="Abrupt exit")["status"] == "failed"
-        assert manager.async_get(name="Shutdown")["status"] == "failed"
-        assert manager.async_get(name="Outage")["status"] == "completed"
-        assert not manager.invalid_records
-    elif phase == "rollback":
-        assert not manager.invalid_records
-        assert {j.name: j.status.value for j in manager.jobs.values()} == LEGACY_JOBS
-    else:
-        raise ValueError(phase)
-    assert not calls
-    await hass.async_stop()
+    finally:
+        # Keep a failed assertion from leaving the recorder thread running
+        # until the outer process timeout. The crash stage uses os._exit.
+        if hass.is_running:
+            await hass.async_stop()
 
 
 def worker(profile: Path, phase: str):
