@@ -24,7 +24,9 @@ def _action(step: dict) -> str | None:
 
 def _freeze(hass: HomeAssistant, sequence: list[dict], *, starting: bool = False) -> list[dict]:
     """Freeze selected service targets. Never expand an empty selector into all."""
-    steps = deepcopy(sequence)
+    # YAML anchors can share the same data mapping across steps. Converting
+    # one legacy entity_id to a target must not edit another call's payload.
+    steps = [deepcopy(step) for step in sequence]
     for step in steps:
         if not isinstance(step, dict):
             raise InvalidActionError("Each step must be an action object")

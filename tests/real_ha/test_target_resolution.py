@@ -340,3 +340,20 @@ async def test_helper_targets_distinguish_domain_mismatches_from_groups(
             assert "switch.probe" in result["terminal_reason"]
         else:
             assert not result["terminal_reason"]
+
+
+@pytest.mark.parametrize("half", ["start_sequence", "end_sequence"])
+async def test_shared_yaml_service_data_stays_intact_per_step(hass, helper, recorded, half):
+    # YAML anchors can give several steps the very same mapping.
+    shared = {"entity_id": helper.entity_id}
+    on = {"action": "input_boolean.turn_on", "data": shared}
+    off = {"action": "input_boolean.turn_off", "data": shared}
+    data = {"start_sequence": [on], "end_sequence": [off]}
+    selected = data[half]
+    selected.extend([{"action": "probe.record", "data": shared}, dict(selected[0])])
+    job = await service(hass, "run_for", duration="00:05:00", **data)
+    assert hass.states.is_state(helper.entity_id, "on")
+    result = await service(hass, "execute_now", job_id=job["id"])
+    assert result["status"] == "completed" and hass.states.is_state(helper.entity_id, "off")
+    assert len(recorded) == 1 and recorded[0].data["entity_id"] == helper.entity_id
+    assert shared == {"entity_id": helper.entity_id}
