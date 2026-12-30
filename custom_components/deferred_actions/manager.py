@@ -93,7 +93,7 @@ from .models import (
 )
 from .run_for import OFF_CONFIRMATION_SECONDS, RECOVERY_DISPATCH_SECONDS, async_confirm_off
 from .storage import DeferredActionsStorage
-from .targets import async_watch_targets, blocking_targets
+from .targets import async_watch_targets, blocking_targets, inspect_targets
 from .tasks import async_wait_for_task, execution_ancestors, mark_execution
 
 _LOGGER = logging.getLogger(__name__)
@@ -151,6 +151,8 @@ class DeferredActionsManager:
         self._active = False
         self._interrupted: set[str] = set()
         self._startup_pending: dict[str, int] = {}
+        # async_at_started also invokes us immediately on a running HA reload.
+        self._cold_start = hass.state in (CoreState.not_running, CoreState.starting)
         self._readiness: dict[str, _ReadinessWait] = {}
         self._activated_at = utc_now()
         self._review_required = False
@@ -622,7 +624,18 @@ class DeferredActionsManager:
         existing = self._readiness.get(job.id)
         recovered = job.id in self._startup_pending
         started = existing.started if existing else self._activated_at if recovered else now
-        deadline = started + timedelta(seconds=self.options[CONF_READY_TIMEOUT])
+        timeout = self.options[CONF_READY_TIMEOUT]
+        deadline = started + timedelta(seconds=timeout)
+        settle_until = self._activated_at + timedelta(seconds=min(timeout, 60))
+        # An optional wait for *additional* targets must fit in full, with
+        # dispatch headroom. Otherwise keep the normal first-step decision.
+        reserve = timedelta(seconds=2)
+        settle = (
+            self._cold_start
+            and now < settle_until
+            and job.linkage.get("phase") != "recovering"
+            and (not job.valid_until or job.valid_until > settle_until + reserve)
+        )
         policy, grace = self._effective_overdue(job)
         # Compare durations first. A valid timedelta can extend beyond year
         # 9999, even though the readiness wait itself is at most ten minutes.
@@ -630,13 +643,14 @@ class DeferredActionsManager:
             window = grace if policy == OVERDUE_GRACE else timedelta()
             if not recovered:
                 window = max(window, timedelta(seconds=2))
+            settle = settle and window > settle_until + reserve - job.execute_at
             if window < deadline - job.execute_at:
                 deadline = job.execute_at + window + timedelta(microseconds=1)
         if job.valid_until:
             deadline = min(deadline, job.valid_until)
         if now >= deadline:
             return False
-        if existing and not existing.recheck:
+        if existing and not existing.recheck and now < existing.deadline:
             return True
         try:
             targets = blocking_targets(
@@ -644,6 +658,13 @@ class DeferredActionsManager:
                 job.sequence,
                 independent=job.linkage.get("phase") == "recovering" or job.combined_end,
             )
+            if targets is None and settle:
+                # Only widen the check during boot. A wholly blocked first
+                # step retains its own timeout, even across the boot boundary.
+                pending = inspect_targets(self.hass, job.sequence, startup=True)
+                if pending.missing or pending.unresolved or pending.missing_services:
+                    targets = pending
+                    deadline = min(deadline, settle_until)
         except (ValueError, KeyError, TypeError):
             # Invalid legacy input will be reported by the normal executor.
             return False

@@ -31,12 +31,14 @@ def step(*ids):
     return {"action": "probe.record", "target": {"entity_id": list(ids)}}
 
 
-@pytest.mark.parametrize("kind", ["pair", "notice", "overdue", "late_service"])
+@pytest.mark.parametrize("kind", ["pair", "notice", "overdue", "late_service", "notify_service"])
 async def test_staggered_startup(hass, cold, recorded, freezer, kind):
     freezer.tick(2)
     sequence = [step("switch.probe", "switch.late")]
     if kind == "notice":
         sequence = [{"action": "probe.record", "data": {"event": "notice"}}, step("switch.late")]
+    if kind == "notify_service":
+        sequence = [{"action": "late.run"}, step("switch.probe")]
     if kind == "late_service":
         sequence = [
             step("switch.probe"),
@@ -51,7 +53,7 @@ async def test_staggered_startup(hass, cold, recorded, freezer, kind):
     done = asyncio.Event()
     cold.async_subscribe(lambda ev: done.set() if ev["event"] == "job_completed" else None)
     freezer.tick(4)
-    if kind == "late_service":
+    if kind in ("late_service", "notify_service"):
 
         @callback
         def late(call):

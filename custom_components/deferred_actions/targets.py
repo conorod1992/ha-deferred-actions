@@ -329,7 +329,9 @@ def blocking_targets(
     return None
 
 
-def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
+def inspect_targets(
+    hass: HomeAssistant, sequence: list[dict], *, startup: bool = False
+) -> TargetStatus:
     """Inspect unconditional service steps only, ignoring metadata and conditions."""
     status = TargetStatus()
     for step in sequence:
@@ -368,7 +370,7 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
         possible = target or data_targets
         if (
             service
-            and any(possible.get(key) for key in TARGET_KEYS)
+            and (startup or any(possible.get(key) for key in TARGET_KEYS))
             and not hass.services.has_service(domain, service)
             and not is_template_string(str(possible))
         ):
