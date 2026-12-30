@@ -80,7 +80,9 @@ export const friendlyError = (error: unknown): { message: string; details: strin
     message = "This action changed elsewhere. Close the editor, reopen it, and try again.";
   else if (/permission|unauthorized|admin/.test(lower))
     message = "You need administrator access to manage deferred actions.";
-  else if (/job_key|same key/.test(lower)) message = "Check that the job key is available.";
+  else if (/choose a target|target required|must specify.*(?:entity_id|device_id)/.test(lower))
+    message = "Select a target in the action before saving.";
+  else if (/job[_ ]key|same key/.test(lower)) message = "Check that the job key is available.";
   else if (/valid_until/.test(lower)) message = "‘Don’t run after’ must be later than the scheduled time.";
   else if (/invalid_time|execution time|execute_at/.test(lower))
     message = "Check the scheduled time and time zone.";

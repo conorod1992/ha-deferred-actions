@@ -34,6 +34,12 @@ type EditorMode = "visual" | "yaml";
 type ScheduleMode = "delay" | "absolute";
 type CreationKind = "later" | "run_for";
 type QuickDialog = { job: DeferredJob; kind: "reschedule" | "extend" | "snooze" | "duplicate" };
+const conflictLabels: Record<string, string> = {
+  keep_all: "Keep both actions",
+  replace_same_key: "Replace the existing action",
+  cancel_same_key: "Cancel the existing action",
+  reject_same_key: "Do not create this action",
+};
 
 @customElement("deferred-actions-panel")
 export class DeferredActionsPanel extends LitElement {
@@ -82,6 +88,7 @@ export class DeferredActionsPanel extends LitElement {
   @state() private operations = new Set<string>();
   @state() private quarantined = 0;
   @state() private storageHealthy = true;
+  @state() private defaultConflict?: string;
   private trackedConnection?: HomeAssistant["connection"];
   private refreshAgain = false;
   private retryPanel?: ReturnType<typeof setTimeout>;
@@ -300,6 +307,7 @@ export class DeferredActionsPanel extends LitElement {
       this.jobs = result.jobs;
       this.quarantined = result.quarantined ?? 0;
       this.storageHealthy = result.storage_healthy ?? true;
+      this.defaultConflict = result.default_conflict_mode;
       if (this.selected) this.selected = result.jobs.find((job) => job.id === this.selected?.id);
       this.recalculate();
     } catch (error) {
@@ -955,10 +963,9 @@ export class DeferredActionsPanel extends LitElement {
               ${!job && this.jobKey.trim()
                 ? html`<label
                     >When another action has this job key<select name="conflict_mode">
-                      <option value="keep_all">Keep both actions</option>
-                      <option value="replace_same_key">Replace the existing action</option>
-                      <option value="cancel_same_key">Cancel the existing action</option>
-                      <option value="reject_same_key">Do not create this action</option>
+                      <option value="">Integration default${this.defaultConflict && conflictLabels[this.defaultConflict]
+                        ? ` · ${conflictLabels[this.defaultConflict]}` : ""}</option>
+                      ${Object.entries(conflictLabels).map(([key, label]) => html`<option value=${key}>${label}</option>`)}
                     </select></label
                   >`
                 : nothing}
@@ -1412,6 +1419,8 @@ export class DeferredActionsPanel extends LitElement {
     const job = this.editor?.job;
     const formElement = event.currentTarget as HTMLFormElement;
     const form = new FormData(formElement);
+    const mode = form.get("conflict_mode");
+    const conflict = mode ? { conflict_mode: String(mode) } : {};
     try {
       if (!this.editor?.job && this.creationKind === "run_for") {
         const value = Number(form.get("delay_value"));
@@ -1438,7 +1447,7 @@ export class DeferredActionsPanel extends LitElement {
             .split(",")
             .map((tag) => tag.trim())
             .filter(Boolean),
-          conflict_mode: String(form.get("conflict_mode") ?? "keep_all"),
+          ...conflict,
         });
         await this.refresh();
         if (this.draftId === draftId) this.editor = undefined;
@@ -1509,7 +1518,7 @@ export class DeferredActionsPanel extends LitElement {
         await createJob(this.hass, {
           ...common,
           ...schedule,
-          conflict_mode: String(form.get("conflict_mode") ?? "keep_all"),
+          ...conflict,
         });
       }
       if (this.draftId === draftId) this.editor = undefined;
@@ -1860,10 +1869,7 @@ export class DeferredActionsPanel extends LitElement {
     return html`<div class="banner" role="alert">
       <div>
         ${background ? "Earlier request failed. " : ""}${message}${details
-          ? html`<details>
-              <summary>Technical details</summary>
-              <code>${details}</code>
-            </details>`
+          ? html`<code>${details}</code>`
           : nothing}
       </div>
       <button
@@ -2329,9 +2335,12 @@ export class DeferredActionsPanel extends LitElement {
       justify-content: space-between;
       margin: 12px 0;
     }
-    .banner details {
-      color: var(--secondary-text-color);
-      font-size: 12px;
+    .banner code {
+      display: block;
+      margin-top: 4px;
+      color: var(--primary-text-color);
+      font: inherit;
+      overflow-wrap: anywhere;
     }
     .empty {
       text-align: center;

@@ -325,14 +325,18 @@ class DeferredActionsManager:
         self.options = {**DEFAULT_OPTIONS, **options}
         # A previously armed deadline can now be too early (busy loop) or
         # too late. Re-evaluate the pending jobs under the normal queue lock.
-        if any(
+        timing_changed = any(
             previous[key] != self.options[key]
             for key in (CONF_READY_TIMEOUT, CONF_OVERDUE_POLICY, CONF_OVERDUE_GRACE_MINUTES)
+        )
+        if timing_changed and self._readiness:
+            for wait in self._readiness.values():
+                wait.recheck = True
+            self._async_timer(utc_now())
+        if (
+            timing_changed
+            or previous[CONF_DEFAULT_CONFLICT_MODE] != self.options[CONF_DEFAULT_CONFLICT_MODE]
         ):
-            if self._readiness:
-                for wait in self._readiness.values():
-                    wait.recheck = True
-                self._async_timer(utc_now())
             # Effective policies are part of every public row, but changing
             # their defaults does not increment the stored job revisions.
             self._snapshot_id = uuid4().hex
@@ -1500,6 +1504,7 @@ class DeferredActionsManager:
                     snapshot_id=self._snapshot_id,
                     quarantined=len(self.invalid_records),
                     storage_healthy=not self._retry_delay,
+                    default_conflict_mode=self.options[CONF_DEFAULT_CONFLICT_MODE],
                 )
             return result
 

@@ -49,7 +49,7 @@ test("show structured save errors in the dialog while keeping the draft", async 
   const alert = editor.getByRole("alert");
   await expect(alert).toContainText("Don’t run after");
   await expect(alert).toBeInViewport();
-  await alert.locator("summary").click();
+  await expect(alert.locator("code")).toBeVisible();
   await expect(alert.locator("code")).toContainText("valid_until");
   await expect(alert).not.toContainText("[object Object]");
   await expect(editor.locator("input[name=name]")).toHaveValue("Unsaved work");

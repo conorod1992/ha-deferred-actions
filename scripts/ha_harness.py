@@ -210,8 +210,10 @@ async def session(hass, port):
 
 
 async def serve(profile: Path, port: int):
-    hass, _, _ = await boot(profile, port)
+    hass, entry, _ = await boot(profile, port)
     try:
+        # A non-default setting makes accidental client overrides observable.
+        entry.runtime_data.manager.update_options({"default_conflict_mode": "reject_same_key"})
         if os.environ.get("HA_RESTART_PROBE"):
             await hass.services.async_call(
                 DOMAIN,

@@ -31,7 +31,8 @@ export const runForOptions = (hass: HomeAssistant, target: VisualTarget): Promis
   command(hass, "run_for_options", { target });
 export const runFor = (hass: HomeAssistant, data: Record<string, unknown>): Promise<unknown> => {
   assertSendable(data);
-  return hass.callService("deferred_actions", "run_for", data, undefined, true, true);
+  // The dialog keeps the error alongside the draft until corrected or dismissed.
+  return hass.callService("deferred_actions", "run_for", data, undefined, false, true);
 };
 export const updateJob = (
   hass: HomeAssistant,

@@ -482,6 +482,8 @@ A running script cannot be replaced or cancelled by a key conflict. Stop it expl
 
 Available conflict modes include the following.
 
+The panel shows the integration default when you enter a job key. Leave that selected to inherit the current setting or choose an override for this creation. The same rule applies to **Run for a while**.
+
 - `keep_all`
 - `replace_same_key`
 - `cancel_same_key`

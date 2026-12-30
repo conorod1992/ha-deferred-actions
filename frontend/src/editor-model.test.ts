@@ -137,6 +137,7 @@ describe("structured HA errors", () => {
     [{ code: "revision_conflict", message: "Expected revision 2" }, "changed elsewhere", "Expected revision 2"],
     [{ error: { code: "invalid_time", message: "valid_until is too early" } }, "Don’t run after", "valid_until"],
     [{ code: "storage_unavailable", message: "Disk full" }, "storage", "Disk full"],
+    [{ code: "invalid_action", message: "Choose a target for switch.turn_off." }, "Select a target", "switch.turn_off"],
     [{ code: "unknown", message: "Message from HA" }, "save", "Message from HA"],
     [{ invalid: 123 }, "save", "123"],
   ])("formats %o for the active dialog", (error, message, detail) => {

@@ -15,7 +15,7 @@ describe("runFor", () => {
 
     await runFor(hass, data);
 
-    expect(callService).toHaveBeenCalledWith("deferred_actions", "run_for", data, undefined, true, true);
+    expect(callService).toHaveBeenCalledWith("deferred_actions", "run_for", data, undefined, false, true);
   });
 });
 

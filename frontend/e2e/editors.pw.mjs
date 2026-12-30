@@ -15,6 +15,24 @@ const targetOption = (page, label) =>
 const selectedLabel = (picker, label) =>
   picker.getByRole("button", { name: label }).or(picker.getByText(label)).first();
 
+async function checkConflictDefault(panel, page, key) {
+  await command(page, "create", {
+    name: "Existing " + key, job_key: key, delay: "01:00:00", sequence: { action: "probe.record" },
+  });
+  const editor = panel.locator(".editor-dialog");
+  await editor.locator(".developer-options summary").click();
+  await editor.locator("[name=job_key]").fill(key);
+  const mode = editor.locator("[name=conflict_mode]");
+  await expect(mode).toHaveValue("");
+  await expect(mode.locator("option:checked")).toContainText("Do not create");
+  await editor.locator(".editor-footer button.primary").click();
+  const alert = editor.getByRole("alert");
+  await expect(alert).toContainText(/already uses|already exists/i);
+  await expect(alert.locator("code")).toBeInViewport();
+  await expect(editor.locator("[name=job_key]")).toHaveValue(key);
+  await mode.selectOption("keep_all");
+}
+
 test("native action and condition editors preserve nested YAML and targets", async ({ panel, page }) => {
   const name = "Nested heating schedule";
   const { job } = await command(page, "create", {
@@ -103,6 +121,10 @@ for (const kind of ["device", "area", "entity"]) {
     await expect(panel.locator(".timeline strong")).toHaveText([
       "Turn on " + selection, "Turn off " + selection,
     ]);
+    if (kind === "entity") {
+      await checkConflictDefault(panel, page, "paired-key");
+      await expect.poll(() => panel.evaluate((element) => element.hass.states["switch.heater"].state)).toBe("off");
+    }
     await panel.locator(".editor-footer button.primary").click();
     await expect(panel.locator(".editor-dialog")).toHaveCount(0);
     const job = (await command(page, "get", { name })).job;
@@ -133,6 +155,12 @@ test("add actions and conditions using the native editors", async ({ panel, page
   await pick.first().click();
   const target = actions.locator("ha-target-picker").first();
   await expect(target).toBeVisible();
+  await panel.locator(".editor-footer button.primary").click();
+  const alert = panel.locator(".editor-dialog").getByRole("alert");
+  await expect(alert).toContainText(/choose a target for switch.turn_off/i);
+  await expect(alert.locator("code")).toBeInViewport();
+  await expect(panel.locator("input[name=name]")).toHaveValue("Visual switch");
+  await alert.getByRole("button", { name: "Dismiss error" }).click();
   const legacy = target.locator(".entity_id.add");
   if (await legacy.count()) await legacy.click();
   else
@@ -181,6 +209,7 @@ test("YAML fallback can pick a target without the HA editor library", async ({ p
   await panel.getByText("Choose action targets").click();
   await panel.locator(".fallback-target select").first().selectOption("switch.heater");
   await expect(panel.locator("textarea[name=yaml]")).toHaveValue(/switch.heater/);
+  await checkConflictDefault(panel, page, "normal-key");
   await panel.locator(".editor-footer button.primary").click();
   await expect(panel.locator(".editor-dialog")).toHaveCount(0);
   expect((await command(page, "get", { name: "Fallback" })).job.sequence[0].target.entity_id).toEqual([

@@ -85,6 +85,7 @@ export interface QueueSummary {
 
 export interface ListResponse {
   snapshot_id?: string;
+  default_conflict_mode?: string;
   quarantined?: number;
   storage_healthy?: boolean;
   count: number;
