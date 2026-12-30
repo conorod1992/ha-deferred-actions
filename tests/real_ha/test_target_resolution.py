@@ -5,6 +5,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import label_registry as lr
 from homeassistant.setup import async_setup_component
 
 from custom_components.deferred_actions.const import DOMAIN
@@ -26,6 +27,61 @@ async def service(hass, operation, **data):
         DOMAIN, operation, data, blocking=True, return_response=True
     )
     return result["job"]
+
+
+@pytest.fixture
+async def lounge(hass, entry, helper):
+    """A working HA helper alongside a second registry entry without a state."""
+    area = ar.async_get(hass).async_create("Lounge")
+    label = lr.async_get(hass).async_create("Evening")
+    devices = dr.async_get(hass)
+    device = devices.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("probe", "spare")}
+    )
+    devices.async_update_device(device.id, area_id=area.id)
+    registry = er.async_get(hass)
+    spare = registry.async_get_or_create(
+        "input_boolean",
+        "probe",
+        "spare",
+        suggested_object_id="spare",
+        device_id=device.id,
+        original_name="Spare",
+    )
+    for entity in (helper, spare):
+        registry.async_update_entity(entity.entity_id, area_id=area.id, labels={label.label_id})
+    await hass.async_block_till_done()
+    return {"area_id": area.id, "label_id": label.label_id}, device.id
+
+
+@pytest.mark.parametrize("selector", ["area_id", "label_id", "inherited_area"])
+@pytest.mark.parametrize("reason", ["user", "integration", "device"])
+async def test_indirect_disabled_target_does_not_fail_working_helper(
+    hass, lounge, selector, reason
+):
+    selectors, device_id = lounge
+    registry = er.async_get(hass)
+    if selector == "inherited_area":
+        registry.async_update_entity("input_boolean.spare", area_id=None)
+        selector = "area_id"
+    if reason == "device":
+        dr.async_get(hass).async_update_device(device_id, disabled_by=dr.DeviceEntryDisabler.USER)
+    else:
+        registry.async_update_entity(
+            "input_boolean.spare", disabled_by=er.RegistryEntryDisabler(reason)
+        )
+    await hass.async_block_till_done()
+    assert registry.async_get("input_boolean.spare").disabled_by == reason
+    job = await service(
+        hass,
+        "create",
+        name="Evening",
+        delay=60,
+        sequence={"action": "input_boolean.turn_on", "target": {selector: selectors[selector]}},
+    )
+    result = await service(hass, "execute_now", job_id=job["id"])
+    assert hass.states.is_state("input_boolean.review", "on")
+    assert result["status"] == "completed" and not result["terminal_reason"]
 
 
 async def test_legacy_entity_data_still_pairs_on_a_helper(hass, helper):
