@@ -16,7 +16,13 @@ from homeassistant.helpers.template import Template, is_template_string
 
 from .const import INVERSE_ACTIONS
 from .models import InvalidActionError, paired_end_targets
-from .targets import TARGET_KEYS, resolve_targets, static_enabled, uses_entity_targets
+from .targets import (
+    TARGET_FIELDS,
+    TARGET_KEYS,
+    resolve_targets,
+    static_enabled,
+    uses_entity_targets,
+)
 
 _PAIRED = set(INVERSE_ACTIONS) | set(INVERSE_ACTIONS.values())
 _OFF_CONFIRMATION_SECONDS = 5
@@ -24,6 +30,40 @@ _OFF_CONFIRMATION_SECONDS = 5
 
 def _action(step: dict) -> str | None:
     return step.get("action") or step.get("service")
+
+
+def _selectors(raw: Any) -> dict[str, Any]:
+    """Drop empty picker fields, preserving only explicit literal selectors."""
+    if not isinstance(raw, dict) or set(raw) - set(TARGET_KEYS):
+        raise InvalidActionError("Choose a specific run_for target")
+    selectors = {key: value for key, value in raw.items() if value != []}
+    for value in selectors.values():
+        items = [value] if isinstance(value, str) else value
+        if (
+            not isinstance(items, list)
+            or not items
+            or any(
+                not isinstance(item, str)
+                or not item.strip()
+                or item.strip().lower() in ("all", "none")
+                or is_template_string(item)
+                for item in items
+            )
+        ):
+            raise InvalidActionError("run_for requires literal, non-empty targets")
+    return selectors
+
+
+def normalize_target(raw: Any) -> dict[str, Any]:
+    """An exclusion can narrow a selection, never supply the selection itself."""
+    if not isinstance(raw, dict):
+        raise InvalidActionError("Choose a specific run_for target")
+    target = _selectors({key: value for key, value in raw.items() if key != "exclude"})
+    if not target:
+        raise InvalidActionError("Choose a specific run_for target")
+    if excluded := _selectors(raw.get("exclude", {})):
+        target["exclude"] = excluded
+    return target
 
 
 def _freeze(hass: HomeAssistant, sequence: list[dict], *, starting: bool = False) -> list[dict]:
@@ -81,7 +121,7 @@ def _freeze(hass: HomeAssistant, sequence: list[dict], *, starting: bool = False
                 # data and target. A dynamic key could add a second selector.
                 if any(not isinstance(key, str) or is_template_string(key) for key in payload):
                     raise InvalidActionError("Paired run_for service data keys must be literal")
-                hidden = set(payload).intersection(TARGET_KEYS)
+                hidden = set(payload).intersection(TARGET_FIELDS)
                 if field == "data" and target is None and "entity_id" not in step:
                     hidden.discard("entity_id")  # Converted to a frozen target below.
                 if hidden:
@@ -113,27 +153,9 @@ def _freeze(hass: HomeAssistant, sequence: list[dict], *, starting: bool = False
                 raise InvalidActionError("A paired device action needs an explicit target")
             else:
                 continue
-        if not isinstance(target, dict) or set(target) - set(TARGET_KEYS):
-            raise InvalidActionError("Choose a specific run_for target")
-        # A picker can retain empty lists for unused selector types. Preserve
-        # any populated selections, but never turn an empty target into all.
-        target = {key: value for key, value in target.items() if value != []}
-        if not target:
-            raise InvalidActionError("Choose a specific run_for target")
-        for value in target.values():
-            items = [value] if isinstance(value, str) else value
-            if (
-                not isinstance(items, list)
-                or not items
-                or any(
-                    not isinstance(item, str)
-                    or not item.strip()
-                    or item.strip().lower() in ("all", "none")
-                    or is_template_string(item)
-                    for item in items
-                )
-            ):
-                raise InvalidActionError("run_for requires literal, non-empty targets")
+        target = normalize_target(target)
+        if "exclude" in target and not uses_entity_targets(hass, action):
+            raise InvalidActionError("Exclusions require an entity action")
         if set(target) == {"device_id"} and not uses_entity_targets(hass, action):
             ids = target["device_id"]
             ids = [ids] if isinstance(ids, str) else ids
@@ -195,7 +217,7 @@ def _pair_flags(
 
 def build_sequences(hass: HomeAssistant, data: dict[str, Any]) -> tuple[list[dict], list[dict]]:
     """Accept both HA's flattened target arguments and nested service data."""
-    flat = {key: data[key] for key in TARGET_KEYS if key in data}
+    flat = {key: data[key] for key in TARGET_FIELDS if key in data}
     if flat and "target" in data:
         raise InvalidActionError("Provide either target or top-level selectors")
     target = data.get("target", flat)

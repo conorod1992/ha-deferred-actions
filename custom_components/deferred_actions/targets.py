@@ -39,6 +39,7 @@ else:
 
 
 TARGET_KEYS = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
+TARGET_FIELDS = (*TARGET_KEYS, "exclude")
 _ENTITY_DOMAINS = frozenset(Platform) | {"homeassistant", "input_boolean"}
 # Only infer a domain mismatch for known entity actions. Cross-domain
 # helpers such as homeassistant.turn_off and custom services stay unrestricted.
@@ -114,8 +115,7 @@ def validate_required_targets(hass: HomeAssistant, sequence: list[dict]) -> None
             raise InvalidActionError(f"Choose a target for {action}.")
 
 
-def _select(hass: HomeAssistant, action: str, target: dict[str, Any]) -> SelectedEntities | None:
-    domain, _, service = action.lower().partition(".")
+def _normalize_ids(hass: HomeAssistant, target: dict[str, Any]) -> dict[str, Any] | None:
     selection = dict(target)
     if "entity_id" in selection:
         # HA permits registry IDs in script targets. Resolve them at dispatch
@@ -136,6 +136,21 @@ def _select(hass: HomeAssistant, action: str, target: dict[str, Any]) -> Selecte
                         return None
                 entities.append(entity)
         selection["entity_id"] = entities
+    return selection
+
+
+def _select(hass: HomeAssistant, action: str, target: dict[str, Any]) -> SelectedEntities | None:
+    domain, _, service = action.lower().partition(".")
+    selection = _normalize_ids(hass, target)
+    if selection is None:
+        return None
+    if "exclude" in selection:
+        excluded = selection["exclude"]
+        if not isinstance(excluded, dict) or "exclude" in excluded:
+            return None
+        selection["exclude"] = _normalize_ids(hass, excluded)
+        if selection["exclude"] is None:
+            return None
     if TargetSelection is not None:
         selector = TargetSelection(selection)
     else:
@@ -161,7 +176,7 @@ def validate_reload_targets(hass: HomeAssistant, sequence: list[dict]) -> None:
         message = "Deferred Actions cannot reload its own configuration entry"
         if str(data.get("entry_id")) in own:
             raise InvalidActionError(message)
-        target = {key: data[key] for key in TARGET_KEYS if key in data}
+        target = {key: data[key] for key in TARGET_FIELDS if key in data}
         if not target or is_template_string(str(target)):
             continue
         selected = _select(hass, action.lower(), target)
@@ -201,11 +216,32 @@ def _missing_selection(selected: SelectedEntities) -> bool:
 
 def resolve_targets(hass: HomeAssistant, action: str, target: dict[str, Any]) -> set[str]:
     """Freeze a run_for target only when every selector is accounted for."""
+    subtract: set[str] = set()
+    if excluded := target.get("exclude"):
+        # HA reports missing selectors only for the positive selection. A
+        # misspelled exclusion must never silently widen a paired operation.
+        omit = _select(hass, action, excluded)
+        if (
+            omit is None
+            or _missing_selection(omit)
+            or any(
+                hass.states.get(entity) is None and er.async_get(hass).async_get(entity) is None
+                for entity in omit.referenced
+            )
+        ):
+            raise InvalidActionError("Unknown selector in excluded run_for targets")
+        if TargetSelection is None or not hasattr(TargetSelection({}), "exclude"):
+            # Old HA cannot reproduce the registry rules for exclusions
+            # (e.g. hidden entities). Literal entity subtraction is exact.
+            if set(excluded) != {"entity_id"}:
+                raise InvalidActionError("This HA version can only exclude individual entities")
+            subtract = omit.referenced
+            target = {key: value for key, value in target.items() if key != "exclude"}
     selection = _select(hass, action, target)
     return (
         set()
         if selection is None or _missing_selection(selection)
-        else _entities(action, selection)
+        else _entities(action, selection) - subtract
     )
 
 
@@ -249,7 +285,7 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
             if isinstance(data, dict):
                 if any(isinstance(key, str) and is_template_string(key) for key in data):
                     dynamic_selectors = True
-                data_targets.update({key: data[key] for key in TARGET_KEYS if key in data})
+                data_targets.update({key: data[key] for key in TARGET_FIELDS if key in data})
             elif isinstance(data, str) and is_template_string(data):
                 dynamic_selectors = True
         target = data_targets.copy() if entity_service else {}

@@ -64,6 +64,30 @@ async def test_fixed_target_membership(hass, entry, switches, kind):
     assert switches == ["turn_on", "turn_off"]
 
 
+@pytest.mark.parametrize("flat", [False, True])
+async def test_freeze_both_halves_after_exclusion(hass, entry, switches, flat):
+    registry = er.async_get(hass)
+    spared = registry.async_get_or_create("switch", "probe", "second", suggested_object_id="second")
+    hass.states.async_set(spared.entity_id, "off")
+    target = {
+        "entity_id": ["switch.heater", spared.entity_id],
+        "exclude": {"entity_id": [spared.id], "area_id": []},
+    }
+    data = {"duration": 120, "start_action": "switch.turn_on"}
+    if flat:
+        result = await run(hass, data, target)
+    else:
+        result = await run(hass, {**data, "target": target})
+    job = result["job"]
+    assert switches == ["turn_on"]
+    assert hass.states.is_state(spared.entity_id, "off")
+    assert job["sequence"][0]["target"] == {"entity_id": ["switch.heater"]}
+    hass.states.async_set(spared.entity_id, "on")
+    await entry.runtime_data.manager.async_execute_now(job["id"])
+    assert switches == ["turn_on", "turn_off"]
+    assert hass.states.is_state(spared.entity_id, "on")
+
+
 async def test_refuse_empty_or_unsafe_target(hass, entry, switches):
     for target in (
         {},
@@ -72,6 +96,13 @@ async def test_refuse_empty_or_unsafe_target(hass, entry, switches):
         {"area_id": "nonexistent"},
         {"device_id": "missing"},
         {"entity_id": "light.wrong_domain"},
+        {"exclude": {"entity_id": "switch.heater"}},
+        {"entity_id": "switch.heater", "exclude": {"entity_id": "switch.heater"}},
+        {"entity_id": "switch.heater", "exclude": {"area_id": "typo"}},
+        {"entity_id": "switch.heater", "exclude": {"entity_id": "switch.typo"}},
+        {"entity_id": "switch.heater", "exclude": {"entity_id": "{{ unknown }}"}},
+        {"entity_id": "switch.heater", "exclude": {"exclude": {}}},
+        {"entity_id": "switch.heater", "exclude": "wrong"},
     ):
         with pytest.raises(ServiceValidationError):
             await run(
@@ -92,6 +123,15 @@ def pair():
         ],
         "end_sequence": [{"action": "switch.turn_off", "target": {"entity_id": "switch.heater"}}],
     }
+
+
+@pytest.mark.parametrize("field", ["data", "data_template"])
+async def test_cannot_hide_exclusions_in_paired_payload(hass, entry, switches, field):
+    data = pair()
+    data["end_sequence"][0][field] = {"exclude": {"entity_id": "switch.heater"}}
+    with pytest.raises(ServiceValidationError, match="selectors"):
+        await run(hass, data)
+    assert not switches
 
 
 @pytest.mark.parametrize("fails", [False, True])

@@ -185,6 +185,7 @@ SERVICE_SCHEMAS = {
             vol.Optional("tags"): [str],
             vol.Optional("conflict_mode"): _CONFLICT_MODE,
             **{vol.Optional(key): vol.Any(str, [str]) for key in TARGET_KEYS},
+            vol.Optional("exclude"): dict,
             vol.Optional("target"): dict,
         },
         extra=vol.PREVENT_EXTRA,
