@@ -139,6 +139,42 @@ async def test_partial_execution_requires_a_reached_device_call(hass, entry, rec
         assert not failures and job.status == "completed"
 
 
+@pytest.mark.parametrize("operation", ["edit", "cancel", "reschedule", "manual"])
+async def test_settling_revision_and_listener_cleanup(hass, cold, recorded, operation):
+    job = await due(cold, [step("switch.probe", "switch.late")])
+    await cold._async_due_callback(utc_now())
+    assert job.id in cold._readiness
+    if operation == "edit":
+        done = asyncio.Event()
+        cold.async_subscribe(lambda ev: done.set() if ev["event"] == "job_completed" else None)
+        await cold.async_update(job.id, sequence=[step("switch.probe")])
+        await cold._async_due_callback(utc_now())
+        async with asyncio.timeout(3):
+            await done.wait()
+        assert recorded[0].data["entity_id"] == ["switch.probe"]
+    elif operation == "cancel":
+        await cold.async_cancel(job.id)
+    elif operation == "reschedule":
+        await cold.async_reschedule(job.id, delay={"minutes": 10})
+    else:
+        await cold.async_execute_now(job.id)
+    assert not cold._readiness
+    hass.states.async_set("switch.late", "on")
+    await hass.async_block_till_done()
+    await cold._async_due_callback(utc_now() + timedelta(seconds=61))
+    assert len(recorded) == (1 if operation in ("edit", "manual") else 0)
+
+
+async def test_late_window_cannot_be_extended_by_wait(hass, cold, recorded, freezer):
+    job = await due(cold, [step("switch.probe", "switch.dead")])
+    job.valid_until = utc_now() + timedelta(seconds=70)
+    await cold._async_due_callback(utc_now())
+    assert job.id in cold._readiness
+    freezer.tick(71)
+    await cold._async_due_callback(utc_now())
+    assert job.status == "expired" and not recorded and not cold._readiness
+
+
 async def test_wait_ends_at_startup_boundary(hass, cold, freezer, recorded):
     freezer.tick(59)
     job = await due(cold, [step("switch.probe", "switch.dead")])

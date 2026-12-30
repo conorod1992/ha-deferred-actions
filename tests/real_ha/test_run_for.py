@@ -253,7 +253,9 @@ async def test_combined_interruption_and_errors(hass, entry, interrupt):
         assert effects.count((entity, "turn_off")) == 1
 
 
-@pytest.mark.parametrize("kind", ["normal", "fail", "edit", "cancel", "offline"])
+@pytest.mark.parametrize(
+    "kind", ["normal", "fail", "edit", "cancel", "offline", "settle", "cancel_wait"]
+)
 async def test_combined_panel_timer(hass, entry, switches, recorded, kind):
     hass.states.async_set("light.desk", "off")
     hass.states.async_set("switch.spare", "off")
@@ -300,6 +302,27 @@ async def test_combined_panel_timer(hass, entry, switches, recorded, kind):
         return
     if kind == "offline":
         hass.services.async_remove("light", "turn_off")
+    if kind in ("settle", "cancel_wait"):
+        manager._cold_start = True
+        hass.states.async_set("light.desk", "unavailable")
+        saved.execute_at = utc_now()
+        await manager._async_due_callback(utc_now())
+        assert saved.id in manager._readiness and switches == calls == ["turn_on"]
+        done = asyncio.Event()
+        manager.async_subscribe(lambda ev: done.set() if ev["event"] == "job_completed" else None)
+        if kind == "cancel_wait":
+            await manager.async_cancel(saved.id)
+        hass.states.async_set("light.desk", "on")
+        if kind == "settle":
+            async with asyncio.timeout(3):
+                await done.wait()
+            assert switches == calls == ["turn_on", "turn_off"]
+        else:
+            await hass.async_block_till_done()
+            await manager._async_due_callback(utc_now())
+            assert switches == calls == ["turn_on"] and saved.status == "cancelled"
+        assert not manager._readiness
+        return
     saved.execute_at = utc_now()
     await manager._async_due_callback(utc_now())
     assert saved.status == ("completed" if kind == "normal" else "failed")
@@ -654,8 +677,18 @@ async def test_partial_run_for_end_with_skip_never_strands_available_lights(
     assert calls == ["turn_on", "turn_off"]
 
 
-async def test_recovery_dispatches_available_domain_despite_first_offline(hass, entry, switches):
+async def test_recovery_dispatches_available_domain_despite_first_offline(
+    hass, entry, switches, monkeypatch
+):
     manager = entry.runtime_data.manager
+    activate = type(manager).async_activate
+
+    @callback
+    def cold_activate(self, instance):
+        self._cold_start = True
+        activate(self, instance)
+
+    monkeypatch.setattr(type(manager), "async_activate", cold_activate)
     hass.states.async_set("light.dead", "unavailable")
     hass.states.async_set("switch.heater", "on")
     end = [
