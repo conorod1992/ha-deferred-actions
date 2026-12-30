@@ -250,7 +250,7 @@ def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
 def async_watch_targets(
     hass: HomeAssistant, targets: TargetStatus, recheck: Callable[[], None]
 ) -> Callable[[], None]:
-    """Wake a bounded startup wait on relevant state, membership or service changes."""
+    """Wake a scheduled job on relevant state, membership or service changes."""
     listeners: list[Callable[[], None]] = []
 
     @callback

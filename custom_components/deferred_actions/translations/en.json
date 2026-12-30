@@ -11,7 +11,7 @@
         "data": {
           "overdue_policy": "Overdue policy",
           "overdue_grace_minutes": "Overdue grace period (minutes)",
-          "target_ready_timeout": "Wait for targets after restart (seconds, 0 to disable)",
+          "target_ready_timeout": "Wait for scheduled targets to become available (seconds, 0 to disable)",
           "history_enabled": "Retain history",
           "history_retention_days": "History retention (days)",
           "maximum_history_records": "Maximum history records",

@@ -114,6 +114,8 @@ class _WindowClosed(Exception):
 
 @dataclass(slots=True)
 class _ReadinessWait:
+    revision: int
+    started: datetime
     deadline: datetime
     unsubscribe: Callable[[], None]
     recheck: bool = False
@@ -460,12 +462,19 @@ class DeferredActionsManager:
                 # anchored to activation. A future reschedule ends the wait.
                 if job.execute_at <= utc_now():
                     self._startup_pending[key] = job.revision
-                    if wait := self._readiness.get(key):
-                        wait.recheck = True
                     continue
             self._startup_pending.pop(key)
-            if wait := self._readiness.pop(key, None):
-                wait.unsubscribe()
+        # Live timers can wait too. Track their listeners independently of
+        # startup provenance, including edits that change the target set.
+        for key, wait in list(self._readiness.items()):
+            job = self.jobs.get(key)
+            if job is not None and job.status == JobStatus.PENDING:
+                if job.revision == wait.revision:
+                    continue
+                if job.execute_at <= utc_now():
+                    wait.recheck = True
+                    continue
+            self._readiness.pop(key).unsubscribe()
         wake_times = [
             wait.deadline
             if (wait := self._readiness.get(j.id)) and not wait.recheck
@@ -522,18 +531,24 @@ class DeferredActionsManager:
         job.revision += 1
 
     def _wait_for_targets(self, job: DeferredJob, now: datetime) -> bool:
-        """Leave recovered work pending and editable while devices come online."""
-        deadline = self._activated_at + timedelta(seconds=self.options[CONF_READY_TIMEOUT])
+        """Bound each wait once, even across edits and repeated state changes."""
+        existing = self._readiness.get(job.id)
+        recovered = job.id in self._startup_pending
+        started = existing.started if existing else self._activated_at if recovered else now
+        deadline = started + timedelta(seconds=self.options[CONF_READY_TIMEOUT])
         policy, grace = self._effective_overdue(job)
         # Compare durations first. A valid timedelta can extend beyond year
         # 9999, even though the readiness wait itself is at most ten minutes.
-        if policy == OVERDUE_GRACE and grace < deadline - job.execute_at:
-            deadline = job.execute_at + grace + timedelta(microseconds=1)
+        if policy != OVERDUE_EXECUTE:
+            window = grace if policy == OVERDUE_GRACE else timedelta()
+            if not recovered:
+                window = max(window, timedelta(seconds=2))
+            if window < deadline - job.execute_at:
+                deadline = job.execute_at + window + timedelta(microseconds=1)
         if job.valid_until:
             deadline = min(deadline, job.valid_until)
         if now >= deadline:
             return False
-        existing = self._readiness.get(job.id)
         if existing and not existing.recheck:
             return True
         try:
@@ -556,7 +571,7 @@ class DeferredActionsManager:
         if existing:
             existing.unsubscribe()
         unsubscribe = async_watch_targets(self.hass, targets, recheck)
-        self._readiness[job.id] = _ReadinessWait(deadline, unsubscribe)
+        self._readiness[job.id] = _ReadinessWait(job.revision, started, deadline, unsubscribe)
         if not existing:
             self._snapshot_id = uuid4().hex
             self._push({"event": "job_waiting", "job": self._public(job)})
@@ -609,7 +624,7 @@ class DeferredActionsManager:
                 elif job.status == JobStatus.PENDING and job.execute_at <= now:
                     recovered = self._startup_pending.get(job.id) == job.revision
                     in_window = self._in_window(job, now, live=not recovered)
-                    if recovered and in_window and self._wait_for_targets(job, now):
+                    if in_window and self._wait_for_targets(job, now):
                         continue
                     snapshots[job.id] = deepcopy(job)
                     if not in_window:

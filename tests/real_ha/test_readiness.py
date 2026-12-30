@@ -23,6 +23,54 @@ async def prepare(manager, key, **extra):
     return manager.jobs[result["id"]]
 
 
+@pytest.mark.parametrize("after_start", [1, 4, 3600])
+async def test_live_wait_wakes_after_dropout(hass, entry, recorded, freezer, after_start):
+    manager = entry.runtime_data.manager
+    job = await prepare(manager, "probe")
+    job.execute_at = manager._activated_at + timedelta(seconds=after_start)
+    freezer.move_to(job.execute_at)
+    hass.states.async_set("switch.probe", "unavailable")
+    await manager._async_due_callback(utc_now())
+    assert job.status == "pending" and not recorded
+    wait = manager._readiness[job.id]
+    assert wait.deadline == job.execute_at + timedelta(seconds=60)
+    freezer.tick(3)
+    await manager.async_update(job.id, name="edited")
+    await manager._async_due_callback(utc_now())
+    assert manager._readiness[job.id].deadline == wait.deadline
+    done = asyncio.Event()
+    manager.async_subscribe(lambda ev: done.set() if ev["event"] == "job_completed" else None)
+    hass.states.async_set("switch.probe", "on")
+    async with asyncio.timeout(3):
+        await done.wait()
+    assert len(recorded) == 1 and not manager._readiness
+
+
+async def test_live_wait_respects_deadlines_and_releases_listeners(hass, entry, recorded):
+    manager = entry.runtime_data.manager
+    expired = await prepare(manager, "expired")
+    missed = await prepare(manager, "missed", overdue_grace={"seconds": 5})
+    skip = await prepare(manager, "skip", overdue_policy="skip")
+    cancel = await prepare(manager, "cancel")
+    move = await prepare(manager, "move")
+    manual = await prepare(manager, "manual")
+    for job in manager.jobs.values():
+        job.execute_at = utc_now()
+    expired.valid_until = utc_now() + timedelta(seconds=4)
+    await manager._async_due_callback(utc_now())
+    assert len(manager._readiness) == 6
+    assert manager._readiness[skip.id].deadline == skip.execute_at + timedelta(
+        seconds=2, microseconds=1
+    )
+    await manager.async_cancel(cancel.id)
+    await manager.async_reschedule(move.id, delay={"minutes": 10})
+    assert (await manager.async_execute_now(manual.id))["status"] == "failed"
+    assert set(manager._readiness) == {expired.id, missed.id, skip.id}
+    await manager._async_due_callback(utc_now() + timedelta(seconds=6))
+    assert expired.status == "expired" and missed.status == skip.status == "missed"
+    assert not recorded and not manager._readiness
+
+
 async def test_ready_independent_job_and_cancel_during_wait(hass, entry, recorded):
     manager = entry.runtime_data.manager
     waiting = await prepare(manager, "heater")
@@ -266,9 +314,10 @@ async def test_edit_during_startup_wait_rechecks_the_current_revision(hass, entr
     assert not manager._readiness
 
 
+@pytest.mark.parametrize("recovered", [True, False])
 @pytest.mark.parametrize("target_kind", ["area", "registry_id", "late_service"])
 async def test_wait_wakes_for_registry_or_service_without_an_old_entity_state_change(
-    hass, entry, recorded, target_kind
+    hass, entry, recorded, target_kind, recovered
 ):
     manager = entry.runtime_data.manager
     registry = er.async_get(hass)
@@ -297,7 +346,8 @@ async def test_wait_wakes_for_registry_or_service_without_an_old_entity_state_ch
     )
     pending = manager.jobs[job["id"]]
     pending.execute_at = utc_now() - timedelta(seconds=5)
-    manager._startup_pending[pending.id] = pending.revision
+    if recovered:
+        manager._startup_pending[pending.id] = pending.revision
     completed = asyncio.Event()
     manager.async_subscribe(lambda ev: completed.set() if ev["event"] == "job_completed" else None)
     await manager._async_due_callback(utc_now())

@@ -229,7 +229,9 @@ That means an overdue action normally runs if Home Assistant comes back within 1
 
 This behaviour can also be overridden for an individual deferred action.
 
-Recovery runs after Home Assistant has started. A job that is still eligible can wait up to 60 seconds from startup for its directly addressed targets and their services to become available. Registry changes such as moving a device into an area also wake the wait. Other jobs can proceed during that wait. Set `target_ready_timeout` to a value from 0 to 600 seconds. Zero disables waiting. The grace period and deadline still apply.
+Recovery runs after Home Assistant has started. Each eligible scheduled job can wait up to 60 seconds for its directly addressed targets and services. For overdue jobs the wait starts at startup. For live timers it starts when the scheduler first finds the job due. Registry changes such as moving a device into an area also wake the wait. Other jobs can proceed, and you can edit, cancel or reschedule the waiting job. **Run now** checks availability immediately.
+
+Set `target_ready_timeout` to a value from 0 to 600 seconds. Zero disables waiting. The overdue policy, grace period and **Don't run after** deadline still apply. The wait never extends them.
 
 The scheduler checks the actual time again when a timer fires, including after sleep. It allows up to two seconds of live timer jitter for the overdue policy. A `valid_until` cutoff always wins.
 
