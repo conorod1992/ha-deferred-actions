@@ -596,6 +596,18 @@ async def test_reject_unusable_or_ambiguous_explicit_end_before_start(hass, entr
     assert not switches and not entry.runtime_data.manager.jobs
 
 
+async def test_custom_action_keeps_literal_group_target(hass, entry, recorded):
+    hass.states.async_set("switch.heater", "off")
+    hass.states.async_set("group.room", "off", {"entity_id": ["switch.heater"]})
+    result = await run(
+        hass,
+        {"duration": 120, "start_action": "probe.record", "end_action": "probe.record"},
+        {"entity_id": "group.room"},
+    )
+    assert recorded[0].data["entity_id"] == ["group.room"]
+    assert result["job"]["sequence"][0]["target"] == {"entity_id": ["group.room"]}
+
+
 async def test_device_only_service_retains_its_direct_device_id(hass, entry, recorded):
     device = dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id, identifiers={("probe", "bridge")}, name="Bridge"

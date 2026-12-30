@@ -255,7 +255,8 @@ def resolve_targets(hass: HomeAssistant, action: str, target: dict[str, Any]) ->
             target = {key: value for key, value in target.items() if key != "exclude"}
     # HA entity services expand generic groups before applying exclusions.
     # Freeze their members now so later edits cannot widen either half.
-    selection = _select(hass, action, target, expand_group=True)
+    # Custom services and named scripts receive a group id as literal data.
+    selection = _select(hass, action, target, expand_group=uses_entity_targets(hass, action))
     return (
         set()
         if selection is None or _missing_selection(selection)
