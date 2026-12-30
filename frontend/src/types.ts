@@ -1,4 +1,5 @@
 export interface HomeAssistant {
+  user?: { id: string; is_admin: boolean };
   loadFragmentTranslation?(fragment: string): Promise<unknown>;
   loadBackendTranslation?(category: string): Promise<unknown>;
   services?: Record<string, Record<string, unknown>>;

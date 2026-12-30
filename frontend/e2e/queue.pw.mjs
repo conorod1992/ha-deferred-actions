@@ -116,6 +116,16 @@ test(
       window.restartCheck = "same page";
     });
     await expect.poll(() => panel.evaluate((element) => element.nativeReady)).toBe(true);
+    await panel.locator(".create-actions button.primary").click();
+    const editor = panel.locator(".editor-dialog");
+    const restore = panel.getByRole("button", { name: "Restore draft" });
+    await editor.locator("[name=name]").fill("Interrupted draft");
+    await editor.locator(".action-editor .editor-mode-toggle").click();
+    await editor.locator("[name=yaml]").fill("action: probe.record\ndata: {unfinished: ");
+    await editor.locator(".developer-options summary").click();
+    await editor.locator("[name=job_key]").fill("offline-key");
+    await editor.locator("[name=conflict_mode]").selectOption("keep_all");
+    await editor.locator("[name=tags]").fill("one, two");
     await page.waitForLoadState("networkidle");
     await page.context().setOffline(true);
     try {
@@ -127,6 +137,18 @@ test(
       timeout: 75_000,
     });
     expect(await page.evaluate(() => window.restartCheck)).toBe("same page");
+    // Some shells keep the element and others recreate it on reconnect.
+    await expect(restore.or(editor)).toBeVisible();
+    if (await restore.isVisible()) await restore.click();
+    await expect(editor.locator("[name=name]")).toHaveValue("Interrupted draft");
+    await expect(editor.locator("[name=yaml]")).toHaveValue("action: probe.record\ndata: {unfinished: ");
+    await expect(editor.locator("[name=job_key]")).toHaveValue("offline-key");
+    await expect(editor.locator("[name=conflict_mode]")).toHaveValue("keep_all");
+    await expect(editor.locator("[name=tags]")).toHaveValue("one, two");
+    await editor.locator("[name=yaml]").fill("action: probe.record");
+    await editor.locator(".editor-footer button.primary").click();
+    await expect(editor).toHaveCount(0);
+    await expect(panel.locator("article.job").filter({ hasText: "Interrupted draft" })).toHaveCount(1);
     await command(page, "create", {
       name: "Live after restart",
       delay: "00:20:00",

@@ -108,6 +108,52 @@ describe("run_for suggestions", () => {
   });
 });
 
+it("keeps drafts private to the original administrator, expires them and never restores a pending save", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", globalThis);
+  vi.stubGlobal("FormData", class { has() { return false; } });
+  const instance = (id: string, is_admin = true) => {
+    const panel = new DeferredActionsPanel() as unknown as {
+      hass: unknown;
+      openEditor: () => void;
+      rememberDraft: () => void;
+      checkForDraft: () => void;
+      restoreDraft: () => void;
+      recoverable: boolean;
+      saving: boolean;
+      editor?: object;
+    };
+    panel.hass = { user: { id, is_admin } };
+    Object.defineProperty(panel, "shadowRoot", { value: { querySelector: () => ({}) } });
+    return panel;
+  };
+  try {
+    const original = instance("admin");
+    original.openEditor();
+    for (const other of [instance("admin", false), instance("different")]) {
+      original.rememberDraft();
+      other.checkForDraft();
+      expect(other.recoverable).toBe(false);
+      other.restoreDraft();
+      expect(other.editor).toBeUndefined();
+    }
+    original.rememberDraft();
+    const restored = instance("admin");
+    restored.checkForDraft();
+    expect(restored.recoverable).toBe(true);
+    vi.advanceTimersByTime(31 * 60_000);
+    restored.restoreDraft();
+    expect(restored.editor).toBeUndefined();
+    original.saving = true;
+    original.rememberDraft();
+    restored.checkForDraft();
+    expect(restored.recoverable).toBe(false);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
 // A closed dialog can outlive the browser request when a service is slow.
 it.each(["success", "failure"])("keeps a new draft independent of a late save %s", async (outcome) => {
   const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;

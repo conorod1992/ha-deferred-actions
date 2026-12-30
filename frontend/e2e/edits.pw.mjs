@@ -81,6 +81,27 @@ test("show structured save errors in the dialog while keeping the draft", async 
   expect(saved.valid_until).toBe(job.valid_until);
 });
 
+test("a remounted visual draft retains its original revision after a concurrent edit", async ({ panel, page }) => {
+  const job = await open(panel, page, "Remount stale");
+  const editor = panel.locator(".editor-dialog");
+  await editor.locator("input[name=name]").fill("Pending rename");
+  await editor.locator("[name=execute_at]").fill("2032-07-07T11:30");
+  await panel.evaluate((element) => {
+    const replacement = document.createElement(element.localName);
+    replacement.hass = element.hass;
+    replacement.narrow = element.narrow;
+    element.replaceWith(replacement);
+  });
+  await command(page, "update", { job_id: job.id, name: "Changed in another tab" });
+  await panel.getByRole("button", { name: "Restore draft" }).click();
+  await expect(editor.locator("input[name=name]")).toHaveValue("Pending rename");
+  await expect(editor.locator("[name=execute_at]")).toHaveValue("2032-07-07T11:30");
+  await expect(editor.locator(".action-editor ha-automation-action").first()).toBeVisible();
+  await editor.locator("button.primary").click();
+  await expect(editor.getByRole("alert")).toContainText("changed elsewhere");
+  expect((await command(page, "get", { job_id: job.id })).job.name).toBe("Changed in another tab");
+});
+
 test("stale draft cannot replace a concurrent edit", async ({ panel, page }) => {
   const job = await open(panel, page, "Race two edits");
   const editor = panel.locator(".editor-dialog");

@@ -84,6 +84,17 @@ export class DeferredActionsPanel extends LitElement {
   @state() private queueError?: ReturnType<typeof presentError>;
   @state() private backgroundError?: ReturnType<typeof presentError>;
   private draftId = 0;
+  // HA can remove a custom panel while reconnecting. Keep only a short-lived
+  // in-memory snapshot in this tab, never write action data to browser storage.
+  private static pendingDraft?: {
+    owner: string;
+    state: ReturnType<DeferredActionsPanel["captureDraft"]>;
+    expires: number;
+  };
+  private static expiryTimer?: number;
+  private draftOwner?: string;
+  private draftFields: Record<string, string> = {};
+  @state() private recoverable = false;
   private originalYaml?: { action: string; condition: string; imprecise: boolean };
   @state() private operations = new Set<string>();
   @state() private quarantined = 0;
@@ -142,6 +153,7 @@ export class DeferredActionsPanel extends LitElement {
   }
 
   disconnectedCallback(): void {
+    this.rememberDraft();
     document.removeEventListener("click", this.dismissOutsideMenu, true);
     document.removeEventListener("focusin", this.dismissOutsideMenu, true);
     this.menuJobId = undefined;
@@ -203,7 +215,14 @@ export class DeferredActionsPanel extends LitElement {
 
   protected updated(changed: Map<PropertyKey, unknown>) {
     if (this.shadowRoot) this.dialogs.update(this.shadowRoot);
-    if (changed.has("hass") && this.trackedConnection !== this.hass?.connection) this.bindConnection();
+    if (changed.has("hass")) {
+      if (this.draftOwner && this.hass?.user && this.owner !== this.draftOwner) {
+        this.editor = undefined;
+        this.draftOwner = undefined;
+        this.draftId++;
+      }
+      if (this.trackedConnection !== this.hass?.connection) this.bindConnection();
+    }
     if (!["editor", "creationKind", "conditionMode", "nativeReady"].some((key) => changed.has(key))) return;
     window.clearTimeout(this.editorTimer);
     if (!this.editor || !this.nativeReady) return;
@@ -318,6 +337,7 @@ export class DeferredActionsPanel extends LitElement {
       this.quarantined = result.quarantined ?? 0;
       this.storageHealthy = result.storage_healthy ?? true;
       this.defaultConflict = result.default_conflict_mode;
+      this.checkForDraft();
       if (this.selected) this.selected = result.jobs.find((job) => job.id === this.selected?.id);
       this.recalculate();
     } catch (error) {
@@ -464,7 +484,90 @@ export class DeferredActionsPanel extends LitElement {
     this.errorDetails = presented.details;
   }
 
+  private get owner(): string | undefined {
+    return this.hass?.user?.is_admin ? this.hass.user.id : undefined;
+  }
+
+  private captureDraft(form: HTMLFormElement) {
+    const values = new FormData(form);
+    const fields: Record<string, string> = {};
+    for (const key of ["name", "description", "tags", "date", "time", "conflict_mode"]) {
+      if (values.has(key)) fields[key] = String(values.get(key));
+    }
+    return structuredClone({
+      editor: this.editor!,
+      draftFields: fields,
+      creationKind: this.creationKind,
+      scheduleMode: this.scheduleMode,
+      visualActions: this.visualActions,
+      actionYaml: this.editor?.mode === "visual" ? toYaml(this.visualActions) : this.actionYaml,
+      conditionMode: this.conditionMode,
+      visualConditions: this.visualConditions,
+      conditionsYaml: this.conditionMode === "visual" ? toYaml(this.visualConditions) : this.conditionsYaml,
+      resolutionEntities: this.resolutionEntities,
+      conditionFailure: this.conditionFailure,
+      overduePolicy: this.overduePolicy,
+      overdueGraceMinutes: this.overdueGraceMinutes,
+      validUntil: this.validUntil,
+      editTime: this.editTime,
+      jobKey: this.jobKey,
+      previewDelay: this.previewDelay,
+      previewUnit: this.previewUnit,
+      runForTarget: this.runForTarget,
+      chosenPair: this.chosenPair,
+    });
+  }
+
+  private rememberDraft(): void {
+    const form = this.shadowRoot?.querySelector<HTMLFormElement>("form.editor-dialog");
+    // A disconnected request may already have taken effect. Never offer to
+    // repeat an in-flight save or run_for start as a fresh draft.
+    if (!this.draftOwner || !this.editor || !form || this.saving) return;
+    DeferredActionsPanel.pendingDraft = {
+      owner: this.draftOwner,
+      state: this.captureDraft(form),
+      expires: Date.now() + 30 * 60_000,
+    };
+    window.clearTimeout(DeferredActionsPanel.expiryTimer);
+    DeferredActionsPanel.expiryTimer = window.setTimeout(() => {
+      DeferredActionsPanel.pendingDraft = undefined;
+    }, 30 * 60_000);
+  }
+
+  private checkForDraft(): void {
+    const draft = DeferredActionsPanel.pendingDraft;
+    if (!draft) return;
+    if (draft.expires <= Date.now() || draft.owner !== this.owner || this.editor) {
+      this.discardDraft();
+      return;
+    }
+    this.recoverable = true;
+  }
+
+  private discardDraft(): void {
+    window.clearTimeout(DeferredActionsPanel.expiryTimer);
+    DeferredActionsPanel.pendingDraft = undefined;
+    this.recoverable = false;
+  }
+
+  private restoreDraft(): void {
+    const draft = DeferredActionsPanel.pendingDraft;
+    this.discardDraft();
+    if (!draft || draft.owner !== this.owner || draft.expires <= Date.now()) return;
+    // Keep the original job revision and precision checks. Never rebase a
+    // stale edit onto a newer job just because a socket reconnected.
+    this.openEditor(draft.state.editor.job);
+    Object.assign(this, draft.state);
+    if (this.nativeReady === false) {
+      this.editor = { ...draft.state.editor, mode: "yaml" };
+      this.conditionMode = "yaml";
+    }
+    if (hasSelection(this.runForTarget)) void this.selectRunForTarget(this.runForTarget);
+  }
+
   private openEditor(job?: DeferredJob): void {
+    this.draftOwner = this.owner;
+    this.draftFields = {};
     this.draftId++;
     this.saving = false;
     const sequence = job?.sequence ?? [];
@@ -897,7 +1000,7 @@ export class DeferredActionsPanel extends LitElement {
               </div>`
             : nothing}
           <label class="editor-name"
-            >Name<input name="name" required .value=${job?.name ?? ""} placeholder="Turn off office heater"
+            >Name<input name="name" required .value=${this.draftFields.name ?? job?.name ?? ""} placeholder="Turn off office heater"
           /></label>
           ${runForEditor
             ? this.renderRunForFields()
@@ -975,14 +1078,15 @@ export class DeferredActionsPanel extends LitElement {
                     >When another action has this job key<select name="conflict_mode">
                       <option value="">Integration default${this.defaultConflict && conflictLabels[this.defaultConflict]
                         ? ` · ${conflictLabels[this.defaultConflict]}` : ""}</option>
-                      ${Object.entries(conflictLabels).map(([key, label]) => html`<option value=${key}>${label}</option>`)}
+                      ${Object.entries(conflictLabels).map(([key, label]) => html`<option value=${key}
+                        .selected=${key === this.draftFields.conflict_mode}>${label}</option>`)}
                     </select></label
                   >`
                 : nothing}
               <label
                 >Tags<input
                   name="tags"
-                  .value=${job?.tags.join(", ") ?? ""}
+                  .value=${this.draftFields.tags ?? job?.tags.join(", ") ?? ""}
                   placeholder="heating, office"
                 /><small>Separate tags with commas.</small></label
               >
@@ -1129,8 +1233,8 @@ export class DeferredActionsPanel extends LitElement {
               )}
             </div>`
         : html`<div class="two">
-            <label>Date<input name="date" type="date" required /></label
-            ><label>Time<input name="time" type="time" required /></label>
+            <label>Date<input name="date" type="date" .value=${this.draftFields.date ?? ""} required /></label
+            ><label>Time<input name="time" type="time" .value=${this.draftFields.time ?? ""} required /></label>
           </div>`}
     </section>`;
   }
@@ -1192,7 +1296,7 @@ export class DeferredActionsPanel extends LitElement {
         </div>
         <span class="section-status">${this.previewDelay} ${this.previewUnit}</span>
       </div>
-      <label>Description<textarea name="description"></textarea></label>
+      <label>Description<textarea name="description" .value=${this.draftFields.description ?? ""}></textarea></label>
       <div class="run-target">
         <h4>Target</h4>
         ${this.nativeReady
@@ -1385,7 +1489,7 @@ export class DeferredActionsPanel extends LitElement {
           ></span>
         </summary>
         <div class="disclosure-body">
-          <label>Description<textarea name="description" .value=${job?.description ?? ""}></textarea></label>
+          <label>Description<textarea name="description" .value=${this.draftFields.description ?? job?.description ?? ""}></textarea></label>
           <label
             >Don’t run after<input
               name="valid_until"
@@ -1678,6 +1782,7 @@ export class DeferredActionsPanel extends LitElement {
 
   private showQuickDialog(job: DeferredJob, kind: QuickDialog["kind"]): void {
     if (kind === "duplicate") {
+      this.draftFields = {};
       this.scheduleMode = "delay";
       this.previewDelay = 20;
       this.previewUnit = "minutes";
@@ -1943,6 +2048,12 @@ export class DeferredActionsPanel extends LitElement {
             </button>
           </div>
         </header>
+        ${this.recoverable && DeferredActionsPanel.pendingDraft?.owner === this.owner
+          ? html`<div class="review">
+              <span role="status">There are unsaved changes in this tab.</span>
+              <button @click=${this.restoreDraft}>Restore draft</button>
+              <button @click=${this.discardDraft}>Discard draft</button>
+            </div>` : nothing}
         ${!this.editor && !this.quickDialog && !this.selected && !this.confirmAction
           ? this.renderError()
           : nothing}

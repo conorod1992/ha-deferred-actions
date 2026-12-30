@@ -63,6 +63,8 @@ Deferred Actions is installed as a custom HACS repository.
 
 The sidebar panel is currently available to Home Assistant administrators.
 
+If Home Assistant restarts while you are editing, keep the tab open. When HA recreates the panel, **Restore draft** can recover an unsaved editor for the same administrator for up to 30 minutes. Review the draft before saving. Reloading or closing the browser tab clears it. If a save was already in progress, check the queue and device state before repeating it.
+
 ### Manual installation
 
 Copy the `deferred_actions` folder from this repository into:
