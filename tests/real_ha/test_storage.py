@@ -141,6 +141,28 @@ async def test_reupgrade_keeps_every_distinct_private_backup(hass, freezer):
     assert await hass.async_add_executor_job(snapshots) == originals
 
 
+async def test_unreadable_historical_backup_does_not_block_a_new_copy(hass, monkeypatch):
+    store = DeferredActionsStorage(hass)
+    path = Path(store._store.path)
+    original = await hass.async_add_executor_job(_write_store, path, [_valid_record()], 3)
+    old = path.with_name(f"{path.name}.v1.3.bak")
+    previous = b"-" * len(original)
+    await hass.async_add_executor_job(old.write_bytes, previous)
+    read = Path.read_bytes
+
+    def deny_previous(file):
+        if file == old:
+            raise PermissionError
+        return read(file)
+
+    monkeypatch.setattr(Path, "read_bytes", deny_previous)
+    jobs, rejected = await store.async_load()
+    assert not rejected and "valid" in jobs
+    assert await hass.async_add_executor_job(read, old) == previous
+    [copy] = await hass.async_add_executor_job(lambda: list(path.parent.glob("*.v1.3.*.bak")))
+    assert await hass.async_add_executor_job(read, copy) == original
+
+
 async def test_backup_failure_preserves_downgraded_queue(hass):
     store = DeferredActionsStorage(hass)
     path = Path(store._store.path)

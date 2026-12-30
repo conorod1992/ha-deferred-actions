@@ -46,8 +46,18 @@ def _backup_queue(path: Path, minor: int, original: bytes) -> None:
     first = path.with_name(f"{prefix}.bak")
     # A setup retry after a failed migration need not create another copy.
     for existing in (first, *path.parent.glob(f"{prefix}.*.bak")):
-        if not existing.is_symlink() and existing.is_file() and existing.read_bytes() == original:
-            return
+        try:
+            if (
+                not existing.is_symlink()
+                and existing.is_file()
+                and existing.stat().st_size == len(original)
+                and existing.read_bytes() == original
+            ):
+                return
+        except OSError:
+            # An inaccessible old backup cannot prove a match. Keep it
+            # untouched and require a new private copy before migration.
+            continue
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     for index in count():
         backup = first if not index else path.with_name(f"{prefix}.{stamp}-{index}.bak")
