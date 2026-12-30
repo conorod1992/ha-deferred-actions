@@ -141,6 +141,7 @@ class DeferredActionsManager:
         self._execution_tasks: set[asyncio.Task[Any]] = set()
         self._running: dict[str, asyncio.Task] = {}
         self._stop_requests: set[asyncio.Task] = set()
+        self._confirming_recovery: set[asyncio.Task] = set()
         self._shutdown = False
         self._create_reservations: dict[str, str] = {}
         self._start_intents: dict[str, DeferredJob] = {}
@@ -259,7 +260,9 @@ class DeferredActionsManager:
                 if self._start_intents
                 else 10
             )
-        for task in tasks - finishing:
+        # A recovered turn-off already dispatched has no script steps left.
+        # Drain its bounded state check, without shielding an explicit Stop.
+        for task in tasks - finishing - self._confirming_recovery:
             if not task.cancelling():
                 task.cancel()
         if finishing:
@@ -797,6 +800,15 @@ class DeferredActionsManager:
             task.add_done_callback(self._execution_tasks.discard)
         return await async_wait_for_task(task, interrupt=True)
 
+    async def _async_confirm_recovery(self, job: DeferredJob) -> bool:
+        task = asyncio.current_task()
+        assert task is not None
+        self._confirming_recovery.add(task)
+        try:
+            return await async_confirm_off(self.hass, job.sequence)
+        finally:
+            self._confirming_recovery.discard(task)
+
     async def _async_finish_execution(
         self, job: DeferredJob, revision: int, *, manual: bool, live: bool
     ) -> dict[str, Any]:
@@ -831,7 +843,7 @@ class DeferredActionsManager:
                 if job.linkage.get("phase") == "recovering" and (
                     job.linkage.get("incomplete")
                     or warning
-                    or not await async_confirm_off(self.hass, job.sequence)
+                    or not await self._async_confirm_recovery(job)
                 ):
                     raise ExecutionFailedError(
                         "Interrupted run_for start. Could not confirm complete recovery. Check the devices"

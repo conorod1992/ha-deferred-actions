@@ -346,11 +346,21 @@ async def test_cancelling_confirmation_removes_listener(hass, entry, monkeypatch
     assert removed == [True]
 
 
-@pytest.mark.parametrize("delay", [0, 0.3])
+@pytest.mark.parametrize(
+    "delay, during_report", [(0, None), (0.3, None), (0.3, "reload"), (0.3, "stop")]
+)
 async def test_journal_before_first_effect_and_recover_after_crash(
-    hass, entry, switches, recorded, delay
+    hass, entry, switches, recorded, delay, during_report, monkeypatch
 ):
     manager = entry.runtime_data.manager
+    confirming = asyncio.Event()
+    reported = asyncio.Event()
+
+    async def confirm(instance, sequence):
+        confirming.set()
+        return await run_for.async_confirm_off(instance, sequence)
+
+    monkeypatch.setattr("custom_components.deferred_actions.manager.async_confirm_off", confirm)
 
     async def snapshot(call):
         stored, _ = await DeferredActionsStorage(hass).async_load()
@@ -364,9 +374,13 @@ async def test_journal_before_first_effect_and_recover_after_crash(
     hass.services.async_register("switch", "turn_on", snapshot)
     if delay:
 
+        def report():
+            hass.states.async_set("switch.heater", "off")
+            reported.set()
+
         async def late(call):
             switches.append(call.service)
-            hass.loop.call_later(delay, hass.states.async_set, "switch.heater", "off")
+            hass.loop.call_later(delay, report)
 
         hass.services.async_register("switch", "turn_off", late)
     data = pair()
@@ -384,9 +398,18 @@ async def test_journal_before_first_effect_and_recover_after_crash(
         if event.data["job_id"] == job_id:
             done.set()
 
-    hass.bus.async_listen(f"{DOMAIN}_job_completed", completed)
+    outcome = "cancelled" if during_report == "stop" else "completed"
+    hass.bus.async_listen(f"{DOMAIN}_job_{outcome}", completed)
     assert await hass.config_entries.async_reload(entry.entry_id)
     async with asyncio.timeout(5):
+        if during_report:
+            await confirming.wait()
+            if during_report == "reload":
+                assert await hass.config_entries.async_reload(entry.entry_id)
+            else:
+                await entry.runtime_data.manager.async_stop(job_id)
+                await reported.wait()
+            assert entry.runtime_data.manager.jobs[job_id].status == outcome
         await done.wait()
     assert switches == ["turn_off"]
     assert await hass.config_entries.async_reload(entry.entry_id)
