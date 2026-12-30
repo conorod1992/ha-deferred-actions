@@ -9,7 +9,13 @@ test("row menus close outside or on Escape and a completed job can run again in 
   const toggle = row.getByTitle("More actions");
   await toggle.click();
   await expect(row.locator(".menu")).toBeVisible();
-  await panel.locator('input[type="search"]').click();
+  // WebKit can report the outer HA host for a nested native search input.
+  // Send an actual pointer click and verify it reached the intended field.
+  const search = panel.locator('input[type="search"]');
+  await search.evaluate((input) => input.scrollIntoView({ block: "center" }));
+  const box = await search.boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(search).toBeFocused();
   await expect(row.locator(".menu")).toHaveCount(0);
   await toggle.focus();
   await page.keyboard.press("Enter");

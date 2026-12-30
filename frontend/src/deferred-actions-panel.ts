@@ -2124,6 +2124,7 @@ export class DeferredActionsPanel extends LitElement {
             ><ha-icon icon="mdi:magnify"></ha-icon
             ><input
               type="search"
+              aria-label="Search deferred actions"
               placeholder="Search name, key, tags, or targets"
               .value=${this.search}
               @input=${(event: InputEvent) => {
@@ -2423,6 +2424,7 @@ export class DeferredActionsPanel extends LitElement {
       align-items: center;
       gap: 8px;
       flex: 1;
+      min-width: 0;
       border: 1px solid var(--divider-color);
       border-radius: 10px;
       padding: 0 10px;
@@ -2435,6 +2437,10 @@ export class DeferredActionsPanel extends LitElement {
       border: 0;
       padding: 10px;
       min-width: 0;
+    }
+    .queue-tools input {
+      flex: 1;
+      scroll-margin-block: 40px;
     }
     .queue-tools select {
       border: 1px solid var(--divider-color);
