@@ -209,12 +209,19 @@ def validate_reload_targets(hass: HomeAssistant, sequence: list[dict]) -> None:
                 raise InvalidActionError(message)
 
 
-def _entities(action: str, selected: SelectedEntities) -> set[str]:
+def _entities(hass: HomeAssistant, action: str, selected: SelectedEntities) -> set[str]:
+    """Keep explicit and frozen IDs, even when also selected indirectly."""
+    if not selected.indirectly_referenced:
+        return selected.referenced
+    registry = er.async_get(hass)
     domain = action.partition(".")[0].lower()
+    # HA can include disabled entries assigned directly to an area or label.
+    # Missing registry entries and unavailable states are not evidence of disabling.
     return selected.referenced | {
         entity
         for entity in selected.indirectly_referenced
-        if domain == "homeassistant" or entity.startswith(f"{domain}.")
+        if (domain == "homeassistant" or entity.startswith(f"{domain}."))
+        and ((entry := registry.async_get(entity)) is None or not entry.disabled)
     }
 
 
@@ -281,7 +288,7 @@ def resolve_targets(hass: HomeAssistant, action: str, target: dict[str, Any]) ->
     return (
         set()
         if selection is None or _missing_selection(selection)
-        else _entities(action, selection) - subtract
+        else _entities(hass, action, selection) - subtract
     )
 
 
@@ -404,7 +411,7 @@ def inspect_targets(
             literal_entities(target["entity_id"])
         ):
             status.registry_bound = True
-        entities = _entities(action, selected)
+        entities = _entities(hass, action, selected)
         # Integrations can address a device directly without providing a
         # corresponding entity. Only rely on HA's registry for those targets.
         direct: set[str] = set()
