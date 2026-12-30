@@ -197,6 +197,19 @@ async def _boot_reserved(hass: HomeAssistant, port: int, before_start):
     hass.services.async_register("probe", "record", record)
     hass.services.async_register("switch", "turn_on", change)
     hass.services.async_register("switch", "turn_off", change)
+    # Keep the simulated valve out of the kitchen area used by relay tests.
+    attrs = {"friendly_name": "Garden valve", "supported_features": 3}
+    hass.states.async_set("valve.garden", "closed", attrs)
+
+    @callback
+    def move_valve(call):
+        assert call.data["entity_id"] == ["valve.garden"]
+        hass.states.async_set(
+            "valve.garden", "open" if call.service == "open_valve" else "closed", attrs
+        )
+
+    hass.services.async_register("valve", "open_valve", move_valve)
+    hass.services.async_register("valve", "close_valve", move_valve)
     return hass, entry, calls
 
 

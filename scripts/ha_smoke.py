@@ -398,6 +398,18 @@ async def recover_pair(hass: HomeAssistant, entry):
 
 async def request_restart(hass, profile):
     """Request a real HA restart only inside this disposable child process."""
+    entities = ["input_boolean.paired", "switch.heater"]
+    await call(
+        hass,
+        "run_for",
+        name="Combined across restart",
+        duration=1800,
+        target={"entity_id": entities},
+        panel_entities=entities,
+        start_action="combined.turn_on",
+        end_action="combined.turn_off",
+    )
+    assert all(hass.states.is_state(entity, "on") for entity in entities)
     await call(
         hass,
         "create",
@@ -425,6 +437,33 @@ async def arm_before_start(hass):
     job = manager.async_get(name="Delayed relay")
     assert not manager.scheduler_active
     await manager.async_reschedule(job["id"], delay={"seconds": 3})
+
+
+async def check_combined_end(hass, manager):
+    """Reconnect both devices and fire the timer persisted by the previous process."""
+    job = manager.async_get(name="Combined across restart")
+    assert manager.jobs[job["id"]].combined_end
+    await hass.services.async_call(
+        "input_boolean", "turn_on", {"entity_id": "input_boolean.paired"}, blocking=True
+    )
+    hass.states.async_set("switch.heater", "on")
+    finished = asyncio.Event()
+
+    def observe(update):
+        current = update.get("job", {})
+        if current.get("id") == job["id"] and current["status"] in {"completed", "failed"}:
+            finished.set()
+
+    unsubscribe = manager.async_subscribe(observe)
+    try:
+        await manager.async_reschedule(job["id"], delay={"seconds": 1})
+        async with asyncio.timeout(10):
+            await finished.wait()
+    finally:
+        unsubscribe()
+    assert manager.async_get(job_id=job["id"])["status"] == "completed"
+    assert hass.states.is_state("input_boolean.paired", "off")
+    assert hass.states.is_state("switch.heater", "off")
 
 
 async def check_late_relay(hass, manager):
@@ -496,6 +535,7 @@ async def run_stage(profile: Path, phase: str):
             await request_restart(hass, profile)
         elif phase == "restarted":
             assert manager.async_get(name="Restart HA")["status"] == "completed"
+            await check_combined_end(hass, manager)
             await check_late_relay(hass, manager)
         elif phase == "rollback":
             assert not manager.invalid_records

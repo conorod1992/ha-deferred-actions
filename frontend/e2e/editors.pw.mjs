@@ -76,6 +76,36 @@ test("native action and condition editors preserve nested YAML and targets", asy
   expect(updated.conditions).toEqual(job.conditions);
 });
 
+for (const combined of [false, true]) {
+  test("confirm and execute a " + (combined ? "combined timer" : "valve timer"), async ({ panel, page }) => {
+    const name = combined ? "Mixed relay and helper" : "Garden watering";
+    const entities = combined ? ["input_boolean.paired", "switch.heater"] : ["valve.garden"];
+    await panel.locator(".create-actions button").first().click();
+    await panel.locator("input[name=name]").fill(name);
+    await panel.locator(".run-target ha-selector").evaluate((field, ids) => {
+      field.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity_id: ids } } }));
+    }, entities);
+    const start = panel.getByLabel("Start action", { exact: true });
+    const end = panel.getByLabel("End action", { exact: true });
+    await expect(start).toBeEnabled();
+    await expect(start).toHaveValue("");
+    await expect(start.locator("option")).toHaveCount(2);
+    await start.selectOption(combined ? "combined.turn_on" : "valve.open_valve");
+    await expect(end).toHaveValue(combined ? "combined.turn_off" : "valve.close_valve");
+    await expect(panel.locator(".run-target")).toContainText(
+      combined ? "already on" : "Automatic recovery is unavailable",
+    );
+    await panel.locator(".editor-footer button.primary").click();
+    await expect(panel.locator(".editor-dialog")).toHaveCount(0);
+    const states = () => panel.evaluate((element, ids) => ids.map((id) => element.hass.states[id].state), entities);
+    await expect.poll(states).toEqual(combined ? ["on", "on"] : ["open"]);
+    const job = (await command(page, "get", { name })).job;
+    expect(job.sequence.flatMap((step) => step.target.entity_id).sort()).toEqual(entities);
+    await command(page, "execute_now", { job_id: job.id });
+    await expect.poll(states).toEqual(combined ? ["off", "off"] : ["closed"]);
+  });
+}
+
 for (const kind of ["device", "area", "entity"]) {
   test("run_for uses a registered " + kind + " from a cold visit", async ({ panel, page }) => {
     const name = "Timed heater by " + kind;
