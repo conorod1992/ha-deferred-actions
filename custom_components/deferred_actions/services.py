@@ -367,8 +367,8 @@ async def async_run_for(
 
         async def finish_failure() -> None:
             compensated = not started
+            flag_update = None
             if recovery_runtime:
-                flag_update = None
                 if checkpoint is not None and checkpoint != (recovery, incomplete):
                     # Remove undispatched targets before compensation. When
                     # only the warning flag changed, a busy queue can persist
@@ -389,9 +389,13 @@ async def async_run_for(
                     compensated = not incomplete and confirmed_off(manager.hass, recovery)
                 except (Exception, asyncio.CancelledError):
                     _LOGGER.exception("Failed to compensate run-for operation")
+            try:
                 if flag_update is not None:
                     await flag_update
-            await manager.async_fail_start(prepared, compensated=compensated)
+            finally:
+                # The queued flag task can be cancelled before it takes the
+                # lock. Always settle the intent after the turn-off attempt.
+                await manager.async_fail_start(prepared, compensated=compensated)
 
         try:
             for segment in start_segments(start_sequence, end_sequence):

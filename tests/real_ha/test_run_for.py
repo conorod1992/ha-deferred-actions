@@ -614,9 +614,11 @@ def two_switches():
     return data
 
 
-@pytest.mark.parametrize("cancel_writes", [0, 1, 2])
+@pytest.mark.parametrize(
+    ("cancel_writes", "cancel_queued"), [(0, False), (1, False), (2, False), (0, True)]
+)
 async def test_flag_only_repair_does_not_block_turn_off_on_busy_queue(
-    hass, entry, switches, monkeypatch, cancel_writes
+    hass, entry, switches, monkeypatch, cancel_writes, cancel_queued
 ):
     manager = entry.runtime_data.manager
     hass.states.async_set("switch.pump", "on")
@@ -635,6 +637,17 @@ async def test_flag_only_repair_does_not_block_turn_off_on_busy_queue(
         await save(data)
 
     monkeypatch.setattr(store, "async_save", cancel_correction)
+    queued = asyncio.Event()
+    correction = manager.async_restrict_start_recovery
+
+    async def track_correction(*args, **kwargs):
+        nonlocal update
+        update = asyncio.current_task()
+        queued.set()
+        await correction(*args, **kwargs)
+
+    update = None
+    monkeypatch.setattr(manager, "async_restrict_start_recovery", track_correction)
 
     async def hold_second_check(*args, **kwargs):
         if hass.states.is_state("switch.heater", "on"):
@@ -656,6 +669,9 @@ async def test_flag_only_repair_does_not_block_turn_off_on_busy_queue(
             async with manager._lock:
                 pending.cancel()
                 await turned_off.wait()
+                if cancel_queued:
+                    await queued.wait()
+                    assert update is not None and update.cancel()
     finally:
         pending.cancel()
         with pytest.raises(asyncio.CancelledError):
