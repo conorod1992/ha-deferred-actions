@@ -49,6 +49,12 @@ run_for:
     end_action: {selector: {text: {}}}
     start_sequence: {selector: {object: {}}}
     end_sequence: {selector: {object: {}}}
+    overdue_policy:
+      name: If the end action is late
+      selector: {select: {translation_key: overdue_policy, options: [execute, skip, execute_within_grace]}}
+    overdue_grace:
+      name: End action grace period
+      selector: {duration: {enable_day: true}}
     job_key: {selector: {text: {}}}
     tags: {selector: {text: {multiple: true}}}
     conflict_mode:

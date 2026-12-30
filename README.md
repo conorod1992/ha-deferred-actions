@@ -135,6 +135,8 @@ Create a normal deferred action, choose a 20-minute delay, select `switch.turn_o
 
 Deferred Actions validates both sequences and saves a start record before the first action. The duration begins when the start sequence finishes.
 
+**If the end action is late** controls whether it may still run after downtime, a sleeping host or a storage outage. Set `overdue_policy: execute` for an end action that should still run after a long delay. Select `execute_within_grace` with an optional `overdue_grace` to limit lateness. Omit these fields to inherit the integration defaults. This setting applies to the scheduled end after a successful start. It does not expand which actions are eligible for automatic recovery.
+
 **Choosing targets**
 
 - Pick the target first in the panel. The action lists show common pairs for the selected entities, including on/off switches, lights and fans. For a mixed area, pick the type of device to control and check the matching names. Locks and covers require an explicit choice. For custom services or parameters, call `deferred_actions.run_for` with explicit start and end sequences.
@@ -780,6 +782,8 @@ Scheduled actions survive Home Assistant restarts.
 Only an absent file starts an empty queue. An unreadable or malformed file causes setup to retry without saving over it. Invalid records and duplicate IDs within a readable queue are quarantined. They remain in storage, are counted in diagnostics and do not execute. Preserve the file and inspect Repairs before attempting recovery.
 
 A change is acknowledged after its write has been verified. A storage outage can pause dispatch and leave an execution waiting for its final status to be saved. Check free space and write permissions. The integration backs off between retries and retries the pending save without replaying the device action. A rejected create may need to be submitted again after recovery. Check the queue first.
+
+**A full disk can delay or prevent a scheduled turn-off.** Deferred Actions must record that a run has started before calling a device. Once storage recovers, the job is checked against its overdue policy and expiry. A grace period can elapse during the outage. Use `overdue_policy: execute` only if a late action is still appropriate. A `valid_until` cutoff still applies. No setting can make a disconnected device respond or guarantee a turn-off while HA is unavailable.
 
 Completed, cancelled, failed, missed, skipped and expired records are cleaned according to the configured history-retention settings.
 

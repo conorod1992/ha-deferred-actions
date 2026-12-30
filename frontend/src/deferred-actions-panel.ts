@@ -1358,6 +1358,7 @@ export class DeferredActionsPanel extends LitElement {
           </select>
         </div></label
       >
+      ${this.renderLateOptions("If the end action is late")}
       <div class="timeline">
         <div><span>Now</span><strong>${this.actionLabel(this.runForStart, preview)}</strong></div>
         <ha-icon icon="mdi:arrow-right"></ha-icon>
@@ -1500,39 +1501,43 @@ export class DeferredActionsPanel extends LitElement {
               }}
             /><small>The action will never begin at or after this cutoff.</small></label
           >
-          <label
-            >If Home Assistant was offline when this was due<select
-              name="overdue_policy"
-              .value=${this.overduePolicy}
-              @change=${(event: Event) => {
-                this.overduePolicy = (event.currentTarget as HTMLSelectElement).value;
-              }}
-            >
-              <option value="">Use the integration default</option>
-              <option value="execute">Run it when Home Assistant comes back</option>
-              <option value="execute_within_grace">
-                Run it within the grace period
-              </option>
-              <option value="skip">Don’t run it</option>
-            </select></label
-          >
-          ${this.overduePolicy === "execute_within_grace"
-            ? html`<label
-                >Grace period (minutes)<input
-                  name="overdue_grace_minutes"
-                  type="number"
-                  step="any"
-                  min="0"
-                  .value=${this.overdueGraceMinutes}
-                  @input=${(event: InputEvent) => {
-                    this.overdueGraceMinutes = (event.currentTarget as HTMLInputElement).value;
-                  }}
-                  placeholder="Use integration default"
-                /><small>How late the action may be and still run.</small></label
-              >`
-            : html`<input name="overdue_grace_minutes" type="hidden" .value=${this.overdueGraceMinutes} />`}
+          ${this.renderLateOptions("If this action is late")}
         </div>
       </details>`;
+  }
+
+  private renderLateOptions(label: string) {
+    return html`<label
+      >${label}<select
+        name="overdue_policy"
+        .value=${this.overduePolicy}
+        @change=${(event: Event) => {
+          this.overduePolicy = (event.currentTarget as HTMLSelectElement).value;
+        }}
+      >
+        <option value="">Use the integration default</option>
+        <option value="execute">Run as soon as possible, even after a long outage</option>
+        <option value="execute_within_grace">
+          Run it within the grace period
+        </option>
+        <option value="skip">Skip the late action</option>
+      </select></label
+    >
+    ${this.overduePolicy === "execute_within_grace"
+      ? html`<label
+          >Grace period (minutes)<input
+            name="overdue_grace_minutes"
+            type="number"
+            step="any"
+            min="0"
+            .value=${this.overdueGraceMinutes}
+            @input=${(event: InputEvent) => {
+              this.overdueGraceMinutes = (event.currentTarget as HTMLInputElement).value;
+            }}
+            placeholder="Use integration default"
+          /><small>How late the action may be and still run.</small></label
+        >`
+      : html`<input name="overdue_grace_minutes" type="hidden" .value=${this.overdueGraceMinutes} />`}`;
   }
 
   private async saveEditor(event: SubmitEvent): Promise<void> {
@@ -1566,6 +1571,9 @@ export class DeferredActionsPanel extends LitElement {
           duration: { [unit]: value },
           start_action: this.runForStart,
           end_action: this.runForEnd,
+          overdue_policy: this.overduePolicy || undefined,
+          overdue_grace: this.overduePolicy === "execute_within_grace" && this.overdueGraceMinutes
+            ? { minutes: Number(this.overdueGraceMinutes) } : undefined,
           target: this.runForTarget,
           job_key: String(form.get("job_key") ?? "") || undefined,
           tags: String(form.get("tags") ?? "")
@@ -2092,7 +2100,7 @@ export class DeferredActionsPanel extends LitElement {
         ${!this.storageHealthy
           ? html`<p class="review" role="alert">
               Deferred Actions can’t confirm storage writes. New runs are paused until storage recovers.
-              Check Home Assistant Repairs.
+              Late actions can miss their grace period. Check affected devices and Home Assistant Repairs.
             </p>`
           : nothing}
         ${this.quarantined

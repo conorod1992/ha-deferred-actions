@@ -122,6 +122,7 @@ for (const kind of ["device", "area", "entity"]) {
       "Turn on " + selection, "Turn off " + selection,
     ]);
     if (kind === "entity") {
+      await panel.locator(".run-for-editor [name=overdue_policy]").selectOption("execute");
       await checkConflictDefault(panel, page, "paired-key");
       await expect.poll(() => panel.evaluate((element) => element.hass.states["switch.heater"].state)).toBe("off");
     }
@@ -129,6 +130,7 @@ for (const kind of ["device", "area", "entity"]) {
     await expect(panel.locator(".editor-dialog")).toHaveCount(0);
     const job = (await command(page, "get", { name })).job;
     expect(job.sequence[0].target.entity_id).toEqual(["switch.heater"]);
+    expect(job.effective_overdue_policy).toBe(kind === "entity" ? "execute" : "execute_within_grace");
     const state = () => panel.evaluate((element) => element.hass.states["switch.heater"].state);
     await expect.poll(state).toBe("on");
     await command(page, "execute_now", { job_id: job.id });

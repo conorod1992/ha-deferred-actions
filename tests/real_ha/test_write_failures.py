@@ -5,13 +5,74 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from homeassistant.core import callback
 from homeassistant.helpers import issue_registry as ir
 
+from custom_components.deferred_actions import manager as scheduler
 from custom_components.deferred_actions.const import DOMAIN
 from custom_components.deferred_actions.models import StorageError, utc_now
 from custom_components.deferred_actions.storage import DeferredActionsStorage
 
 CREATE = {"name": "Probe", "delay": {"minutes": 10}, "sequence": [{"action": "probe.record"}]}
+
+
+@pytest.mark.parametrize(
+    ("policy", "late", "cutoff", "expected"),
+    [
+        ("execute_within_grace", 15, False, "completed"),
+        ("execute_within_grace", 45, False, "missed"),
+        ("skip", 15, False, "missed"),
+        ("execute", 3600, False, "completed"),
+        ("execute", 3600, True, "expired"),
+    ],
+)
+async def test_run_for_end_after_storage_outage(hass, entry, policy, late, cutoff, expected):
+    manager = entry.runtime_data.manager
+    effects = []
+    hass.states.async_set("switch.heater", "off")
+
+    @callback
+    def change(call):
+        effects.append(call.service)
+        hass.states.async_set("switch.heater", call.service.removeprefix("turn_"))
+
+    for service in ("turn_on", "turn_off"):
+        hass.services.async_register("switch", service, change)
+    result = await hass.services.async_call(
+        DOMAIN,
+        "run_for",
+        {
+            "start_action": "switch.turn_on",
+            "entity_id": "switch.heater",
+            "duration": 120,
+            "overdue_policy": policy,
+            "overdue_grace": "0:00:30",
+        },
+        blocking=True,
+        return_response=True,
+    )
+    job_id = result["job"]["id"]
+    job = manager.jobs[job_id]
+    assert job.overdue_policy == policy and job.overdue_grace == {"seconds": 30}
+    due = job.execute_at
+    if cutoff:
+        await manager.async_update(job_id, valid_until=due + timedelta(minutes=5))
+    with (
+        patch.object(scheduler, "utc_now", return_value=due),
+        patch.object(manager._storage._store, "async_save", side_effect=OSError("disk full")),
+        pytest.raises(StorageError),
+    ):
+        await manager._async_due_callback(due)
+    assert manager.jobs[job_id].status == "pending" and effects == ["turn_on"]
+    recovered = due + timedelta(seconds=late)
+    with patch.object(scheduler, "utc_now", return_value=recovered):
+        await manager._async_retry_storage(recovered)
+        await manager._async_due_callback(recovered)
+        await manager._async_due_callback(recovered)
+    assert manager.jobs[job_id].status == expected
+    assert effects == (["turn_on", "turn_off"] if expected == "completed" else ["turn_on"])
+    saved, _ = await DeferredActionsStorage(hass).async_load()
+    assert saved[job_id].status == expected
 
 
 @pytest.mark.parametrize("failure", [None, OSError("disk full")])
