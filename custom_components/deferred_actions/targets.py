@@ -91,22 +91,24 @@ def enabled_steps(sequence: list | dict) -> Iterator[dict]:
                 yield from enabled_steps(choice.get("sequence", []))
 
 
+def known_entity_action(hass: HomeAssistant, action: str) -> bool:
+    """Distinguish device commands from custom services carrying opaque data."""
+    domain, _, service = action.lower().partition(".")
+    handler = hass.services.async_services_for_domain(domain).get(service)
+    return (
+        (domain == "homeassistant" and service in {"turn_on", "turn_off", "toggle"})
+        or service in _DOMAIN_ACTIONS.get(domain, ())
+        or bool(handler and handler.schema and cv.is_entity_service_schema(handler.schema))
+    )
+
+
 def validate_required_targets(hass: HomeAssistant, sequence: list[dict]) -> None:
     """Catch missing entity selectors without evaluating a job's templates."""
     for step in enabled_steps(sequence):
         action = step.get("action") or step.get("service") or step.get("service_template")
         if not isinstance(action, str) or is_template_string(action):
             continue
-        domain, _, service = action.lower().partition(".")
-        handler = hass.services.async_services_for_domain(domain).get(service)
-        # HA's generic turn services accept cross-domain selections. Their
-        # schema is not an entity service schema, and an empty call only logs.
-        generic = domain == "homeassistant" and service in {"turn_on", "turn_off", "toggle"}
-        if not (
-            generic
-            or service in _DOMAIN_ACTIONS.get(domain, ())
-            or (handler and handler.schema and cv.is_entity_service_schema(handler.schema))
-        ):
+        if not known_entity_action(hass, action):
             continue
         parts = [step.get(field, {}) for field in ("data", "data_template", "target")]
         if any(not isinstance(part, dict) for part in parts):

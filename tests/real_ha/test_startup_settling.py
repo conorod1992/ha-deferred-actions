@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 from homeassistant.core import callback
 
-from custom_components.deferred_actions.const import CONF_READY_TIMEOUT
+from custom_components.deferred_actions.const import CONF_READY_TIMEOUT, DOMAIN
 from custom_components.deferred_actions.models import utc_now
 
 
@@ -92,6 +92,51 @@ async def test_startup_does_not_consume_short_windows(hass, cold, recorded, free
         job.valid_until = job.execute_at + timedelta(seconds=20)
     await cold._async_due_callback(utc_now())
     assert len(recorded) == 1 and not cold._readiness
+
+
+@pytest.mark.parametrize("kind", ["pair", "notice", "reconnect", "stop"])
+async def test_partial_execution_requires_a_reached_device_call(hass, entry, recorded, kind):
+    manager = entry.runtime_data.manager
+    failures = []
+    calls = []
+
+    @callback
+    def failed(event):
+        failures.append(event.data["job_id"])
+
+    @callback
+    def turn_off(call):
+        calls.append(call)
+
+    @callback
+    def reconnect(call):
+        hass.states.async_set("switch.dead", "on")
+
+    hass.bus.async_listen(f"{DOMAIN}_job_failed", failed)
+    hass.services.async_register("switch", "turn_off", turn_off)
+    hass.services.async_register("probe", "reconnect", reconnect)
+    hass.states.async_set("switch.dead", "unavailable")
+    ids = ["switch.dead", "switch.probe"] if kind == "pair" else ["switch.dead"]
+    prefix = {
+        "pair": [],
+        "notice": [{"action": "probe.record"}],
+        "reconnect": [{"action": "probe.reconnect"}],
+        "stop": [{"stop": "finished"}],
+    }
+    job = await due(
+        manager, [*prefix[kind], {"action": "switch.turn_off", "target": {"entity_id": ids}}]
+    )
+    await manager._async_due_callback(utc_now())
+    hass.states.async_set("switch.dead", "on")
+    await manager._async_due_callback(utc_now())
+    await hass.async_block_till_done()
+    assert len(calls) == (0 if kind == "stop" else 1)
+    assert len(recorded) == (1 if kind == "notice" else 0)
+    if kind in ("pair", "notice"):
+        assert job.status == "failed" and "switch.dead" in job.last_error
+        assert failures == [job.id]
+    else:
+        assert not failures and job.status == "completed"
 
 
 async def test_wait_ends_at_startup_boundary(hass, cold, freezer, recorded):

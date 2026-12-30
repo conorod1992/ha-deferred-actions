@@ -10,9 +10,11 @@ from copy import deepcopy
 from typing import Any
 from weakref import ReferenceType, ref
 
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import condition
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.script import (
     DATA_SCRIPTS,
     Script,
@@ -41,7 +43,12 @@ from .models import (
     normalize_conditions,
     validate_json,
 )
-from .targets import inspect_targets, validate_reload_targets, validate_required_targets
+from .targets import (
+    inspect_targets,
+    known_entity_action,
+    validate_reload_targets,
+    validate_required_targets,
+)
 
 _LOGGER = logging.getLogger(__name__)
 active_script: ContextVar[ReferenceType[Script] | None] = ContextVar(
@@ -176,7 +183,7 @@ async def _async_release_script(hass: HomeAssistant, script: Script) -> None:
 
 
 async def async_run_script(
-    hass: HomeAssistant, script: Script, **kwargs: Any
+    hass: HomeAssistant, script: Script, *, reached: set[int] | None = None, **kwargs: Any
 ) -> ScriptRunResult | None:
     """Capture only this script's stop reason without leaking into caller traces."""
     # HA gives a false condition and an explicit error stop the same
@@ -210,6 +217,14 @@ async def async_run_script(
         raise ScriptAborted("Action sequence stopped early, for example on a false condition step")
     if reason not in {None, "finished"}:
         raise ExecutionFailedError(f"Action sequence stopped ({reason})")
+    if reached is not None:
+        # HA records service parameters on the step it actually dispatched.
+        # Nested paths, disabled steps and steps after a stop cannot count.
+        for path, steps in trace.items():
+            if path.isdecimal() and any(
+                (step.as_dict().get("result") or {}).get("params") for step in steps
+            ):
+                reached.add(int(path))
     return result
 
 
@@ -277,7 +292,38 @@ async def async_execute_job(
         max_runs=1,
         logger=_LOGGER,
     )
-    await async_run_script(
-        hass, script, run_variables=_variables(job), context=execution_context(job)
+    missing = targets.missing.copy()
+    reached: set[int] = set()
+
+    @callback
+    def available(event):
+        state = event.data.get("new_state")
+        if state is not None and state.state != STATE_UNAVAILABLE:
+            missing.discard(state.entity_id)
+
+    unsubscribe = (
+        async_track_state_change_event(hass, list(missing), available) if missing else None
     )
+    try:
+        await async_run_script(
+            hass,
+            script,
+            run_variables=_variables(job),
+            context=execution_context(job),
+            reached=reached if missing else None,
+        )
+    finally:
+        if unsubscribe:
+            unsubscribe()
+    if missing:
+        failed = set()
+        for index, step in enumerate(job.sequence):
+            action = step.get("action") or step.get("service") or step.get("service_template")
+            if index in reached and isinstance(action, str) and known_entity_action(hass, action):
+                failed.update(missing & inspect_targets(hass, [step]).missing)
+        if failed:
+            raise ExecutionFailedError(
+                "Some actions ran. Check devices before retrying. Unavailable targets: "
+                + ", ".join(sorted(failed))
+            )
     return targets.warning

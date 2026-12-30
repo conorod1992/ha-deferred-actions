@@ -648,7 +648,7 @@ async def test_partial_run_for_end_with_skip_never_strands_available_lights(
     job.execute_at = utc_now()
     await manager._async_due_callback(utc_now())
     assert all(hass.states.is_state(bulb, "off") for bulb in bulbs[:2])
-    assert job.status == "completed" and "light.dead" in job.terminal_reason
+    assert job.status == "failed" and "light.dead" in job.last_error
     hass.states.async_set("light.dead", "on")
     await manager._async_due_callback(utc_now())
     assert calls == ["turn_on", "turn_off"]
