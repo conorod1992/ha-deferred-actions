@@ -3477,7 +3477,8 @@ let F = class extends Oe {
         ${this.targetError ? k`<small role="alert">${this.targetError}</small>` : T}
         ${this.runForPairs.length > 1 && !i ? k`<small role="status">Choose which type of device to control.</small>` : T}
         ${i ? k`<small>Applies to ${i.entities.map((r) => this.hass.states?.[r]?.attributes.friendly_name ?? r).join(", ")}.</small>` : T}
-        ${i?.explicit ? k`<small role="status">The end action does not restore previous settings.
+        ${i?.combined ? k`<small role="status">Each device type receives its own turn-off command.
+          This includes devices already on when the timer starts.</small>` : i?.explicit ? k`<small role="status">The end action does not restore previous settings.
           If the start fails or is interrupted, check the device manually. Automatic recovery is unavailable.</small>` : T}
       </div>
       <div class="two">
@@ -3549,7 +3550,7 @@ let F = class extends Oe {
         <option value="" .selected=${!i}>Choose an action</option>
         ${n.map(
       (s) => k`<option value=${s} .selected=${s === i}
-            >${this.actionLabel(s, {})} · ${s.split(".")[0]?.replaceAll("_", " ")}</option>`
+            >${this.actionLabel(s, {})} · ${s.startsWith("combined.") ? "combined devices" : s.split(".")[0]?.replaceAll("_", " ")}</option>`
     )}
       </select></label
     >`;

@@ -26,7 +26,7 @@ export const createJob = (
   hass: HomeAssistant,
   data: Record<string, unknown>,
 ): Promise<{ job: DeferredJob }> => command(hass, "create", data);
-export type ActionPair = { start: string; end: string; entities: string[]; explicit?: boolean };
+export type ActionPair = { start: string; end: string; entities: string[]; explicit?: boolean; combined?: boolean };
 export const runForOptions = (hass: HomeAssistant, target: VisualTarget): Promise<ActionPair[]> =>
   command(hass, "run_for_options", { target });
 export const runFor = (hass: HomeAssistant, data: Record<string, unknown>): Promise<unknown> => {

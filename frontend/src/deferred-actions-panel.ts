@@ -1327,7 +1327,8 @@ export class DeferredActionsPanel extends LitElement {
           ? html`<small role="status">Choose which type of device to control.</small>` : nothing}
         ${selected ? html`<small>Applies to ${selected.entities.map((id) =>
           this.hass.states?.[id]?.attributes.friendly_name ?? id).join(", ")}.</small>` : nothing}
-        ${selected?.explicit ? html`<small role="status">The end action does not restore previous settings.
+        ${selected?.combined ? html`<small role="status">Each device type receives its own turn-off command.
+          This includes devices already on when the timer starts.</small>` : selected?.explicit ? html`<small role="status">The end action does not restore previous settings.
           If the start fails or is interrupted, check the device manually. Automatic recovery is unavailable.</small>` : nothing}
       </div>
       <div class="two">
@@ -1411,7 +1412,7 @@ export class DeferredActionsPanel extends LitElement {
         <option value="" .selected=${!value}>Choose an action</option>
         ${actions.map(
           (action) => html`<option value=${action} .selected=${action === value}
-            >${this.actionLabel(action, {})} · ${action.split(".")[0]?.replaceAll("_", " ")}</option>`,
+            >${this.actionLabel(action, {})} · ${action.startsWith("combined.") ? "combined devices" : action.split(".")[0]?.replaceAll("_", " ")}</option>`,
         )}
       </select></label
     >`;

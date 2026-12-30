@@ -207,6 +207,108 @@ async def test_panel_requires_both_features_and_revalidates_preview(hass, entry,
     assert effects == [service, end.split(".")[1]]
 
 
+@pytest.mark.parametrize("interrupt", ["cancel", "fail_both"])
+async def test_combined_interruption_and_errors(hass, entry, interrupt):
+    reached = asyncio.Event()
+    effects = []
+
+    async def change(call):
+        entity = call.data["entity_id"][0]
+        effects.append((entity, call.service))
+        hass.states.async_set(entity, call.service.removeprefix("turn_"))
+        if call.service == "turn_off" and interrupt == "fail_both":
+            raise HomeAssistantError(f"offline {entity}")
+        if interrupt == "cancel" and entity == "switch.b" and call.service == "turn_on":
+            reached.set()
+            await asyncio.Event().wait()
+
+    entities = ["light.a", "switch.b"]
+    for entity in entities:
+        hass.states.async_set(entity, "off")
+        for service in ("turn_on", "turn_off"):
+            hass.services.async_register(entity.split(".")[0], service, change)
+    data = {
+        "target": {"entity_id": entities},
+        "panel_entities": entities,
+        "start_action": "combined.turn_on",
+        "end_action": "combined.turn_off",
+        "duration": 120,
+    }
+    manager = entry.runtime_data.manager
+    async with asyncio.timeout(5):
+        if interrupt == "cancel":
+            pending = asyncio.create_task(run(hass, data))
+            await reached.wait()
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+            assert not manager._start_intents and not manager.jobs
+        else:
+            job = (await run(hass, data))["job"]
+            result = await manager.async_execute_now(job["id"])
+            assert result["status"] == "failed"
+            for entity in entities:
+                assert entity in result["last_error"]
+    for entity in entities:
+        assert effects.count((entity, "turn_off")) == 1
+
+
+@pytest.mark.parametrize("kind", ["normal", "fail", "edit", "cancel", "offline"])
+async def test_combined_panel_timer(hass, entry, switches, recorded, kind):
+    hass.states.async_set("light.desk", "off")
+    hass.states.async_set("switch.spare", "off")
+    calls = []
+
+    @callback
+    def light(call):
+        calls.append(call.service)
+        if kind in ("fail", "edit") and call.service == "turn_off":
+            raise HomeAssistantError("lamp error")
+        hass.states.async_set("light.desk", call.service.removeprefix("turn_"))
+
+    for service in ("turn_on", "turn_off"):
+        hass.services.async_register("light", service, light)
+    target = {
+        "entity_id": ["switch.heater", "light.desk", "switch.spare"],
+        "exclude": {"entity_id": "switch.spare"},
+    }
+    (option,) = run_for.panel_options(hass, target)
+    assert option["combined"] and option["entities"] == ["light.desk", "switch.heater"]
+    data = {
+        "target": target,
+        "panel_entities": option["entities"],
+        "start_action": option["start"],
+        "end_action": option["end"],
+        "duration": 120,
+    }
+    with pytest.raises(ServiceValidationError):
+        await run(hass, {**data, "target": {"entity_id": target["entity_id"]}})
+    assert not calls and not switches
+    job = (await run(hass, data))["job"]
+    assert calls == switches == ["turn_on"]
+    assert hass.states.is_state("switch.spare", "off")
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    manager = entry.runtime_data.manager
+    saved = manager.jobs[job["id"]]
+    assert saved.combined_end
+    if kind == "edit":
+        await manager.async_update(saved.id, sequence=[*saved.sequence, {"action": "probe.record"}])
+        assert not manager.jobs[saved.id].combined_end
+    if kind == "cancel":
+        await manager.async_cancel(saved.id)
+        assert saved.status == "cancelled" and calls == switches == ["turn_on"]
+        return
+    if kind == "offline":
+        hass.services.async_remove("light", "turn_off")
+    saved.execute_at = utc_now()
+    await manager._async_due_callback(utc_now())
+    assert saved.status == ("completed" if kind == "normal" else "failed")
+    assert not recorded
+    assert switches == (["turn_on"] if kind == "edit" else ["turn_on", "turn_off"])
+    assert calls == (["turn_on"] if kind == "offline" else ["turn_on", "turn_off"])
+    assert hass.states.is_state("switch.spare", "off")
+
+
 async def test_refuse_empty_or_unsafe_target(hass, entry, switches):
     for target in (
         {},

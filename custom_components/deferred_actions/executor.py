@@ -216,6 +216,15 @@ async def async_run_script(
 async def async_run_recovery(
     hass: HomeAssistant, sequence: list[ConfigType], context: Context | None
 ) -> None:
+    """Preserve the original exception when a compensation fails."""
+    for result in await _async_turn_off_each(hass, sequence, context):
+        if isinstance(result, BaseException):
+            raise result
+
+
+async def _async_turn_off_each(
+    hass: HomeAssistant, sequence: list[ConfigType], context: Context | None
+) -> list[BaseException | None]:
     """Attempt each generated turn-off independently, once per service domain.
 
     Never use parallel dispatch for an ordinary user sequence. Recovery is a
@@ -223,13 +232,10 @@ async def async_run_recovery(
     """
 
     async def turn_off(step: ConfigType) -> None:
-        script = Script(hass, [step], "Deferred Actions run-for compensation", DOMAIN)
+        script = Script(hass, [step], "Deferred Actions run-for turn-off", DOMAIN)
         await async_run_script(hass, script, context=context)
 
-    outcomes = await asyncio.gather(*(turn_off(step) for step in sequence), return_exceptions=True)
-    for result in outcomes:
-        if isinstance(result, BaseException):
-            raise result
+    return await asyncio.gather(*(turn_off(step) for step in sequence), return_exceptions=True)
 
 
 async def async_execute_job(
@@ -246,6 +252,19 @@ async def async_execute_job(
     targets = inspect_targets(hass, job.sequence)
     if targets.warning and not targets.ready and active_count == 1:
         raise ExecutionFailedError(targets.warning)
+    if job.combined_end:
+        outcomes = await _async_turn_off_each(hass, sequence, execution_context(job))
+        errors = []
+        for step, result in zip(job.sequence, outcomes, strict=True):
+            if isinstance(result, Exception):
+                errors.append(f"{step['action']}: {result}")
+            elif isinstance(result, BaseException):
+                raise result
+        if targets.warning:
+            errors.append(targets.warning)
+        if errors:
+            raise ExecutionFailedError(". ".join(errors))
+        return None
     if job.linkage.get("phase") == "recovering":
         await async_run_recovery(hass, sequence, execution_context(job))
         return targets.warning

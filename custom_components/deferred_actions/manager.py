@@ -640,7 +640,9 @@ class DeferredActionsManager:
             return True
         try:
             targets = blocking_targets(
-                self.hass, job.sequence, recovering=job.linkage.get("phase") == "recovering"
+                self.hass,
+                job.sequence,
+                independent=job.linkage.get("phase") == "recovering" or job.combined_end,
             )
         except (ValueError, KeyError, TypeError):
             # Invalid legacy input will be reported by the normal executor.
@@ -1718,6 +1720,8 @@ class DeferredActionsManager:
                 # generated, literal turn-off subset of an interrupted start.
                 job.linkage.pop("phase")
                 job.linkage.pop("incomplete", None)
+            if "sequence" in changes and changes["sequence"] != job.sequence:
+                job.linkage.pop("combined", None)
             for key, value in changes.items():
                 setattr(job, key, value)
             if "sequence" in changes or "target_entities" in changes:

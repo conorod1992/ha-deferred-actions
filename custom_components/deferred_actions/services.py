@@ -372,6 +372,7 @@ async def async_run_for(
         attribution=attribution,
         linkage={
             "operation": "run_for",
+            **({"combined": True} if preview is not None and len(end_sequence) > 1 else {}),
             "start_action": data.get("start_action"),
             "end_action": data.get("end_action"),
         },

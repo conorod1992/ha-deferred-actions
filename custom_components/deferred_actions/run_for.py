@@ -9,6 +9,7 @@ from typing import Any
 
 from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.components.cover import CoverEntityFeature
+from homeassistant.components.fan import FanEntityFeature
 from homeassistant.components.media_player import MediaPlayerEntityFeature
 from homeassistant.components.siren import SirenEntityFeature
 from homeassistant.components.vacuum import VacuumEntityFeature
@@ -114,6 +115,40 @@ def _supports_pair(hass: HomeAssistant, entity: str, required: int) -> bool:
     )
 
 
+_BINARY = ("light", "switch", "fan", "input_boolean")
+
+
+def _combined_option(hass: HomeAssistant, target: dict) -> dict | None:
+    """Resolve each domain with HA's exclusion rules. Never drop a direct target."""
+    selected = set()
+    domains = 0
+    for domain in _BINARY:
+        entities = resolve_targets(hass, f"{domain}.turn_on", target)
+        if any(entity.partition(".")[0] not in _BINARY for entity in entities):
+            return None
+        members = {entity for entity in entities if entity.startswith(f"{domain}.")}
+        if not members:
+            continue
+        required = FanEntityFeature.TURN_ON | FanEntityFeature.TURN_OFF if domain == "fan" else 0
+        if (
+            not hass.services.has_service(domain, "turn_on")
+            or not hass.services.has_service(domain, "turn_off")
+            or not all(_supports_pair(hass, entity, required) for entity in members)
+        ):
+            return None
+        selected.update(members)
+        domains += 1
+    if domains < 2:
+        return None
+    return {
+        "start": "combined.turn_on",
+        "end": "combined.turn_off",
+        "entities": sorted(selected),
+        "explicit": True,
+        "combined": True,
+    }
+
+
 def panel_options(hass: HomeAssistant, raw: Any) -> list[dict[str, Any]]:
     """Offer pairs for the selected entities using the same rules as dispatch."""
     target = normalize_target(raw)
@@ -134,6 +169,8 @@ def panel_options(hass: HomeAssistant, raw: Any) -> list[dict[str, Any]]:
         if start in _EXPLICIT_PAIRS:
             option["explicit"] = True
         options.append(option)
+    if combined := _combined_option(hass, target):
+        options.append(combined)
     return options
 
 
@@ -148,7 +185,20 @@ def panel_plan(hass: HomeAssistant, data: dict) -> dict:
             and pair["end"] == data.get("end_action")
             and pair.get("explicit")
         ):
-            return {**data, "target": {"entity_id": pair["entities"]}}
+            if not pair.get("combined"):
+                return {**data, "target": {"entity_id": pair["entities"]}}
+            plan = {
+                key: value
+                for key, value in data.items()
+                if key not in ("target", "start_action", "end_action")
+            }
+            for key, service in (("start_sequence", "turn_on"), ("end_sequence", "turn_off")):
+                plan[key] = [
+                    {"action": f"{domain}.{service}", "target": {"entity_id": members}}
+                    for domain in _BINARY
+                    if (members := [e for e in pair["entities"] if e.startswith(f"{domain}.")])
+                ]
+            return plan
     raise InvalidActionError("Targets or capabilities changed. Select the target again")
 
 

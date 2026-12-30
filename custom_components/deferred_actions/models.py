@@ -279,6 +279,22 @@ class DeferredJob:
             job._validate_recovery()
         return job
 
+    @property
+    def combined_end(self) -> bool:
+        """Only unchanged panel-generated binary turn-offs may run independently."""
+        if (
+            self.linkage.get("operation") != "run_for"
+            or self.linkage.get("combined") is not True
+            or self.linkage.get("phase") is not None
+            or len(self.sequence) < 2
+        ):
+            return False
+        allowed = paired_end_targets(self.sequence)
+        return len(allowed) == len(self.sequence) and all(
+            step == {"action": action, "target": {"entity_id": sorted(entities)}} and entities
+            for step, (action, entities) in zip(self.sequence, allowed.items(), strict=True)
+        )
+
     def _validate_recovery(self) -> None:
         """Only a literal subset of the recorded end targets can be auto-recovered."""
         starting = self.linkage["phase"] == "starting"
