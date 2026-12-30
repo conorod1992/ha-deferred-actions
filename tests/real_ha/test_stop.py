@@ -10,6 +10,51 @@ from custom_components.deferred_actions.models import ConflictError, utc_now
 from custom_components.deferred_actions.storage import DeferredActionsStorage
 
 
+@pytest.mark.parametrize(
+    ("branch", "status"),
+    [
+        ("error", "failed"),
+        ("nested", "failed"),
+        ("parallel", "failed"),
+        ("normal", "completed"),
+        ("unreached", "skipped"),
+    ],
+)
+async def test_script_stop_observes_only_the_executed_branch(hass, entry, recorded, branch, status):
+    from homeassistant.helpers.trace import TraceElement, trace_cv
+
+    stop = {"stop": "heater fault", "error": branch != "normal"}
+    steps = [stop]
+    if branch == "nested":
+        steps = [
+            {"if": [{"condition": "template", "value_template": "{{ true }}"}], "then": [stop]}
+        ]
+    if branch == "parallel":
+        steps = [{"parallel": [{"sequence": [stop]}, {"sequence": [{"delay": 0}]}]}]
+    if branch == "unreached":
+        steps.insert(0, {"condition": "template", "value_template": "{{ false }}"})
+    manager = entry.runtime_data.manager
+    result = await manager.async_create(name="Stop", delay={"minutes": 5}, sequence=steps)
+    failures = []
+    hass.bus.async_listen(f"{DOMAIN}_job_failed", lambda event: failures.append(event.data))
+    caller_step = TraceElement({}, "caller")
+    caller_step.set_result(stop="unrelated", error=True)
+    caller = {"caller": [caller_step]}
+    token = trace_cv.set(caller)
+    try:
+        outcome = await manager.async_execute_now(result["id"])
+        await hass.async_block_till_done()
+        assert trace_cv.get() is caller and list(caller) == ["caller"]
+    finally:
+        trace_cv.reset(token)
+    assert outcome["status"] == status
+    if status == "failed":
+        assert outcome["last_error"] == "heater fault"
+        assert [event["job_id"] for event in failures] == [result["id"]]
+    else:
+        assert not failures
+
+
 async def start_delay(hass, manager, *, job_key=None):
     entered = asyncio.Event()
     events = []

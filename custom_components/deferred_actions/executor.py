@@ -24,6 +24,10 @@ from homeassistant.helpers.trace import (
     script_execution_cv,
     script_execution_get,
     trace_cv,
+    trace_id_cv,
+    trace_path_stack_cv,
+    trace_stack_cv,
+    variables_cv,
 )
 from homeassistant.helpers.typing import ConfigType
 
@@ -173,16 +177,34 @@ async def async_run_script(
     hass: HomeAssistant, script: Script, **kwargs: Any
 ) -> ScriptRunResult | None:
     """Capture only this script's stop reason without leaking into caller traces."""
-    token = script_execution_cv.set(StopReason())
+    # HA gives a false condition and an explicit error stop the same
+    # "aborted" reason. Inspect only steps executed in this invocation.
+    trace = {}
+    tokens = [
+        trace_cv.set(trace),
+        trace_path_stack_cv.set(None),
+        trace_stack_cv.set(None),
+        trace_id_cv.set(None),
+        variables_cv.set(None),
+        script_execution_cv.set(StopReason()),
+    ]
     current = active_script.set(ref(script))
     try:
         result = await script.async_run(**kwargs)
         reason = script_execution_get()
     finally:
         active_script.reset(current)
-        script_execution_cv.reset(token)
+        for token in reversed(tokens):
+            token.var.reset(token)
         await _async_release_script(hass, script)
     if reason == "aborted":
+        for steps in trace.values():
+            for step in steps:
+                details = step.as_dict().get("result", {})
+                if "stop" in details and details.get("error") is True:
+                    raise ExecutionFailedError(
+                        str(details["stop"]) or "Script stopped with an error"
+                    )
         raise ScriptAborted("Action sequence stopped early, for example on a false condition step")
     if reason not in {None, "finished"}:
         raise ExecutionFailedError(f"Action sequence stopped ({reason})")
