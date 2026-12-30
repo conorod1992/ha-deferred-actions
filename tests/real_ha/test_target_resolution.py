@@ -480,6 +480,9 @@ async def test_templated_non_selector_value_still_checks_static_targets(hass, en
     "step",
     [
         {"action": "switch.turn_off"},
+        {"action": "homeassistant.turn_off"},
+        {"action": "homeassistant.turn_on", "data": {"entity_id": [" "]}},
+        {"action": "homeassistant.toggle", "target": {}},
         {"service": "input_boolean.turn_on", "target": {}},
         {"action": "input_boolean.turn_on", "target": {"entity_id": []}},
         {"action": "input_boolean.turn_on", "target": {"entity_id": "none"}},
@@ -495,6 +498,26 @@ async def test_missing_target_rejected_on_create_and_edit(hass, entry, helper, s
     with pytest.raises(ServiceValidationError, match="Choose a target"):
         await service(hass, "update", job_id=job["id"], sequence=step)
     assert entry.runtime_data.manager.jobs[job["id"]].sequence == [{"event": "ok"}]
+
+
+async def test_generic_actions_still_accept_other_domains_and_fail_empty_legacy_calls(
+    hass, entry, helper
+):
+    assert await async_setup_component(hass, "homeassistant", {})
+    job = await service(
+        hass,
+        "create",
+        name="Generic",
+        delay=60,
+        sequence={"action": "homeassistant.turn_on", "target": {"entity_id": helper.entity_id}},
+    )
+    assert (await service(hass, "execute_now", job_id=job["id"]))["status"] == "completed"
+    assert hass.states.is_state(helper.entity_id, "on")
+    legacy = await service(hass, "create", name="Legacy", delay=60, sequence={"event": "test"})
+    entry.runtime_data.manager.jobs[legacy["id"]].sequence = [{"action": "homeassistant.turn_off"}]
+    outcome = await service(hass, "execute_now", job_id=legacy["id"])
+    assert outcome["status"] == "failed"
+    assert "Choose a target for homeassistant.turn_off" in outcome["last_error"]
 
 
 async def test_target_validation_respects_registered_schema_templates_and_payloads(

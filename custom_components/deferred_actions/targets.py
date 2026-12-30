@@ -99,8 +99,13 @@ def validate_required_targets(hass: HomeAssistant, sequence: list[dict]) -> None
             continue
         domain, _, service = action.lower().partition(".")
         handler = hass.services.async_services_for_domain(domain).get(service)
-        if service not in _DOMAIN_ACTIONS.get(domain, ()) and not (
-            handler and handler.schema and cv.is_entity_service_schema(handler.schema)
+        # HA's generic turn services accept cross-domain selections. Their
+        # schema is not an entity service schema, and an empty call only logs.
+        generic = domain == "homeassistant" and service in {"turn_on", "turn_off", "toggle"}
+        if not (
+            generic
+            or service in _DOMAIN_ACTIONS.get(domain, ())
+            or (handler and handler.schema and cv.is_entity_service_schema(handler.schema))
         ):
             continue
         parts = [step.get(field, {}) for field in ("data", "data_template", "target")]
@@ -111,7 +116,13 @@ def validate_required_targets(hass: HomeAssistant, sequence: list[dict]) -> None
         selectors = {k: v for part in parts for k, v in part.items() if k in TARGET_KEYS}
         if "entity_id" in step:
             selectors["entity_id"] = step["entity_id"]
-        if not any(value and value != "none" for value in selectors.values()):
+        if not any(
+            isinstance(item, str)
+            and item.strip()
+            and (key != "entity_id" or item.strip() != "none")
+            for key, raw in selectors.items()
+            for item in (raw if isinstance(raw, list) else [raw])
+        ):
             raise InvalidActionError(f"Choose a target for {action}.")
 
 

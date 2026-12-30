@@ -75,7 +75,10 @@ async def async_compile_sequence(
         validate_json(sequence)
         actions = cv.SCRIPT_SCHEMA(deepcopy(sequence))
         validate_reload_targets(hass, sequence)
+        validate_required_targets(hass, sequence)
         return await async_validate_actions_config(hass, actions)
+    except InvalidActionError:
+        raise
     except Exception as err:
         raise InvalidActionError(f"Invalid action sequence: {err}") from err
 
@@ -85,7 +88,6 @@ async def async_validate_sequence(
 ) -> list[ConfigType]:
     """Validate at ingress and return only the original, persistable data."""
     await async_compile_sequence(hass, sequence)
-    validate_required_targets(hass, sequence)
     return deepcopy(sequence)
 
 
