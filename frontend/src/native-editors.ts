@@ -10,7 +10,7 @@ const selectors = {
 };
 export type EditorKind = keyof typeof selectors;
 
-export async function loadEditors(hass: HomeAssistant): Promise<boolean> {
+async function prepareFields(hass: HomeAssistant, signal: AbortSignal): Promise<boolean> {
   if (!hass.loadFragmentTranslation) return false;
   try {
     await Promise.all([
@@ -18,14 +18,38 @@ export async function loadEditors(hass: HomeAssistant): Promise<boolean> {
       hass.loadBackendTranslation?.("services"),
       hass.loadBackendTranslation?.("selector"),
     ]);
-    if (!customElements.get("ha-selector")) {
-      // Some cold shells defer registration of the HA form library.
+    if (signal.aborted) return false;
+    if (customElements.get("ha-selector")) return true;
+    // Direct panel navigation may have no Lovelace helpers. Registration
+    // by HA itself is sufficient, even if a helper fails or never settles.
+    const registered = customElements.whenDefined("ha-selector");
+    void Promise.resolve().then(async () => {
       const helpers = await window.loadCardHelpers?.();
-      await helpers?.createCardElement({ type: "entities", entities: [] })?.constructor.getConfigElement?.();
-    }
-    return Boolean(customElements.get("ha-selector"));
+      if (helpers && !signal.aborted && !customElements.get("ha-selector"))
+        await helpers.createCardElement({ type: "entities", entities: [] }).constructor.getConfigElement?.();
+    }).catch(() => undefined);
+    await registered;
+    return !signal.aborted;
   } catch {
     return false;
+  }
+}
+
+export async function loadEditors(hass: HomeAssistant, signal = new AbortController().signal): Promise<boolean> {
+  if (signal.aborted) return false;
+  const attempt = new AbortController();
+  const cancel = () => attempt.abort();
+  signal.addEventListener("abort", cancel);
+  const timer = setTimeout(cancel, 10000);
+  try {
+    return await Promise.race([
+      prepareFields(hass, attempt.signal),
+      new Promise<false>((resolve) => attempt.signal.addEventListener("abort", () => resolve(false))),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", cancel);
+    cancel();
   }
 }
 

@@ -114,6 +114,7 @@ export class DeferredActionsPanel extends LitElement {
   private readonly onReady = () => {
     if (!this.waitingForSocket) return;
     this.waitingForSocket = false;
+    void this.prepareEditors();
     void this.initialize(this.connectionGeneration);
   };
   @state() private search = "";
@@ -121,6 +122,7 @@ export class DeferredActionsPanel extends LitElement {
   private unsubscribe?: () => void;
   private clock?: number;
   private editorTimer?: number;
+  @state() private editorLoad?: AbortController;
   private panelSize?: ResizeObserver;
   private readonly dialogs = new DialogFocus();
   private connectionGeneration = 0;
@@ -167,21 +169,17 @@ export class DeferredActionsPanel extends LitElement {
 
   protected firstUpdated(): void {
     this.bindConnection();
-    void this.prepareEditors();
   }
 
   private async prepareEditors(): Promise<void> {
-    let timer: number | undefined;
-    try {
-      this.nativeReady = await Promise.race([
-        loadEditors(this.hass),
-        new Promise<false>((resolve) => {
-          timer = window.setTimeout(() => resolve(false), 10000);
-        }),
-      ]);
-    } finally {
-      window.clearTimeout(timer);
-    }
+    if (this.nativeReady || this.editorLoad || !this.isConnected || this.waitingForSocket) return;
+    const attempt = new AbortController();
+    this.editorLoad = attempt;
+    const ready = await loadEditors(this.hass, attempt.signal);
+    if (attempt.signal.aborted || this.editorLoad !== attempt) return;
+    this.editorLoad = undefined;
+    // Enabling visual mode must never replace a YAML draft on a late retry.
+    this.nativeReady = ready;
     if (!this.nativeReady && this.editor) {
       this.editor = { ...this.editor, mode: "yaml" };
       this.conditionMode = "yaml";
@@ -240,6 +238,8 @@ export class DeferredActionsPanel extends LitElement {
   }
 
   private resetSession(): void {
+    this.editorLoad?.abort();
+    this.editorLoad = undefined;
     this.connectionGeneration += 1;
     clearTimeout(this.retryPanel);
     this.retryPanel = undefined;
@@ -265,7 +265,10 @@ export class DeferredActionsPanel extends LitElement {
     this.trackedConnection.addEventListener?.("ready", this.onReady);
     this.trackedConnection.addEventListener?.("disconnected", this.onDisconnected);
     this.waitingForSocket = this.trackedConnection.connected === false;
-    if (!this.waitingForSocket) void this.initialize(this.connectionGeneration);
+    if (!this.waitingForSocket) {
+      void this.prepareEditors();
+      void this.initialize(this.connectionGeneration);
+    }
   }
 
   private retrySetup(generation: number, attempt: number, next: () => void): boolean {
@@ -566,6 +569,7 @@ export class DeferredActionsPanel extends LitElement {
   }
 
   private openEditor(job?: DeferredJob): void {
+    void this.prepareEditors();
     this.draftOwner = this.owner;
     this.draftFields = {};
     this.draftId++;
@@ -976,6 +980,10 @@ export class DeferredActionsPanel extends LitElement {
           ${this.nativeReady === false
             ? html`<p role="status">
                 Home Assistant’s editors are unavailable. Use YAML or select targets below.
+                <button type="button" class="link" ?disabled=${!!this.editorLoad || this.waitingForSocket}
+                  @click=${() => this.prepareEditors()}>
+                  ${this.editorLoad ? "Loading editors…" : "Retry visual editor"}
+                </button>
               </p>`
             : nothing}
           ${!job

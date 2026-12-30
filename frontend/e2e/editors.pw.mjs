@@ -216,6 +216,8 @@ test("YAML fallback can pick a target without the HA editor library", async ({ p
   await expect.poll(() => panel.evaluate((element) => element.nativeReady)).toBe(true);
   await panel.evaluate((element) => {
     element.nativeReady = false;
+    // Keep the automatic open retry offline until a draft exists.
+    element.prepareEditors = async () => {};
   });
   await panel.locator(".create-actions button.primary").click();
   await panel.locator("input[name=name]").fill("Fallback");
@@ -223,6 +225,11 @@ test("YAML fallback can pick a target without the HA editor library", async ({ p
   await panel.getByText("Choose action targets").click();
   await panel.locator(".fallback-target select").first().selectOption("switch.heater");
   await expect(panel.locator("textarea[name=yaml]")).toHaveValue(/switch.heater/);
+  const draft = await panel.locator("textarea[name=yaml]").inputValue();
+  await panel.evaluate((element) => { delete element.prepareEditors; });
+  await panel.getByRole("button", { name: "Retry visual editor" }).click();
+  await expect.poll(() => panel.evaluate((element) => element.nativeReady)).toBe(true);
+  await expect(panel.locator("textarea[name=yaml]")).toHaveValue(draft);
   await checkConflictDefault(panel, page, "normal-key");
   await panel.locator(".editor-footer button.primary").click();
   await expect(panel.locator(".editor-dialog")).toHaveCount(0);

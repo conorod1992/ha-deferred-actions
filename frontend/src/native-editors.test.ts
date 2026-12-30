@@ -3,7 +3,42 @@ import { editorCopy, editorDraft, loadEditors } from "./native-editors";
 import type { HomeAssistant } from "./types";
 
 describe("HA editor adapter", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const hass = { loadFragmentTranslation: async () => undefined } as unknown as HomeAssistant;
+
+  it.each(["absent", "failed", "slow"])("waits for registration with %s card helpers", async (kind) => {
+    vi.useFakeTimers();
+    const whenDefined = vi.fn(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    vi.stubGlobal("customElements", { get: () => undefined, whenDefined });
+    vi.stubGlobal("window", {
+      loadCardHelpers: kind === "absent" ? undefined : () =>
+        kind === "slow" ? new Promise(() => {}) : Promise.reject(Error("unavailable")),
+    });
+    const pending = loadEditors(hass);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(await pending).toBe(true);
+    expect(whenDefined).toHaveBeenCalledWith("ha-selector");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("bounds missing selectors and cancels obsolete attempts", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("customElements", { get: () => undefined, whenDefined: () => new Promise(() => {}) });
+    vi.stubGlobal("window", {});
+    const pending = loadEditors(hass);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(await pending).toBe(false);
+    const controller = new AbortController();
+    const retry = loadEditors(hass, controller.signal);
+    await vi.advanceTimersByTimeAsync(1);
+    controller.abort();
+    expect(await retry).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 
   it("uses a stable isolated copy for HA's in-place migrations", () => {
     const draft: Record<string, unknown>[] = [{ action: "switch.turn_off" }];
