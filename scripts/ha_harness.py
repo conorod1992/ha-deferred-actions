@@ -69,7 +69,7 @@ def prepare(profile: Path, *, source: Path = ROOT) -> int:
     return 0
 
 
-async def boot(profile: Path, port: int):
+async def boot(profile: Path, port: int, *, before_start=None):
     """Hold the loopback socket until HA takes ownership, even in parallel CI."""
     loop = asyncio.get_running_loop()
     create_server = loop.create_server
@@ -89,13 +89,13 @@ async def boot(profile: Path, port: int):
         with patch.object(loop, "create_server", loopback_only):
             hass = HomeAssistant(str(profile))
             try:
-                return await _boot_reserved(hass, selected)
+                return await _boot_reserved(hass, selected, before_start)
             except BaseException:
                 await hass.async_stop()
                 raise
 
 
-async def _boot_reserved(hass: HomeAssistant, port: int):
+async def _boot_reserved(hass: HomeAssistant, port: int, before_start):
     loader.async_setup(hass)
     hass.config.skip_pip = True
     config = {
@@ -118,6 +118,8 @@ async def _boot_reserved(hass: HomeAssistant, port: int):
         "input_boolean": {"paired": {"initial": False}},
     }
     assert await bootstrap.async_from_config_dict(config, hass) is hass
+    if before_start is not None:
+        await before_start(hass)
     await hass.async_start()
     await hass.async_block_till_done()
     assert {"frontend", "recorder", "logbook"} <= hass.config.components
@@ -178,6 +180,8 @@ async def _boot_reserved(hass: HomeAssistant, port: int):
     @callback
     def change(call):
         target = call.data["entity_id"]
+        if "switch.spare" in ([target] if isinstance(target, str) else target):
+            hass.states.async_set("switch.spare", call.service.removeprefix("turn_"))
         if entity.entity_id in ([target] if isinstance(target, str) else target):
             hass.states.async_set(
                 entity.entity_id,

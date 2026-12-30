@@ -43,7 +43,7 @@ def async_describe_events(
 def _description(message: str) -> Callable[[LazyEventPartialState], dict[str, Any]]:
     @callback
     def describe(event: LazyEventPartialState) -> dict[str, Any]:
-        data = event.data or {}
+        data = getattr(event, "data", None) or {}
         name = data.get("name")
         text = message
         if data.get("logbook_show_name") is True and isinstance(name, str) and name.strip():

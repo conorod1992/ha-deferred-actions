@@ -911,7 +911,7 @@ npm run test:browser
 npm run test:browser -- --browser=webkit
 ```
 
-The smoke test boots v1.8.1 to produce a populated queue, upgrades it, denies read and write access temporarily, interrupts scripts, terminates a test process and restores the original backup. Permission errors during the outage and recorder warnings after that abrupt exit are expected. Check for the final `PASS` line. Keep browser traces local because they can include credentials for the temporary HA session.
+The smoke test boots v1.8.1 with a populated queue, upgrades it, denies read and write access temporarily, interrupts scripts and terminates a test process. It checks delayed device reports during recovery, requests an HA restart, then brings a relay online after the new instance's timer fires. Finally it restores the original backup, changes the old queue and upgrades it again. Permission errors during the outage and recorder warnings after the abrupt exit are expected. Check for the final `PASS` line. Keep browser traces local because they can include credentials for the temporary HA session.
 
 ---
 

@@ -25,11 +25,17 @@ from pathlib import Path
 
 from ha_harness import DOMAIN, ROOT, boot, prepare
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import __version__
+from homeassistant.const import RESTART_EXIT_CODE, __version__
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.signal import KEY_HA_STOP
 from homeassistant.util import dt as dt_util
+
+try:
+    from homeassistant.helpers.target import TargetSelection
+except ImportError:
+    TargetSelection = None
 
 PREVIOUS = "55330c9973b504c7478d1ba17d6cc6d65b73cc17"
 QUEUE = ".storage/deferred_actions.jobs"
@@ -151,6 +157,30 @@ async def exercise_paired_helpers(hass: HomeAssistant, profile: Path, calls: lis
     assert timer["sequence"][0]["target"]["entity_id"] == [helper.entity_id]
     result = await call(hass, "execute_now", job_id=timer["id"])
     assert result["status"] == "completed" and hass.states.is_state(helper.entity_id, "off")
+
+    # Test native device exclusions on HA versions that have the picker.
+    # A missing exclusion would also energize switch.heater.
+    if TargetSelection is not None and hasattr(TargetSelection({}), "exclude"):
+        relay = er.async_get(hass).async_get("switch.heater")
+        hass.states.async_set("switch.spare", "off")
+        timer = await call(
+            hass,
+            "run_for",
+            name="Exclude kitchen relay",
+            duration=120,
+            start_action="switch.turn_on",
+            target={
+                "area_id": "kitchen",
+                "entity_id": ["switch.spare"],
+                "exclude": {"device_id": [relay.device_id]},
+            },
+        )
+        assert timer["sequence"][0]["target"] == {"entity_id": ["switch.spare"]}
+        assert hass.states.is_state("switch.spare", "on")
+        assert hass.states.is_state("switch.heater", "off")
+        await call(hass, "execute_now", job_id=timer["id"])
+        assert hass.states.is_state("switch.spare", "off")
+        assert hass.states.is_state("switch.heater", "off")
 
     # The false condition interrupts a real script after two independent
     # effects. Disabled rows must not break either turn-off pairing.
@@ -334,7 +364,8 @@ async def recover_pair(hass: HomeAssistant, entry):
     async def turn_off(call):
         for entity in call.data["entity_id"]:
             effects.append(entity)
-            hass.states.async_set(entity, "off")
+            # A device can acknowledge the command before reporting its state.
+            hass.loop.call_later(0.3, hass.states.async_set, entity, "off")
 
     finished = asyncio.Event()
     manager = entry.runtime_data.manager
@@ -365,8 +396,80 @@ async def recover_pair(hass: HomeAssistant, entry):
     assert sorted(effects) == ["fan.vent", "switch.heater"]
 
 
+async def request_restart(hass, profile):
+    """Request a real HA restart only inside this disposable child process."""
+    await call(
+        hass,
+        "create",
+        name="Delayed relay",
+        delay=1800,
+        sequence={"action": "switch.turn_off", "target": {"entity_id": "switch.late"}},
+    )
+    await call(
+        hass, "create", name="Restart HA", delay=1, sequence={"action": "homeassistant.restart"}
+    )
+    async with asyncio.timeout(30):
+        while KEY_HA_STOP not in hass.data:
+            if statuses(profile)["Restart HA"] == "failed":
+                raise AssertionError("HA rejected the disposable restart")
+            await asyncio.sleep(0.05)
+        await hass.data[KEY_HA_STOP]
+    assert hass.exit_code == RESTART_EXIT_CODE
+    assert statuses(profile)["Restart HA"] == "completed"
+
+
+async def arm_before_start(hass):
+    """Anchor a persisted timer to startup independently of CI's process launch time."""
+    [entry] = hass.config_entries.async_entries(DOMAIN)
+    manager = entry.runtime_data.manager
+    job = manager.async_get(name="Delayed relay")
+    assert not manager.scheduler_active
+    await manager.async_reschedule(job["id"], delay={"seconds": 3})
+
+
+async def check_late_relay(hass, manager):
+    """Deliver the state after the real post-start timer fires and check exactly one effect."""
+    job_id = manager.async_get(name="Delayed relay")["id"]
+    assert manager.jobs[job_id].execute_at > manager._activated_at
+    effects = []
+
+    async def turn_off(call):
+        effects.extend(call.data["entity_id"])
+        hass.states.async_set("switch.late", "off")
+
+    hass.services.async_register("switch", "turn_off", turn_off)
+    hass.states.async_set("switch.late", "unavailable")
+    waiting = asyncio.Event()
+    completed = asyncio.Event()
+
+    def observe(update):
+        job = update.get("job", {})
+        if job.get("id") != job_id:
+            return
+        if job["waiting_for_targets"]:
+            waiting.set()
+        if job["status"] in {"completed", "failed", "missed"}:
+            completed.set()
+
+    unsubscribe = manager.async_subscribe(observe)
+    try:
+        observe({"job": manager.async_get(job_id=job_id)})
+        async with asyncio.timeout(12):
+            await waiting.wait()
+            assert not effects and not completed.is_set()
+            hass.states.async_set("switch.late", "on")
+            await completed.wait()
+    finally:
+        unsubscribe()
+    assert manager.async_get(job_id=job_id)["status"] == "completed"
+    assert hass.states.is_state("switch.late", "off")
+    assert effects == ["switch.late"]
+
+
 async def run_stage(profile: Path, phase: str):
-    hass, entry, calls = await boot(profile, prepare(profile))
+    hass, entry, calls = await boot(
+        profile, prepare(profile), before_start=arm_before_start if phase == "restarted" else None
+    )
     try:
         manager = entry.runtime_data.manager
         if phase == "seed":
@@ -390,9 +493,23 @@ async def run_stage(profile: Path, phase: str):
             assert not manager.invalid_records
             await recover_pair(hass, entry)
             assert not entry.runtime_data.manager.invalid_records
+            await request_restart(hass, profile)
+        elif phase == "restarted":
+            assert manager.async_get(name="Restart HA")["status"] == "completed"
+            await check_late_relay(hass, manager)
         elif phase == "rollback":
             assert not manager.invalid_records
             assert {j.name: j.status.value for j in manager.jobs.values()} == LEGACY_JOBS
+            await manager.async_create(
+                name="After rollback",
+                delay={"hours": 1},
+                source="frontend",
+                sequence=[{"action": "probe.record"}],
+            )
+        elif phase == "upgrade-again":
+            assert not manager.invalid_records
+            assert manager.async_get(name="After rollback")["status"] == "pending"
+            assert snapshot(profile)["minor_version"] == 4
         else:
             raise ValueError(phase)
         assert not calls
@@ -465,13 +582,25 @@ def main():
         run(profile, "recover")
         assert statuses(profile)["Interrupted start"] == "completed"
         assert statuses(profile)["Abrupt exit"] == "failed"
+        assert statuses(profile)["Restart HA"] == "completed"
+        run(profile, "restarted")
+        assert statuses(profile)["Delayed relay"] == "completed"
         assert backup.read_bytes() == original
         # Both processes have stopped. Restore the original snapshot and boot
         # the previous integration on the same release of HA.
         shutil.copyfile(backup, previous / QUEUE)
         run(previous, "rollback")
-        assert statuses(previous) == LEGACY_JOBS
-    print(f"PASS HA {__version__}: upgrade, I/O, actions, restart and rollback", flush=True)
+        assert statuses(previous) == {**LEGACY_JOBS, "After rollback": "pending"}
+        changed = (previous / QUEUE).read_bytes()
+        shutil.copyfile(previous / QUEUE, profile / QUEUE)
+        run(profile, "upgrade-again")
+        assert backup.read_bytes() == original
+        [dated] = profile.glob(QUEUE + ".v1.3.*.bak")
+        assert dated.read_bytes() == changed and not dated.stat().st_mode & 0o077
+    print(
+        f"PASS HA {__version__}: upgrade, I/O, actions, restart, rollback and re-upgrade",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":
