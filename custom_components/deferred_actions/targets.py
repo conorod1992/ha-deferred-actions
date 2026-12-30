@@ -227,6 +227,24 @@ def _missing_selection(selected: SelectedEntities) -> bool:
     )
 
 
+def _validate_excluded_groups(hass: HomeAssistant, entities: set[str]) -> None:
+    """HA silently drops groups with no membership data during expansion."""
+    pending = {entity for entity in entities if entity.startswith("group.")}
+    checked: set[str] = set()
+    while pending:
+        group = pending.pop()
+        checked.add(group)
+        state = hass.states.get(group)
+        members = state.attributes.get("entity_id") if state else None
+        if not isinstance(members, (list, tuple)) or not members:
+            raise InvalidActionError(f"Cannot determine excluded group members for {group}")
+        for member in members:
+            if not isinstance(member, str) or not valid_entity_id(member):
+                raise InvalidActionError(f"Invalid excluded group member in {group}")
+            if member.startswith("group.") and member not in checked:
+                pending.add(member)
+
+
 def resolve_targets(hass: HomeAssistant, action: str, target: dict[str, Any]) -> set[str]:
     """Freeze a run_for target only when every selector is accounted for."""
     subtract: set[str] = set()
@@ -243,6 +261,7 @@ def resolve_targets(hass: HomeAssistant, action: str, target: dict[str, Any]) ->
             )
         ):
             raise InvalidActionError("Unknown selector in excluded run_for targets")
+        _validate_excluded_groups(hass, omit.referenced)
         if TargetSelection is None or not hasattr(TargetSelection({}), "exclude"):
             # Old HA cannot reproduce the registry rules for exclusions
             # (e.g. hidden entities). Literal entity subtraction is exact.

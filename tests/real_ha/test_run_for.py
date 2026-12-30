@@ -88,6 +88,26 @@ async def test_freeze_both_halves_after_exclusion(hass, entry, switches, flat):
     assert hass.states.is_state(spared.entity_id, "on")
 
 
+@pytest.mark.parametrize("nested", [False, True])
+async def test_unresolved_excluded_group_cannot_widen_selection(hass, entry, switches, nested):
+    hass.states.async_set("group.exempt", "unavailable")
+    if nested:
+        hass.states.async_set("group.outer", "off", {"entity_id": ["group.exempt"]})
+    hass.states.async_set("switch.spare", "off")
+    with pytest.raises(ServiceValidationError):
+        await run(
+            hass,
+            {"duration": 120, "start_action": "switch.turn_on"},
+            {
+                "entity_id": ["switch.heater", "switch.spare"],
+                "exclude": {
+                    "entity_id": ["group.outer" if nested else "group.exempt", "switch.spare"]
+                },
+            },
+        )
+    assert not switches
+
+
 @pytest.mark.parametrize("exclude_group", [True, False])
 async def test_freeze_group_members_before_subtracting_exclusions(
     hass, entry, switches, exclude_group
