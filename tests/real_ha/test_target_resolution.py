@@ -1,6 +1,9 @@
 """Check HA helper domains and registry references against real entity services."""
 
+import asyncio
+
 import pytest
+from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
@@ -9,6 +12,10 @@ from homeassistant.helpers import label_registry as lr
 from homeassistant.setup import async_setup_component
 
 from custom_components.deferred_actions.const import DOMAIN
+from custom_components.deferred_actions.models import utc_now
+from custom_components.deferred_actions.run_for import panel_options
+from custom_components.deferred_actions.storage import DeferredActionsStorage
+from custom_components.deferred_actions.targets import inspect_targets
 
 
 @pytest.fixture
@@ -82,6 +89,161 @@ async def test_indirect_disabled_target_does_not_fail_working_helper(
     result = await service(hass, "execute_now", job_id=job["id"])
     assert hass.states.is_state("input_boolean.review", "on")
     assert result["status"] == "completed" and not result["terminal_reason"]
+
+
+@pytest.mark.parametrize("selector", ["area_id", "label_id"])
+async def test_disabled_member_neither_delays_startup_nor_hides_panel_pair(
+    hass, entry, lounge, hass_ws_client, selector
+):
+    selectors, _ = lounge
+    target = {selector: selectors[selector]}
+    registry = er.async_get(hass)
+    registry.async_update_entity("input_boolean.spare", disabled_by=er.RegistryEntryDisabler.USER)
+    client = await hass_ws_client(hass)
+    await client.send_json(
+        {"id": 1, "type": f"{DOMAIN}/run_for_options", "data": {"target": target}}
+    )
+    (option,) = (await client.receive_json())["result"]
+    await client.close()
+    assert option["entities"] == ["input_boolean.review"]
+    manager = entry.runtime_data.manager
+    manager._cold_start = True
+    job = await service(
+        hass,
+        "create",
+        name="Startup",
+        delay=60,
+        sequence={"action": "input_boolean.turn_on", "target": target},
+    )
+    saved = manager.jobs[job["id"]]
+    saved.execute_at = utc_now()
+    await manager._async_due_callback(utc_now())
+    assert not manager._readiness and saved.status == "completed" and not saved.terminal_reason
+    assert hass.states.is_state("input_boolean.review", "on")
+
+
+@pytest.mark.parametrize("kind", ["offline", "explicit", "both", "only"])
+async def test_disabled_filter_never_converts_missing_device_commands_to_success(
+    hass, entry, lounge, kind
+):
+    selectors, _ = lounge
+    registry = er.async_get(hass)
+    target = {"area_id": selectors["area_id"]}
+    if kind == "offline":
+        hass.states.async_set("input_boolean.spare", "unavailable")
+    else:
+        registry.async_update_entity(
+            "input_boolean.spare", disabled_by=er.RegistryEntryDisabler.USER
+        )
+    if kind == "explicit":
+        target = {"entity_id": ["input_boolean.review", "input_boolean.spare"]}
+    if kind == "both":
+        target["entity_id"] = "input_boolean.spare"
+    if kind == "only":
+        registry.async_update_entity("input_boolean.review", area_id=None)
+        assert not panel_options(hass, target)
+        with pytest.raises(ServiceValidationError):
+            await service(
+                hass, "run_for", duration=60, target=target, start_action="input_boolean.turn_on"
+            )
+    failures = []
+
+    @callback
+    def failed(event):
+        failures.append(event.data["job_id"])
+
+    hass.bus.async_listen(f"{DOMAIN}_job_failed", failed)
+    job = await service(
+        hass,
+        "create",
+        name="Partial",
+        delay=60,
+        sequence={"action": "input_boolean.turn_on", "target": target},
+    )
+    result = await service(hass, "execute_now", job_id=job["id"])
+    await hass.async_block_till_done()
+    assert result["status"] == "failed" and failures == [job["id"]]
+    assert hass.states.is_state("input_boolean.review", "off" if kind == "only" else "on")
+    if kind != "only":
+        assert "input_boolean.spare" in result["last_error"]
+
+
+async def test_combined_area_omits_disabled_and_excluded_entities(hass, entry, lounge):
+    selectors, _ = lounge
+    registry = er.async_get(hass)
+    registry.async_update_entity("input_boolean.spare", disabled_by=er.RegistryEntryDisabler.USER)
+    for name in ("lamp", "excluded"):
+        entity = registry.async_get_or_create("switch", "probe", name, suggested_object_id=name)
+        registry.async_update_entity(entity.entity_id, area_id=selectors["area_id"])
+        hass.states.async_set(entity.entity_id, "off")
+
+    @callback
+    def switch(call):
+        assert call.data["entity_id"] == ["switch.lamp"]
+        hass.states.async_set("switch.lamp", call.service.removeprefix("turn_"))
+
+    for command in ("turn_on", "turn_off"):
+        hass.services.async_register("switch", command, switch)
+    target = {"area_id": selectors["area_id"], "exclude": {"entity_id": "switch.excluded"}}
+    option = next(pair for pair in panel_options(hass, target) if pair.get("combined"))
+    assert option["entities"] == ["input_boolean.review", "switch.lamp"]
+    job = await service(
+        hass,
+        "run_for",
+        duration=60,
+        target=target,
+        panel_entities=option["entities"],
+        start_action=option["start"],
+        end_action=option["end"],
+    )
+    assert hass.states.is_state("switch.lamp", "on")
+    assert hass.states.is_state("input_boolean.review", "on")
+    registry.async_update_entity("input_boolean.spare", disabled_by=None)
+    hass.states.async_set("input_boolean.spare", "on")
+    new = next(pair for pair in panel_options(hass, target) if pair.get("combined"))
+    assert "input_boolean.spare" in new["entities"]
+    result = await service(hass, "execute_now", job_id=job["id"])
+    assert result["status"] == "completed"
+    assert hass.states.is_state("input_boolean.spare", "on")
+    assert hass.states.is_state("input_boolean.review", "off")
+    assert hass.states.is_state("switch.lamp", "off")
+
+
+async def test_disabling_a_frozen_target_preserves_recovery_on_disk(hass, entry, lounge):
+    selectors, _ = lounge
+    registry = er.async_get(hass)
+    hass.states.async_set("input_boolean.spare", "off")
+    manager = entry.runtime_data.manager
+    target = {"area_id": selectors["area_id"]}
+    (pair,) = panel_options(hass, target)
+    assert pair["entities"] == ["input_boolean.review", "input_boolean.spare"]
+    end = [{"action": pair["end"], "target": {"entity_id": pair["entities"]}}]
+    prepared = await manager.async_prepare_create(
+        name="Interrupted", delay={"minutes": 5}, sequence=end, linkage={"operation": "run_for"}
+    )
+    await manager.async_record_start(prepared, end)
+    hass.states.async_remove("input_boolean.spare")
+    registry.async_update_entity("input_boolean.spare", disabled_by=er.RegistryEntryDisabler.USER)
+    saved, invalid = await DeferredActionsStorage(hass).async_load()
+    assert not invalid and saved[prepared.job.id].linkage["recovery"] == end
+    assert inspect_targets(hass, end).missing == {"input_boolean.spare"}
+    assert panel_options(hass, target)[0]["entities"] == ["input_boolean.review"]
+    finished = asyncio.Event()
+
+    @callback
+    def failed(event):
+        if event.data["job_id"] == prepared.job.id:
+            finished.set()
+
+    hass.bus.async_listen(f"{DOMAIN}_job_failed", failed)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    async with asyncio.timeout(5):
+        await finished.wait()
+    saved, invalid = await DeferredActionsStorage(hass).async_load()
+    assert not invalid
+    recovered = saved[prepared.job.id]
+    assert recovered.sequence == end and recovered.status == "failed"
+    assert "complete recovery" in recovered.last_error
 
 
 async def test_legacy_entity_data_still_pairs_on_a_helper(hass, helper):
