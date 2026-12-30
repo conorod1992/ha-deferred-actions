@@ -368,19 +368,29 @@ async def async_run_for(
         async def finish_failure() -> None:
             compensated = not started
             if recovery_runtime:
-                # Do not delay the turn-off behind an unrelated queue write
-                # unless an undispatched step changed the recovery plan or
-                # marked it incomplete.
-                if checkpoint != (recovery, incomplete):
-                    await manager.async_restrict_start_recovery(
+                flag_update = None
+                if checkpoint is not None and checkpoint != (recovery, incomplete):
+                    # Remove undispatched targets before compensation. When
+                    # only the warning flag changed, a busy queue can persist
+                    # that correction alongside the protective turn-off.
+                    defer_flag = checkpoint[0] == recovery and manager._lock.locked()
+                    correction = manager.async_restrict_start_recovery(
                         prepared, recovery, incomplete=incomplete
                     )
+                    if defer_flag:
+                        flag_update = manager.hass.async_create_task(
+                            correction, "Correct run_for recovery flag"
+                        )
+                    else:
+                        await correction
                 try:
                     async with asyncio.timeout(10):
                         await async_run_recovery(manager.hass, recovery_runtime, context)
                     compensated = not incomplete and confirmed_off(manager.hass, recovery)
                 except (Exception, asyncio.CancelledError):
                     _LOGGER.exception("Failed to compensate run-for operation")
+                if flag_update is not None:
+                    await flag_update
             await manager.async_fail_start(prepared, compensated=compensated)
 
         try:

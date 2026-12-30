@@ -614,6 +614,44 @@ def two_switches():
     return data
 
 
+async def test_flag_only_repair_does_not_block_turn_off_on_busy_queue(
+    hass, entry, switches, monkeypatch
+):
+    manager = entry.runtime_data.manager
+    hass.states.async_set("switch.pump", "on")
+    checking = asyncio.Event()
+    turned_off = asyncio.Event()
+    authorize = services.async_authorize
+
+    async def hold_second_check(*args, **kwargs):
+        if hass.states.is_state("switch.heater", "on"):
+            checking.set()
+            await asyncio.Event().wait()
+        return await authorize(*args, **kwargs)
+
+    async def turn_off(call):
+        assert call.data["entity_id"] == ["switch.heater"]
+        hass.states.async_set("switch.heater", "off")
+        turned_off.set()
+
+    monkeypatch.setattr(services, "async_authorize", hold_second_check)
+    hass.services.async_register("switch", "turn_off", turn_off)
+    pending = asyncio.create_task(run(hass, two_switches()))
+    try:
+        async with asyncio.timeout(5):
+            await checking.wait()
+            async with manager._lock:
+                pending.cancel()
+                await turned_off.wait()
+    finally:
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+    assert switches == ["turn_on"]
+    assert hass.states.is_state("switch.pump", "on")
+    assert await DeferredActionsStorage(hass).async_load() == ({}, [])
+
+
 @pytest.mark.parametrize("fail_at", [2, 3], ids=["second", "arm"])
 async def test_cancel_during_start_repair_settles_disk_before_return(
     hass, entry, switches, monkeypatch, fail_at
