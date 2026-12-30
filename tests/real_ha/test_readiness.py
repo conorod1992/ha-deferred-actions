@@ -145,6 +145,83 @@ async def test_nested_target_not_required_and_inline_condition_not_completed(has
     assert len(recorded) == 1
 
 
+@pytest.mark.parametrize("window", ["default", "skip", "short", "expiry", "startup"])
+async def test_scheduled_partial_targets_run_at_first_opportunity(hass, entry, recorded, window):
+    manager = entry.runtime_data.manager
+    hass.states.async_set("switch.second", "on")
+    hass.states.async_set("switch.away", "unavailable")
+    entities = ["switch.probe", "switch.second", "switch.away"]
+    result = await manager.async_create(
+        name="Partial",
+        delay={"minutes": 5},
+        sequence=[{"action": "probe.record", "target": {"entity_id": entities}}],
+        overdue_policy="skip" if window == "skip" else "execute_within_grace",
+        overdue_grace={"seconds": 5} if window == "short" else None,
+    )
+    job = manager.jobs[result["id"]]
+    job.execute_at = utc_now()
+    if window == "expiry":
+        job.valid_until = job.execute_at + timedelta(seconds=20)
+    if window == "startup":
+        manager._startup_pending[job.id] = job.revision
+    await manager._async_due_callback(utc_now())
+    assert job.status == "completed" and "switch.away" in job.terminal_reason
+    assert not manager._readiness
+    assert set(recorded[0].data["entity_id"]) == set(entities)
+    hass.states.async_set("switch.away", "on")
+    await manager._async_due_callback(utc_now() + timedelta(minutes=2))
+    assert len(recorded) == 1
+
+
+@pytest.mark.parametrize("blocked_first", [False, True])
+async def test_wait_only_for_leading_action(hass, entry, recorded, blocked_first):
+    manager = entry.runtime_data.manager
+    ids = ["switch.probe", "switch.late"]
+    if blocked_first:
+        ids.reverse()
+    result = await manager.async_create(
+        name="Ordered",
+        delay={"minutes": 5},
+        sequence=[{"action": "probe.record", "target": {"entity_id": key}} for key in ids],
+    )
+    job = manager.jobs[result["id"]]
+    job.execute_at = utc_now()
+    await manager._async_due_callback(utc_now())
+    if blocked_first:
+        assert not recorded and job.id in manager._readiness
+        done = asyncio.Event()
+        manager.async_subscribe(lambda ev: done.set() if ev["event"] == "job_completed" else None)
+        hass.states.async_set("switch.late", "on")
+        async with asyncio.timeout(3):
+            await done.wait()
+    assert job.status == "completed"
+    assert [call.data["entity_id"] for call in recorded] == [[key] for key in ids]
+
+
+async def test_partial_wakeup_requires_a_registered_service(hass, entry, recorded):
+    manager = entry.runtime_data.manager
+    target = {"entity_id": ["switch.one", "switch.two"]}
+    result = await manager.async_create(
+        name="Waking", delay={"minutes": 5}, sequence=[{"action": "late.run", "target": target}]
+    )
+    job = manager.jobs[result["id"]]
+    job.execute_at = utc_now()
+    hass.states.async_set("switch.one", "on")
+    await manager._async_due_callback(utc_now())
+    assert job.id in manager._readiness
+    done = asyncio.Event()
+    manager.async_subscribe(lambda ev: done.set() if ev["event"] == "job_completed" else None)
+
+    async def record(call):
+        recorded.append(call)
+
+    hass.services.async_register("late", "run", record)
+    async with asyncio.timeout(3):
+        await done.wait()
+    assert len(recorded) == 1 and not manager._readiness
+    assert "switch.two" in job.terminal_reason
+
+
 async def test_partially_available_targets_warn_without_blocking(hass, entry, recorded):
     manager = entry.runtime_data.manager
     job = await manager.async_create(
