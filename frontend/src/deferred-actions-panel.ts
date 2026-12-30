@@ -16,6 +16,7 @@ import { fallbackTarget, loadEditors, nativeEditor } from "./native-editors";
 import {
   compareJobs,
   buildJobPreview,
+  durationLabel,
   effectiveOverdueLabel,
   groupActiveJobs,
   historyOutcome,
@@ -726,7 +727,7 @@ export class DeferredActionsPanel extends LitElement {
           ? html`<p class="review">Review the actions and save to confirm who should run them.</p>`
           : nothing}
         ${job.waiting_for_targets ? html`<p>Waiting for targets to become available</p>` : nothing}
-        <p>${job.action_summary}</p>
+        <p>${this.jobActionLabel(job)}</p>
         ${isHistoryStatus(job.status) || job.status === "failed"
           ? html`<p class="compact outcome">${historyOutcome(job)}</p>`
           : job.terminal_reason
@@ -811,7 +812,7 @@ export class DeferredActionsPanel extends LitElement {
             ><strong
               >${isHistoryStatus(job.status) || job.status === "failed"
                 ? historyOutcome(job)
-                : job.action_summary}</strong
+                : this.jobActionLabel(job)}</strong
             >
           </div>
         </section>
@@ -935,8 +936,7 @@ export class DeferredActionsPanel extends LitElement {
 
   private editorScheduleStatus(): string {
     if (this.scheduleMode === "absolute") return "Date & time";
-    const unit = this.previewDelay === 1 ? this.previewUnit.replace(/s$/, "") : this.previewUnit;
-    return `In ${this.previewDelay} ${unit}`;
+    return `In ${durationLabel(this.previewDelay, this.previewUnit)}`;
   }
 
   private renderEditor() {
@@ -1302,7 +1302,7 @@ export class DeferredActionsPanel extends LitElement {
           <h3>Run for</h3>
           <small>Start something now, then automatically stop or reverse it later.</small>
         </div>
-        <span class="section-status">${this.previewDelay} ${this.previewUnit}</span>
+        <span class="section-status">${durationLabel(this.previewDelay, this.previewUnit)}</span>
       </div>
       <label>Description<textarea name="description" .value=${this.draftFields.description ?? ""}></textarea></label>
       <div class="run-target">
@@ -1374,7 +1374,7 @@ export class DeferredActionsPanel extends LitElement {
         <div><span>Now</span><strong>${this.actionLabel(this.runForStart, preview)}</strong></div>
         <ha-icon icon="mdi:arrow-right"></ha-icon>
         <div>
-          <span>After ${this.previewDelay} ${this.previewUnit}</span
+          <span>After ${durationLabel(this.previewDelay, this.previewUnit)}</span
           ><strong>${this.actionLabel(this.runForEnd, preview)}</strong>
         </div>
       </div>
@@ -1693,9 +1693,21 @@ export class DeferredActionsPanel extends LitElement {
     }
   }
 
+  private jobActionLabel(job: DeferredJob): string {
+    const step = job.sequence[0];
+    if (job.sequence.length !== 1 || !step) return job.action_summary;
+    const action = step.action ?? step.service;
+    const target = step.target as VisualTarget | undefined;
+    if (typeof action !== "string" || !/^(?:valve\.(?:open|close)_valve|cover\.(?:open|close)_cover|vacuum\.(?:start|stop)|(?:climate|water_heater|siren)\.turn_(?:on|off))$/.test(action)
+      || !target || Object.keys(target).length !== 1 || !target.entity_id) return job.action_summary;
+    const ids = Array.isArray(target.entity_id) ? target.entity_id : [target.entity_id];
+    if (ids.length !== 1 || !this.hass.states?.[ids[0]!]?.attributes.friendly_name) return job.action_summary;
+    return this.actionLabel(action, target);
+  }
+
   private actionLabel(action: string, target: VisualTarget): string {
     if (!action) return "Choose an action";
-    const verb = action.split(".").pop()?.replace(/^media_/, "").replaceAll("_", " ") ?? "Run action";
+    const verb = action.split(".").pop()?.replace(/^media_/, "").replace(/^(open|close)_(valve|cover)$/, "$1").replaceAll("_", " ") ?? "Run action";
     const label = verb.charAt(0).toUpperCase() + verb.slice(1);
     // Native pickers can leave empty lists in front of the active selection.
     const kinds = ["entity_id", "device_id", "area_id", "floor_id", "label_id"] as const;
@@ -1721,16 +1733,19 @@ export class DeferredActionsPanel extends LitElement {
       this.editor?.mode === "visual" ? this.visualActions : this.previewYamlList(this.actionYaml);
     if (this.creationKind === "run_for" && !job && (!this.runForStart || !this.runForEnd))
       return "Choose a target and two actions to preview the schedule.";
-    if (this.creationKind === "run_for" && !job)
+    if (this.creationKind === "run_for" && !job) {
+      const pair = this.runForPairs.find((p) => p.start === this.runForStart || p.end === this.runForStart);
+      const target = pair ? { entity_id: pair.entities } : this.runForTarget;
       return buildJobPreview({
         sequence: [],
         when: "Now",
         runFor: {
-          start: this.runForStart,
-          end: this.runForEnd,
-          duration: `${this.previewDelay} ${this.previewUnit}`,
+          startLabel: pair?.combined ? "Turn on the selected devices" : this.actionLabel(this.runForStart, target),
+          endLabel: pair?.combined ? "Turn them off" : this.actionLabel(this.runForEnd, target),
+          duration: durationLabel(this.previewDelay, this.previewUnit),
         },
       });
+    }
     if (!sequence) return "Preview unavailable until the action YAML is a valid list.";
     const conditions =
       this.conditionMode === "visual"
@@ -1742,7 +1757,7 @@ export class DeferredActionsPanel extends LitElement {
       when: job
         ? `Scheduled for ${this.editTime.replace("T", " ")} (${this.timeZone})`
         : this.scheduleMode === "delay"
-          ? `In ${this.previewDelay} ${this.previewUnit}`
+          ? `In ${durationLabel(this.previewDelay, this.previewUnit)}`
           : "At the selected date and time",
       hasConditions: conditions.length > 0,
       conditionFailure: this.conditionFailure,
@@ -1774,7 +1789,7 @@ export class DeferredActionsPanel extends LitElement {
     if (this.overduePolicy === "execute") return "Run when Home Assistant comes back";
     if (this.overduePolicy === "skip") return "Don’t run when Home Assistant comes back";
     return this.overdueGraceMinutes
-      ? `Run only if at most ${this.overdueGraceMinutes} minutes late`
+      ? `Run only if at most ${durationLabel(this.overdueGraceMinutes, "minutes")} late`
       : "Run only within the configured grace period";
   }
 

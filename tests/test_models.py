@@ -59,6 +59,13 @@ def test_naive_time_rejected() -> None:
             "Turn off Office Heater",
         ),
         ([{"action": "script.good_night"}], "Run script Good Night"),
+        (
+            [{"action": "valve.close_valve", "target": {"entity_id": ["valve.garden_tap"]}}],
+            "Close Garden Tap",
+        ),
+        ([{"action": "cover.open_cover", "target": {"entity_id": "cover.blind"}}], "Open Blind"),
+        ([{"action": "vacuum.stop", "target": {"entity_id": "vacuum.robot"}}], "Stop Robot"),
+        ([{"action": "script.stop"}], "Run script Stop"),
         ([{"delay": 1}, {"action": "light.turn_off"}], "Run 2 actions"),
     ],
 )

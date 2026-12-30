@@ -12,6 +12,35 @@ beforeAll(async () => {
 });
 
 describe("editor preview", () => {
+  it.each([
+    ["combined.turn_on", "combined.turn_off", 1, "minute", "Turn on the selected devices, then turn them off"],
+    ["valve.open_valve", "valve.close_valve", 2, "minutes", "Open Garden tap, then close Garden tap"],
+    ["climate.turn_on", "climate.turn_off", 1, "hour", "Turn on Office thermostat, then turn off Office thermostat"],
+    ["vacuum.start", "vacuum.stop", 3, "seconds", "Start Robot, then stop Robot"],
+  ] as const)("describes %s and its scheduled end", (start, end, value, unit, expected) => {
+    const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
+    const entity = start.split(".")[0] + ".device";
+    const name = start.startsWith("valve.") ? "Garden tap" : start.startsWith("vacuum.") ? "Robot" : "Office thermostat";
+    Object.assign(panel, {
+      hass: { states: { [entity]: { attributes: { friendly_name: name } } } },
+      creationKind: "run_for", runForStart: start, runForEnd: end,
+      runForPairs: [{ start, end, entities: [entity], combined: start.startsWith("combined.") }],
+      previewDelay: value, previewUnit: unit.endsWith("s") ? unit : unit + "s",
+      editor: { mode: "visual" },
+    });
+    expect((panel.editorPreview as () => string)()).toBe(`Now: ${expected} after ${value} ${unit}.`);
+  });
+
+  it("uses a friendly valve name only when available", () => {
+    const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
+    const job = { sequence: [{ action: "valve.close_valve", target: { entity_id: ["valve.tap"] } }], action_summary: "Close Tap" };
+    const label = panel.jobActionLabel as (job: unknown) => string;
+    panel.hass = { states: { "valve.tap": { attributes: { friendly_name: "Garden tap" } } } };
+    expect(label.call(panel, job)).toBe("Close Garden tap");
+    panel.hass = { states: {} };
+    expect(label.call(panel, job)).toBe("Close Tap");
+  });
+
   it("uses an existing job's current unsaved visual action and condition edits", () => {
     const job = {
       sequence: [{ action: "light.turn_on" }],

@@ -338,7 +338,11 @@ class DeferredJob:
             local_isoformat(self.valid_until, local_tz) if self.valid_until else None
         )
         data["seconds_remaining"] = max(0, int((self.execute_at - current).total_seconds()))
-        data["action_summary"] = summarize_sequence(self.sequence)
+        data["action_summary"] = (
+            "Turn off the selected devices"
+            if self.combined_end
+            else summarize_sequence(self.sequence)
+        )
         data["has_conditions"] = bool(self.conditions)
         return data
 
@@ -447,6 +451,16 @@ def summarize_sequence(sequence: list[dict[str, Any]]) -> str:
         entity = entity[0] if len(entity) == 1 else None
     label = _friendly(entity) if isinstance(entity, str) else "target"
     operation = service.rsplit(".", 1)[-1]
+    device_verbs = {
+        "valve.open_valve": "Open",
+        "valve.close_valve": "Close",
+        "cover.open_cover": "Open",
+        "cover.close_cover": "Close",
+        "vacuum.start": "Start",
+        "vacuum.stop": "Stop",
+    }
+    if service in device_verbs:
+        return f"{device_verbs[service]} {label}"
     verbs = {
         "turn_on": "Turn on",
         "turn_off": "Turn off",

@@ -127,6 +127,9 @@ export const sequenceSummary = (sequence: Record<string, unknown>[]): string => 
   return `Run ${sequence.length} steps (${kinds.slice(0, 3).join(", ")}${kinds.length > 3 ? ", …" : ""}) in order`;
 };
 
+export const durationLabel = (value: number | string, unit: string): string =>
+  `${value} ${Number(value) === 1 ? unit.replace(/s$/, "") : unit}`;
+
 export interface JobPreviewOptions {
   sequence: Record<string, unknown>[];
   when: string;
@@ -134,11 +137,11 @@ export interface JobPreviewOptions {
   conditionFailure?: "skip" | "cancel" | "fail";
   overdue?: string;
   validUntil?: string;
-  runFor?: { start: string; end: string; duration: string };
+  runFor?: { startLabel: string; endLabel: string; duration: string };
 }
 export const buildJobPreview = (options: JobPreviewOptions): string => {
   const action = options.runFor
-    ? `Run ${options.runFor.start}, then ${options.runFor.end} after ${options.runFor.duration}`
+    ? `${options.runFor.startLabel}, then ${options.runFor.endLabel.replace(/^./, (c) => c.toLowerCase())} after ${options.runFor.duration}`
     : sequenceSummary(options.sequence);
   const conditions = options.hasConditions
     ? ` Conditions are checked at run time; if unmet, ${options.conditionFailure === "fail" ? "the job fails" : options.conditionFailure === "cancel" ? "the job is cancelled" : "this run is skipped"}.`
@@ -157,7 +160,7 @@ export const isHistoryStatus = (status: JobStatus): boolean =>
 export const effectiveOverdueLabel = (job: DeferredJob): string => {
   const inherited = job.overdue_policy ? "job override" : "inherited";
   if (job.effective_overdue_policy === "execute_within_grace") {
-    return `Run only if at most ${job.effective_overdue_grace_minutes} minutes late (${inherited})`;
+    return `Run only if at most ${durationLabel(job.effective_overdue_grace_minutes, "minutes")} late (${inherited})`;
   }
   return `${job.effective_overdue_policy === "execute" ? "Run when Home Assistant comes back" : "Don’t run"} (${inherited})`;
 };

@@ -95,7 +95,7 @@ describe("whole-job preview", () => {
   });
 
   it("describes Run For as start then end", () => {
-    expect(buildJobPreview({ sequence: [], when: "Now", runFor: { start: "light.turn_on", end: "light.turn_off", duration: "15 minutes" } })).toBe("Now: Run light.turn_on, then light.turn_off after 15 minutes.");
+    expect(buildJobPreview({ sequence: [], when: "Now", runFor: { startLabel: "Turn on Lamp", endLabel: "Turn off Lamp", duration: "15 minutes" } })).toBe("Now: Turn on Lamp, then turn off Lamp after 15 minutes.");
   });
 });
 
