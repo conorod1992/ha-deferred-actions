@@ -26,7 +26,7 @@ from pathlib import Path
 from ha_harness import DOMAIN, ROOT, boot, prepare
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import RESTART_EXIT_CODE, __version__
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.signal import KEY_HA_STOP
@@ -410,6 +410,25 @@ async def request_restart(hass, profile):
         end_action="combined.turn_off",
     )
     assert all(hass.states.is_state(entity, "on") for entity in entities)
+    for name, sequence in (
+        (
+            "Staggered pair",
+            [
+                {
+                    "action": "switch.turn_off",
+                    "target": {"entity_id": ["switch.early", "switch.second"]},
+                }
+            ],
+        ),
+        (
+            "Notify then boiler",
+            [
+                {"action": "probe.record", "data": {"event": "notice"}},
+                {"action": "switch.turn_off", "target": {"entity_id": "switch.boiler"}},
+            ],
+        ),
+    ):
+        await call(hass, "create", name=name, sequence=sequence, delay=1800)
     await call(
         hass,
         "create",
@@ -505,6 +524,57 @@ async def check_late_relay(hass, manager):
     assert effects == ["switch.late"]
 
 
+async def check_staggered(hass, manager, profile, calls):
+    """Reconnect targets six seconds apart, with the original jobs on disk."""
+    devices = ["switch.early", "switch.second", "switch.boiler"]
+    names = ("Staggered pair", "Notify then boiler")
+    jobs = [manager.async_get(name=name)["id"] for name in names]
+    finished = asyncio.Event()
+
+    def observe(_update):
+        if all(manager.jobs[key].status in ("completed", "failed", "missed") for key in jobs):
+            finished.set()
+
+    release = manager.async_subscribe(observe)
+    sent = []
+    failures = []
+
+    @callback
+    def failed(event):
+        failures.append(event.data["job_id"])
+
+    @callback
+    def turn_off(call):
+        for entity in call.data["entity_id"]:
+            sent.append(entity)
+            if hass.states.is_state(entity, "on"):
+                hass.states.async_set(entity, "off")
+
+    hass.services.async_register("switch", "turn_off", turn_off)
+    unsubscribe = hass.bus.async_listen(f"{DOMAIN}_job_failed", failed)
+    try:
+        for entity in devices:
+            hass.states.async_set(entity, "on" if entity == devices[0] else "unavailable")
+        for job_id in jobs:
+            await manager.async_reschedule(job_id, delay={"seconds": 1})
+        await asyncio.sleep(6)
+        assert all(manager.async_get(job_id=key)["waiting_for_targets"] for key in jobs)
+        assert not calls and not sent
+        for entity in devices[1:]:
+            hass.states.async_set(entity, "on")
+        async with asyncio.timeout(10):
+            await finished.wait()
+        await hass.async_block_till_done()
+        assert all(statuses(profile)[name] == "completed" for name in names)
+        assert all(hass.states.is_state(entity, "off") for entity in devices)
+        assert sorted(sent) == sorted(devices)
+        assert not failures and calls == [{"event": "notice"}]
+        calls.clear()
+    finally:
+        release()
+        unsubscribe()
+
+
 async def run_stage(profile: Path, phase: str):
     hass, entry, calls = await boot(
         profile, prepare(profile), before_start=arm_before_start if phase == "restarted" else None
@@ -537,6 +607,7 @@ async def run_stage(profile: Path, phase: str):
             assert manager.async_get(name="Restart HA")["status"] == "completed"
             await check_combined_end(hass, manager)
             await check_late_relay(hass, manager)
+            await check_staggered(hass, manager, profile, calls)
         elif phase == "rollback":
             assert not manager.invalid_records
             assert {j.name: j.status.value for j in manager.jobs.values()} == LEGACY_JOBS

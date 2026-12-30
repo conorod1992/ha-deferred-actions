@@ -95,8 +95,18 @@ for (const combined of [false, true]) {
     await expect(panel.locator(".run-target")).toContainText(
       combined ? "already on" : "Automatic recovery is unavailable",
     );
+    await panel.getByLabel("Duration", { exact: true }).fill("1");
+    const summary = panel.locator(".editor-footer-preview");
+    await expect(summary).toContainText(combined
+      ? "Turn on the selected devices, then turn them off after 1 minute."
+      : "Open Garden valve, then close Garden valve after 1 minute.");
+    await expect(summary).not.toContainText("combined.");
+    await expect(panel.locator(".timeline")).toContainText("After 1 minute");
     await panel.locator(".editor-footer button.primary").click();
     await expect(panel.locator(".editor-dialog")).toHaveCount(0);
+    await expect(panel.locator("article.job").filter({ hasText: name })).toContainText(
+      combined ? "Turn off the selected devices" : "Close Garden valve",
+    );
     const states = () => panel.evaluate((element, ids) => ids.map((id) => element.hass.states[id].state), entities);
     await expect.poll(states).toEqual(combined ? ["on", "on"] : ["open"]);
     const job = (await command(page, "get", { name })).job;
