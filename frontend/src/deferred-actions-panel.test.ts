@@ -161,7 +161,8 @@ it.each(["reschedule", "duplicate", "snooze", "extend"])(
     const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;
     vi.stubGlobal("FormData", class {
       get(name: string) {
-        return ({ date: "2031-02-01", time: "12:00", minutes: "15" } as Record<string, string>)[name];
+        return ({ date: "2031-02-01", time: "12:00", minutes: "15",
+          delay_value: "2", delay_unit: "days" } as Record<string, string>)[name];
       }
     });
     try {

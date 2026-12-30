@@ -116,6 +116,11 @@ export class DeferredActionsPanel extends LitElement {
   private socketGeneration = 0;
   private refreshing = false;
   private bufferedPush: PushEvent[] = [];
+  private readonly dismissOutsideMenu = (event: Event) => {
+    if (!this.menuJobId) return;
+    const menu = this.shadowRoot?.querySelector(".menu")?.parentElement;
+    if (!menu || !event.composedPath().includes(menu)) this.menuJobId = undefined;
+  };
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -130,11 +135,16 @@ export class DeferredActionsPanel extends LitElement {
       );
     });
     this.panelSize.observe(this);
+    document.addEventListener("click", this.dismissOutsideMenu, true);
+    document.addEventListener("focusin", this.dismissOutsideMenu, true);
     this.clock = window.setInterval(() => this.requestUpdate(), 1000);
     if (this.hasUpdated) this.bindConnection();
   }
 
   disconnectedCallback(): void {
+    document.removeEventListener("click", this.dismissOutsideMenu, true);
+    document.removeEventListener("focusin", this.dismissOutsideMenu, true);
+    this.menuJobId = undefined;
     this.detachConnection();
     this.panelSize?.disconnect();
     if (this.clock) window.clearInterval(this.clock);
@@ -1027,6 +1037,17 @@ export class DeferredActionsPanel extends LitElement {
     </div>`;
   }
 
+  private readSchedule(form: FormData): Record<string, unknown> {
+    if (this.scheduleMode === "absolute") {
+      const local = `${String(form.get("date"))}T${String(form.get("time"))}`;
+      return { execute_at: this.localWallTimeToIso(local) };
+    }
+    const value = Number(form.get("delay_value"));
+    if (!Number.isFinite(value) || value <= 0)
+      throw new UserFacingError("Delay must be greater than zero");
+    return { delay: { [String(form.get("delay_unit"))]: value } };
+  }
+
   private renderScheduleFields() {
     if (this.editor?.job)
       return html`<section class="editor-section schedule-editor">
@@ -1503,21 +1524,9 @@ export class DeferredActionsPanel extends LitElement {
           await updateJob(this.hass, { job_id: job.id, expected_revision: job.revision, ...changes });
         }
       } else {
-        let schedule: Record<string, unknown>;
-        if (this.scheduleMode === "absolute") {
-          const date = String(form.get("date"));
-          const time = String(form.get("time"));
-          schedule = { execute_at: this.localWallTimeToIso(`${date}T${time}`) };
-        } else {
-          const value = Number(form.get("delay_value"));
-          const unit = String(form.get("delay_unit"));
-          if (!Number.isFinite(value) || value <= 0)
-            throw new UserFacingError("Delay must be greater than zero");
-          schedule = { delay: { [unit]: value } };
-        }
         await createJob(this.hass, {
           ...common,
-          ...schedule,
+          ...this.readSchedule(form),
           ...conflict,
         });
       }
@@ -1668,6 +1677,11 @@ export class DeferredActionsPanel extends LitElement {
   }
 
   private showQuickDialog(job: DeferredJob, kind: QuickDialog["kind"]): void {
+    if (kind === "duplicate") {
+      this.scheduleMode = "delay";
+      this.previewDelay = 20;
+      this.previewUnit = "minutes";
+    }
     this.menuJobId = undefined;
     this.error = undefined;
     this.errorDetails = undefined;
@@ -1710,7 +1724,9 @@ export class DeferredActionsPanel extends LitElement {
           </button>
         </header>
         ${this.renderError()}
-        ${dialog.kind === "reschedule"
+        ${dialog.kind === "duplicate"
+          ? html`<div ?inert=${pending}>${this.renderScheduleFields()}</div>`
+          : dialog.kind === "reschedule"
           ? html`<small>${this.timeZone}</small>
               <div class="two">
                 <label>Date<input name="date" type="date" ?disabled=${pending} .value=${date} required /></label
@@ -1719,9 +1735,7 @@ export class DeferredActionsPanel extends LitElement {
           : html`<label
               >${dialog.kind === "extend"
                 ? "Minutes to add (negative reduces time)"
-                : dialog.kind === "snooze"
-                  ? "Minutes to snooze"
-                  : "Run the copy in how many minutes?"}<input
+                : "Minutes to snooze"}<input
                 name="minutes"
                 ?disabled=${pending}
                 type="number"
@@ -1758,7 +1772,14 @@ export class DeferredActionsPanel extends LitElement {
     this.error = undefined;
     this.errorDetails = undefined;
     const form = new FormData(event.currentTarget as HTMLFormElement);
-    if (dialog.kind === "reschedule") {
+    if (dialog.kind === "duplicate") {
+      try {
+        await this.operate("duplicate", dialog.job, this.readSchedule(form));
+      } catch (error) {
+        this.setError(error);
+        return;
+      }
+    } else if (dialog.kind === "reschedule") {
       try {
         const wallTime = `${String(form.get("date"))}T${String(form.get("time"))}`;
         // The minute picker loses seconds and the original offset of a repeated hour.
@@ -1773,16 +1794,12 @@ export class DeferredActionsPanel extends LitElement {
       const minutes = Number(form.get("minutes"));
       if (
         !Number.isFinite(minutes) ||
-        (["duplicate", "snooze"].includes(dialog.kind) ? minutes <= 0 : minutes === 0)
+        (dialog.kind === "snooze" ? minutes <= 0 : minutes === 0)
       ) {
         this.error = "Enter a valid number of minutes";
         return;
       }
-      await this.operate(
-        dialog.kind,
-        dialog.job,
-        ["extend", "snooze"].includes(dialog.kind) ? { duration: { minutes } } : { delay: { minutes } },
-      );
+      await this.operate(dialog.kind, dialog.job, { duration: { minutes } });
     }
     if (!this.error && this.quickDialog === dialog) this.quickDialog = undefined;
   }

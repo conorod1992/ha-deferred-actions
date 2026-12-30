@@ -1,5 +1,34 @@
 import { test, expect, command } from "./fixtures.mjs";
 
+test("row menus close outside or on Escape and a completed job can run again in two hours", async ({ panel, page }) => {
+  const name = "Another cycle";
+  const { job } = await command(page, "create", {
+    name, delay: "00:20:00", sequence: { action: "probe.record" },
+  });
+  const row = panel.locator("article.job").filter({ hasText: name });
+  const toggle = row.getByTitle("More actions");
+  await toggle.click();
+  await expect(row.locator(".menu")).toBeVisible();
+  await panel.locator('input[type="search"]').click();
+  await expect(row.locator(".menu")).toHaveCount(0);
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await command(page, "execute_now", { job_id: job.id });
+  await panel.locator("nav").getByRole("button", { name: /History/ }).click();
+  await row.getByRole("button", { name: "Schedule again", exact: true }).click();
+  const dialog = panel.locator("form.dialog.small");
+  await dialog.locator("[name=delay_unit]").selectOption("hours");
+  await dialog.locator("[name=delay_value]").fill("2");
+  await dialog.locator("button.primary").click();
+  await expect(dialog).toHaveCount(0);
+  const copy = (await command(page, "get", { name: name + " (copy)" })).job;
+  expect(copy.seconds_remaining).toBeGreaterThan(7100);
+  expect(copy.seconds_remaining).toBeLessThanOrEqual(7200);
+});
+
 test("Run now leaves Create available and Stop ends the remaining steps", async ({ panel, page }) => {
   const name = "Long running script";
   const { job } = await command(page, "create", {

@@ -16,6 +16,24 @@ async function open(panel, page, name, operation = "Edit", overrides = {}) {
   return job;
 }
 
+test("duplicate uses the HA clock, checks DST and keeps the validity window", async ({ panel, page }) => {
+  const job = await open(panel, page, "Copy absolute", "Duplicate");
+  const dialog = panel.locator("form.dialog.small");
+  await dialog.getByRole("button", { name: "At a date and time" }).click();
+  await dialog.locator("[name=date]").fill("2032-10-31");
+  await dialog.locator("[name=time]").fill("01:30");
+  await dialog.locator("button.primary").click();
+  await expect(dialog.getByRole("alert")).toContainText("occurs twice");
+  await dialog.locator("[name=date]").fill("2032-07-08");
+  await dialog.locator("[name=time]").fill("11:30");
+  await dialog.locator("button.primary").click();
+  await expect(dialog).toHaveCount(0);
+  const copy = (await command(page, "get", { name: job.name + " (copy)" })).job;
+  expect(copy.execute_at).toBe("2032-07-08T10:30:00Z");
+  expect(Date.parse(copy.valid_until) - Date.parse(copy.execute_at))
+    .toBe(Date.parse(job.valid_until) - Date.parse(job.execute_at));
+});
+
 test("change HA-local schedule and expiry and clear metadata in a single save", async ({ panel, page }) => {
   const job = await open(panel, page, "Atomic schedule");
   const editor = panel.locator(".editor-dialog");

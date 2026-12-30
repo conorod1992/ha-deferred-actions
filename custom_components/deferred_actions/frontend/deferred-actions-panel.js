@@ -79,7 +79,7 @@ const xn = (t) => new Gi(typeof t == "string" ? t : t + "", void 0, Wt), wn = (t
   for (const r of i.cssRules) n += r.cssText;
   return xn(n);
 })(t) : t;
-const { is: _n, defineProperty: An, getOwnPropertyDescriptor: kn, getOwnPropertyNames: Sn, getOwnPropertySymbols: Cn, getPrototypeOf: En } = Object, st = globalThis, oi = st.trustedTypes, Tn = oi ? oi.emptyScript : "", Rn = st.reactiveElementPolyfillSupport, Me = (t, i) => t, rt = { toAttribute(t, i) {
+const { is: _n, defineProperty: An, getOwnPropertyDescriptor: kn, getOwnPropertyNames: Sn, getOwnPropertySymbols: Cn, getPrototypeOf: En } = Object, st = globalThis, oi = st.trustedTypes, Tn = oi ? oi.emptyScript : "", Mn = st.reactiveElementPolyfillSupport, Re = (t, i) => t, rt = { toAttribute(t, i) {
   switch (i) {
     case Boolean:
       t = t ? Tn : null;
@@ -137,13 +137,13 @@ let xe = class extends HTMLElement {
     return this.elementProperties.get(i) ?? si;
   }
   static _$Ei() {
-    if (this.hasOwnProperty(Me("elementProperties"))) return;
+    if (this.hasOwnProperty(Re("elementProperties"))) return;
     const i = En(this);
     i.finalize(), i.l !== void 0 && (this.l = [...i.l]), this.elementProperties = new Map(i.elementProperties);
   }
   static finalize() {
-    if (this.hasOwnProperty(Me("finalized"))) return;
-    if (this.finalized = !0, this._$Ei(), this.hasOwnProperty(Me("properties"))) {
+    if (this.hasOwnProperty(Re("finalized"))) return;
+    if (this.finalized = !0, this._$Ei(), this.hasOwnProperty(Re("properties"))) {
       const n = this.properties, r = [...Sn(n), ...Cn(n)];
       for (const s of r) this.createProperty(s, n[s]);
     }
@@ -290,8 +290,8 @@ let xe = class extends HTMLElement {
   firstUpdated(i) {
   }
 };
-xe.elementStyles = [], xe.shadowRootOptions = { mode: "open" }, xe[Me("elementProperties")] = /* @__PURE__ */ new Map(), xe[Me("finalized")] = /* @__PURE__ */ new Map(), Rn?.({ ReactiveElement: xe }), (st.reactiveElementVersions ??= []).push("2.1.2");
-const Qt = globalThis, ai = (t) => t, ot = Qt.trustedTypes, li = ot ? ot.createPolicy("lit-html", { createHTML: (t) => t }) : void 0, Ji = "$lit$", le = `lit$${Math.random().toFixed(9).slice(2)}$`, Wi = "?" + le, On = `<${Wi}>`, pe = document, Fe = () => pe.createComment(""), Ie = (t) => t === null || typeof t != "object" && typeof t != "function", Vt = Array.isArray, Mn = (t) => Vt(t) || typeof t?.[Symbol.iterator] == "function", vt = `[ \t
+xe.elementStyles = [], xe.shadowRootOptions = { mode: "open" }, xe[Re("elementProperties")] = /* @__PURE__ */ new Map(), xe[Re("finalized")] = /* @__PURE__ */ new Map(), Mn?.({ ReactiveElement: xe }), (st.reactiveElementVersions ??= []).push("2.1.2");
+const Qt = globalThis, ai = (t) => t, ot = Qt.trustedTypes, li = ot ? ot.createPolicy("lit-html", { createHTML: (t) => t }) : void 0, Ji = "$lit$", le = `lit$${Math.random().toFixed(9).slice(2)}$`, Wi = "?" + le, On = `<${Wi}>`, pe = document, Fe = () => pe.createComment(""), Ie = (t) => t === null || typeof t != "object" && typeof t != "function", Vt = Array.isArray, Rn = (t) => Vt(t) || typeof t?.[Symbol.iterator] == "function", vt = `[ \t
 \f\r]`, Oe = /<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g, ci = /-->/g, ui = />/g, ue = RegExp(`>|${vt}(?:([^\\s"'>=/]+)(${vt}*=${vt}*(?:[^ \t
 \f\r"'\`<>=]|("|')|))|$)`, "g"), di = /'/g, hi = /"/g, Zi = /^(?:script|style|textarea|title)$/i, Dn = (t) => (i, ...n) => ({ _$litType$: t, strings: i, values: n }), k = Dn(1), we = /* @__PURE__ */ Symbol.for("lit-noChange"), T = /* @__PURE__ */ Symbol.for("lit-nothing"), pi = /* @__PURE__ */ new WeakMap(), he = pe.createTreeWalker(pe, 129);
 function Qi(t, i) {
@@ -323,8 +323,8 @@ class Le {
     for (; (s = he.nextNode()) !== null && m.length < d; ) {
       if (s.nodeType === 1) {
         if (s.hasAttributes()) for (const y of s.getAttributeNames()) if (y.endsWith(Ji)) {
-          const S = p[l++], I = s.getAttribute(y).split(le), U = /([.?@])?(.*)/.exec(S);
-          m.push({ type: 1, index: a, name: U[2], strings: I, ctor: U[1] === "." ? Ln : U[1] === "?" ? Pn : U[1] === "@" ? Nn : at }), s.removeAttribute(y);
+          const S = p[l++], I = s.getAttribute(y).split(le), q = /([.?@])?(.*)/.exec(S);
+          m.push({ type: 1, index: a, name: q[2], strings: I, ctor: q[1] === "." ? Ln : q[1] === "?" ? Pn : q[1] === "@" ? Nn : at }), s.removeAttribute(y);
         } else y.startsWith(le) && (m.push({ type: 6, index: a }), s.removeAttribute(y));
         if (Zi.test(s.tagName)) {
           const y = s.textContent.split(le), S = y.length - 1;
@@ -400,7 +400,7 @@ class Pe {
     return this._$AB;
   }
   _$AI(i, n = this) {
-    i = $e(this, i, n), Ie(i) ? i === T || i == null || i === "" ? (this._$AH !== T && this._$AR(), this._$AH = T) : i !== this._$AH && i !== we && this._(i) : i._$litType$ !== void 0 ? this.$(i) : i.nodeType !== void 0 ? this.T(i) : Mn(i) ? this.k(i) : this._(i);
+    i = $e(this, i, n), Ie(i) ? i === T || i == null || i === "" ? (this._$AH !== T && this._$AR(), this._$AH = T) : i !== this._$AH && i !== we && this._(i) : i._$litType$ !== void 0 ? this.$(i) : i.nodeType !== void 0 ? this.T(i) : Rn(i) ? this.k(i) : this._(i);
   }
   O(i) {
     return this._$AA.parentNode.insertBefore(i, this._$AB);
@@ -543,12 +543,12 @@ De._$litElement$ = !0, De.finalized = !0, Xt.litElementHydrateSupport?.({ LitEle
 const Yn = Xt.litElementPolyfillSupport;
 Yn?.({ LitElement: De });
 (Xt.litElementVersions ??= []).push("4.2.2");
-const zn = (t) => (i, n) => {
+const Bn = (t) => (i, n) => {
   n !== void 0 ? n.addInitializer(() => {
     customElements.define(t, i);
   }) : customElements.define(t, i);
 };
-const Bn = { attribute: !0, type: String, converter: rt, reflect: !1, hasChanged: Zt }, Kn = (t = Bn, i, n) => {
+const zn = { attribute: !0, type: String, converter: rt, reflect: !1, hasChanged: Zt }, Kn = (t = zn, i, n) => {
   const { kind: r, metadata: s } = n;
   let a = globalThis.litPropertyMetadata.get(s);
   if (a === void 0 && globalThis.litPropertyMetadata.set(s, a = /* @__PURE__ */ new Map()), r === "setter" && ((t = Object.create(t)).wrapped = !0), a.set(n.name, t), r === "accessor") {
@@ -660,30 +660,30 @@ function Gn() {
     p < 0 && (p = d.length - 1);
     let y = "";
     const S = Math.min(s.line + a.linesAfter, m.length).toString().length, I = a.maxLength - (a.indent + S + 3);
-    for (let P = 1; P <= a.linesBefore && !(p - P < 0); P++) {
-      const q = i(
+    for (let N = 1; N <= a.linesBefore && !(p - N < 0); N++) {
+      const H = i(
         s.buffer,
-        d[p - P],
-        m[p - P],
-        s.position - (d[p] - d[p - P]),
+        d[p - N],
+        m[p - N],
+        s.position - (d[p] - d[p - N]),
         I
       );
-      y = t.repeat(" ", a.indent) + n((s.line - P + 1).toString(), S) + " | " + q.str + `
+      y = t.repeat(" ", a.indent) + n((s.line - N + 1).toString(), S) + " | " + H.str + `
 ` + y;
     }
-    const U = i(s.buffer, d[p], m[p], s.position, I);
-    y += t.repeat(" ", a.indent) + n((s.line + 1).toString(), S) + " | " + U.str + `
-`, y += t.repeat("-", a.indent + S + 3 + U.pos) + `^
+    const q = i(s.buffer, d[p], m[p], s.position, I);
+    y += t.repeat(" ", a.indent) + n((s.line + 1).toString(), S) + " | " + q.str + `
+`, y += t.repeat("-", a.indent + S + 3 + q.pos) + `^
 `;
-    for (let P = 1; P <= a.linesAfter && !(p + P >= m.length); P++) {
-      const q = i(
+    for (let N = 1; N <= a.linesAfter && !(p + N >= m.length); N++) {
+      const H = i(
         s.buffer,
-        d[p + P],
-        m[p + P],
-        s.position - (d[p] - d[p + P]),
+        d[p + N],
+        m[p + N],
+        s.position - (d[p] - d[p + N]),
         I
       );
-      y += t.repeat(" ", a.indent) + n((s.line + P + 1).toString(), S) + " | " + q.str + `
+      y += t.repeat(" ", a.indent) + n((s.line + N + 1).toString(), S) + " | " + H.str + `
 `;
     }
     return y.replace(/\n$/, "");
@@ -691,7 +691,7 @@ function Gn() {
   return xt = r, xt;
 }
 var wt, yi;
-function J() {
+function G() {
   if (yi) return wt;
   yi = 1;
   const t = qe(), i = [
@@ -735,7 +735,7 @@ var $t, vi;
 function Vi() {
   if (vi) return $t;
   vi = 1;
-  const t = qe(), i = J();
+  const t = qe(), i = G();
   function n(a, l) {
     const d = [];
     return a[l].forEach(function(m) {
@@ -797,7 +797,7 @@ var _t, bi;
 function Xi() {
   if (bi) return _t;
   bi = 1;
-  const t = J();
+  const t = G();
   return _t = new t("tag:yaml.org,2002:str", {
     kind: "scalar",
     construct: function(i) {
@@ -809,7 +809,7 @@ var At, xi;
 function en() {
   if (xi) return At;
   xi = 1;
-  const t = J();
+  const t = G();
   return At = new t("tag:yaml.org,2002:seq", {
     kind: "sequence",
     construct: function(i) {
@@ -821,7 +821,7 @@ var kt, wi;
 function tn() {
   if (wi) return kt;
   wi = 1;
-  const t = J();
+  const t = G();
   return kt = new t("tag:yaml.org,2002:map", {
     kind: "mapping",
     construct: function(i) {
@@ -846,7 +846,7 @@ var Ct, _i;
 function rn() {
   if (_i) return Ct;
   _i = 1;
-  const t = J();
+  const t = G();
   function i(s) {
     if (s === null) return !0;
     const a = s.length;
@@ -887,7 +887,7 @@ var Et, Ai;
 function on() {
   if (Ai) return Et;
   Ai = 1;
-  const t = J();
+  const t = G();
   function i(s) {
     if (s === null) return !1;
     const a = s.length;
@@ -922,7 +922,7 @@ var Tt, ki;
 function sn() {
   if (ki) return Tt;
   ki = 1;
-  const t = Ne(), i = J();
+  const t = Ne(), i = G();
   function n(c) {
     return c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102;
   }
@@ -1013,11 +1013,11 @@ function sn() {
     }
   }), Tt;
 }
-var Rt, Si;
+var Mt, Si;
 function an() {
-  if (Si) return Rt;
+  if (Si) return Mt;
   Si = 1;
-  const t = Ne(), i = J(), n = new RegExp(
+  const t = Ne(), i = G(), n = new RegExp(
     // 2.5e4, 2.5 and integers
     "^(?:[-+]?(?:[0-9]+)(?:\\.[0-9]*)?(?:[eE][-+]?[0-9]+)?|\\.[0-9]+(?:[eE][-+]?[0-9]+)?|[-+]?\\.(?:inf|Inf|INF)|\\.(?:nan|NaN|NAN))$"
   ), r = new RegExp(
@@ -1068,14 +1068,14 @@ function an() {
   function m(c) {
     return Object.prototype.toString.call(c) === "[object Number]" && (c % 1 !== 0 || t.isNegativeZero(c));
   }
-  return Rt = new i("tag:yaml.org,2002:float", {
+  return Mt = new i("tag:yaml.org,2002:float", {
     kind: "scalar",
     resolve: s,
     construct: a,
     predicate: m,
     represent: d,
     defaultStyle: "lowercase"
-  }), Rt;
+  }), Mt;
 }
 var Ot, Ci;
 function ln() {
@@ -1088,15 +1088,15 @@ function ln() {
     ]
   })), Ot;
 }
-var Mt, Ei;
+var Rt, Ei;
 function cn() {
-  return Ei || (Ei = 1, Mt = ln()), Mt;
+  return Ei || (Ei = 1, Rt = ln()), Rt;
 }
 var Dt, Ti;
 function un() {
   if (Ti) return Dt;
   Ti = 1;
-  const t = J(), i = new RegExp(
+  const t = G(), i = new RegExp(
     "^([0-9][0-9][0-9][0-9])-([0-9][0-9])-([0-9][0-9])$"
   ), n = new RegExp(
     "^([0-9][0-9][0-9][0-9])-([0-9][0-9]?)-([0-9][0-9]?)(?:[Tt]|[ \\t]+)([0-9][0-9]?):([0-9][0-9]):([0-9][0-9])(?:\\.([0-9]*))?(?:[ \\t]*(Z|([-+])([0-9][0-9]?)(?::([0-9][0-9]))?))?$"
@@ -1110,18 +1110,18 @@ function un() {
     const p = +c[1], y = +c[2] - 1, S = +c[3];
     if (!c[4])
       return new Date(Date.UTC(p, y, S));
-    const I = +c[4], U = +c[5], P = +c[6];
+    const I = +c[4], q = +c[5], N = +c[6];
     if (c[7]) {
       for (d = c[7].slice(0, 3); d.length < 3; )
         d += "0";
       d = +d;
     }
     if (c[9]) {
-      const G = +c[10], B = +(c[11] || 0);
-      m = (G * 60 + B) * 6e4, c[9] === "-" && (m = -m);
+      const Q = +c[10], z = +(c[11] || 0);
+      m = (Q * 60 + z) * 6e4, c[9] === "-" && (m = -m);
     }
-    const q = new Date(Date.UTC(p, y, S, I, U, P, d));
-    return m && q.setTime(q.getTime() - m), q;
+    const H = new Date(Date.UTC(p, y, S, I, q, N, d));
+    return m && H.setTime(H.getTime() - m), H;
   }
   function a(l) {
     return l.toISOString();
@@ -1134,11 +1134,11 @@ function un() {
     represent: a
   }), Dt;
 }
-var Ft, Ri;
+var Ft, Mi;
 function dn() {
-  if (Ri) return Ft;
-  Ri = 1;
-  const t = J();
+  if (Mi) return Ft;
+  Mi = 1;
+  const t = G();
   function i(n) {
     return n === "<<" || n === null;
   }
@@ -1151,7 +1151,7 @@ var It, Oi;
 function hn() {
   if (Oi) return It;
   Oi = 1;
-  const t = J(), i = `ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=
+  const t = G(), i = `ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=
 \r`;
   function n(l) {
     if (l === null) return !1;
@@ -1194,11 +1194,11 @@ function hn() {
     represent: s
   }), It;
 }
-var Lt, Mi;
+var Lt, Ri;
 function pn() {
-  if (Mi) return Lt;
-  Mi = 1;
-  const t = J(), i = Object.prototype.hasOwnProperty, n = Object.prototype.toString;
+  if (Ri) return Lt;
+  Ri = 1;
+  const t = G(), i = Object.prototype.hasOwnProperty, n = Object.prototype.toString;
   function r(a) {
     if (a === null) return !0;
     const l = {}, d = a;
@@ -1229,7 +1229,7 @@ var Pt, Di;
 function fn() {
   if (Di) return Pt;
   Di = 1;
-  const t = J(), i = Object.prototype.toString;
+  const t = G(), i = Object.prototype.toString;
   function n(s) {
     if (s === null) return !0;
     const a = s, l = new Array(a.length);
@@ -1261,7 +1261,7 @@ var Nt, Fi;
 function mn() {
   if (Fi) return Nt;
   Fi = 1;
-  const t = J(), i = Object.prototype.hasOwnProperty;
+  const t = G(), i = Object.prototype.hasOwnProperty;
   function n(s) {
     if (s === null) return !0;
     const a = s;
@@ -1298,14 +1298,14 @@ var Li;
 function Jn() {
   if (Li) return Xe;
   Li = 1;
-  const t = Ne(), i = qe(), n = Gn(), r = ti(), s = Object.prototype.hasOwnProperty, a = 1, l = 2, d = 3, m = 4, c = 1, p = 2, y = 3, S = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x84\x86-\x9F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/, I = /[\x85\u2028\u2029]/, U = /[,\[\]{}]/, P = /^(?:!|!!|![0-9A-Za-z-]+!)$/, q = /^(?:!|[^,\[\]{}])(?:%[0-9a-f]{2}|[0-9a-z\-#;/?:@&=+$,_.!~*'()\[\]])*$/i;
-  function G(e) {
+  const t = Ne(), i = qe(), n = Gn(), r = ti(), s = Object.prototype.hasOwnProperty, a = 1, l = 2, d = 3, m = 4, c = 1, p = 2, y = 3, S = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x84\x86-\x9F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/, I = /[\x85\u2028\u2029]/, q = /[,\[\]{}]/, N = /^(?:!|!!|![0-9A-Za-z-]+!)$/, H = /^(?:!|[^,\[\]{}])(?:%[0-9a-f]{2}|[0-9a-z\-#;/?:@&=+$,_.!~*'()\[\]])*$/i;
+  function Q(e) {
     return Object.prototype.toString.call(e);
   }
-  function B(e) {
+  function z(e) {
     return e === 10 || e === 13;
   }
-  function W(e) {
+  function J(e) {
     return e === 9 || e === 32;
   }
   function K(e) {
@@ -1386,7 +1386,7 @@ function Jn() {
   const He = new Array(256), Se = new Array(256);
   for (let e = 0; e < 256; e++)
     He[e] = Ae(e) ? 1 : 0, Se[e] = Ae(e);
-  function z(e, u) {
+  function B(e, u) {
     this.input = e, this.filename = u.filename || null, this.schema = u.schema || r, this.onWarning = u.onWarning || null, this.legacy = u.legacy || !1, this.json = u.json || !1, this.listener = u.listener || null, this.maxDepth = typeof u.maxDepth == "number" ? u.maxDepth : 100, this.maxTotalMergeKeys = typeof u.maxTotalMergeKeys == "number" ? u.maxTotalMergeKeys : 1e4, this.implicitTypes = this.schema.compiledImplicit, this.typeMap = this.schema.compiledTypeMap, this.length = e.length, this.position = 0, this.line = 0, this.lineStart = 0, this.lineIndent = 0, this.depth = 0, this.totalMergeKeys = 0, this.firstTabInLine = -1, this.documents = [], this.anchorMapTransactions = [];
   }
   function Ye(e, u) {
@@ -1400,7 +1400,7 @@ function Jn() {
     };
     return g.snippet = n(g), new i(u, g);
   }
-  function R(e, u) {
+  function M(e, u) {
     throw Ye(e, u);
   }
   function fe(e, u) {
@@ -1452,77 +1452,77 @@ function Jn() {
   function me(e, u) {
     e.position = u.position, e.line = u.line, e.lineStart = u.lineStart, e.lineIndent = u.lineIndent, e.firstTabInLine = u.firstTabInLine, e.tag = u.tag, e.anchor = u.anchor, e.kind = u.kind, e.result = u.result;
   }
-  const ze = {
+  const Be = {
     YAML: function(u, g, x) {
-      u.version !== null && R(u, "duplication of %YAML directive"), x.length !== 1 && R(u, "YAML directive accepts exactly one argument");
+      u.version !== null && M(u, "duplication of %YAML directive"), x.length !== 1 && M(u, "YAML directive accepts exactly one argument");
       const f = /^([0-9]+)\.([0-9]+)$/.exec(x[0]);
-      f === null && R(u, "ill-formed argument of the YAML directive");
+      f === null && M(u, "ill-formed argument of the YAML directive");
       const A = parseInt(f[1], 10), o = parseInt(f[2], 10);
-      A !== 1 && R(u, "unacceptable YAML version of the document"), u.version = x[0], u.checkLineBreaks = o < 2, o !== 1 && o !== 2 && fe(u, "unsupported YAML version of the document");
+      A !== 1 && M(u, "unacceptable YAML version of the document"), u.version = x[0], u.checkLineBreaks = o < 2, o !== 1 && o !== 2 && fe(u, "unsupported YAML version of the document");
     },
     TAG: function(u, g, x) {
       let f;
-      x.length !== 2 && R(u, "TAG directive accepts exactly two arguments");
+      x.length !== 2 && M(u, "TAG directive accepts exactly two arguments");
       const A = x[0];
-      f = x[1], P.test(A) || R(u, "ill-formed tag handle (first argument) of the TAG directive"), s.call(u.tagMap, A) && R(u, 'there is a previously declared suffix for "' + A + '" tag handle'), q.test(f) || R(u, "ill-formed tag prefix (second argument) of the TAG directive");
+      f = x[1], N.test(A) || M(u, "ill-formed tag handle (first argument) of the TAG directive"), s.call(u.tagMap, A) && M(u, 'there is a previously declared suffix for "' + A + '" tag handle'), H.test(f) || M(u, "ill-formed tag prefix (second argument) of the TAG directive");
       try {
         f = decodeURIComponent(f);
       } catch {
-        R(u, "tag prefix is malformed: " + f);
+        M(u, "tag prefix is malformed: " + f);
       }
       u.tagMap[A] = f;
     }
   };
-  function Z(e, u, g, x) {
+  function W(e, u, g, x) {
     if (u < g) {
       const f = e.input.slice(u, g);
       if (x)
         for (let A = 0, o = f.length; A < o; A += 1) {
           const h = f.charCodeAt(A);
-          h === 9 || h >= 32 && h <= 1114111 || R(e, "expected valid JSON character");
+          h === 9 || h >= 32 && h <= 1114111 || M(e, "expected valid JSON character");
         }
-      else S.test(f) && R(e, "the stream contains non-printable characters");
+      else S.test(f) && M(e, "the stream contains non-printable characters");
       e.result += f;
     }
   }
   function se(e, u, g, x) {
-    t.isObject(g) || R(e, "cannot merge mappings; the provided source object is unacceptable");
+    t.isObject(g) || M(e, "cannot merge mappings; the provided source object is unacceptable");
     const f = Object.keys(g);
     for (let A = 0, o = f.length; A < o; A += 1) {
       const h = f[A];
-      e.maxTotalMergeKeys !== -1 && ++e.totalMergeKeys > e.maxTotalMergeKeys && R(e, "merge keys exceeded maxTotalMergeKeys (" + e.maxTotalMergeKeys + ")"), s.call(u, h) || (ke(u, h, g[h]), x[h] = !0);
+      e.maxTotalMergeKeys !== -1 && ++e.totalMergeKeys > e.maxTotalMergeKeys && M(e, "merge keys exceeded maxTotalMergeKeys (" + e.maxTotalMergeKeys + ")"), s.call(u, h) || (ke(u, h, g[h]), x[h] = !0);
     }
   }
   function ee(e, u, g, x, f, A, o, h, $) {
     if (Array.isArray(f)) {
       f = Array.prototype.slice.call(f);
       for (let v = 0, b = f.length; v < b; v += 1)
-        Array.isArray(f[v]) && R(e, "nested arrays are not supported inside keys"), typeof f == "object" && G(f[v]) === "[object Object]" && (f[v] = "[object Object]");
+        Array.isArray(f[v]) && M(e, "nested arrays are not supported inside keys"), typeof f == "object" && Q(f[v]) === "[object Object]" && (f[v] = "[object Object]");
     }
-    if (typeof f == "object" && G(f) === "[object Object]" && (f = "[object Object]"), f = String(f), u === null && (u = {}), x === "tag:yaml.org,2002:merge")
+    if (typeof f == "object" && Q(f) === "[object Object]" && (f = "[object Object]"), f = String(f), u === null && (u = {}), x === "tag:yaml.org,2002:merge")
       if (Array.isArray(A))
         for (let v = 0, b = A.length; v < b; v += 1)
           se(e, u, A[v], g);
       else
         se(e, u, A, g);
     else
-      !e.json && !s.call(g, f) && s.call(u, f) && (e.line = o || e.line, e.lineStart = h || e.lineStart, e.position = $ || e.position, R(e, "duplicated mapping key")), ke(u, f, A), delete g[f];
+      !e.json && !s.call(g, f) && s.call(u, f) && (e.line = o || e.line, e.lineStart = h || e.lineStart, e.position = $ || e.position, M(e, "duplicated mapping key")), ke(u, f, A), delete g[f];
     return u;
   }
   function ge(e) {
     const u = e.input.charCodeAt(e.position);
-    u === 10 ? e.position++ : u === 13 ? (e.position++, e.input.charCodeAt(e.position) === 10 && e.position++) : R(e, "a line break is expected"), e.line += 1, e.lineStart = e.position, e.firstTabInLine = -1;
+    u === 10 ? e.position++ : u === 13 ? (e.position++, e.input.charCodeAt(e.position) === 10 && e.position++) : M(e, "a line break is expected"), e.line += 1, e.lineStart = e.position, e.firstTabInLine = -1;
   }
   function Y(e, u, g) {
     let x = 0, f = e.input.charCodeAt(e.position);
     for (; f !== 0; ) {
-      for (; W(f); )
+      for (; J(f); )
         f === 9 && e.firstTabInLine === -1 && (e.firstTabInLine = e.position), f = e.input.charCodeAt(++e.position);
       if (u && f === 35)
         do
           f = e.input.charCodeAt(++e.position);
         while (f !== 10 && f !== 13 && f !== 0);
-      if (B(f))
+      if (z(f))
         for (ge(e), f = e.input.charCodeAt(e.position), x++, e.lineIndent = 0; f === 32; )
           e.lineIndent++, f = e.input.charCodeAt(++e.position);
       else
@@ -1538,7 +1538,7 @@ function Jn() {
     u === 1 ? e.result += " " : u > 1 && (e.result += t.repeat(`
 `, u - 1));
   }
-  function Be(e, u, g) {
+  function ze(e, u, g) {
     let x, f, A, o, h, $;
     const v = e.kind, b = e.result;
     let _ = e.input.charCodeAt(e.position);
@@ -1561,7 +1561,7 @@ function Jn() {
       } else {
         if (e.position === e.lineStart && ye(e) || g && oe(_))
           break;
-        if (B(_))
+        if (z(_))
           if (o = e.line, h = e.lineStart, $ = e.lineIndent, Y(e, !1, -1), e.lineIndent >= u) {
             A = !0, _ = e.input.charCodeAt(e.position);
             continue;
@@ -1570,9 +1570,9 @@ function Jn() {
             break;
           }
       }
-      A && (Z(e, x, f, !1), te(e, e.line - o), x = f = e.position, A = !1), W(_) || (f = e.position + 1), _ = e.input.charCodeAt(++e.position);
+      A && (W(e, x, f, !1), te(e, e.line - o), x = f = e.position, A = !1), J(_) || (f = e.position + 1), _ = e.input.charCodeAt(++e.position);
     }
-    return Z(e, x, f, !1), e.result ? !0 : (e.kind = v, e.result = b, !1);
+    return W(e, x, f, !1), e.result ? !0 : (e.kind = v, e.result = b, !1);
   }
   function Ke(e, u) {
     let g, x, f = e.input.charCodeAt(e.position);
@@ -1580,12 +1580,12 @@ function Jn() {
       return !1;
     for (e.kind = "scalar", e.result = "", e.position++, g = x = e.position; (f = e.input.charCodeAt(e.position)) !== 0; )
       if (f === 39)
-        if (Z(e, g, e.position, !0), f = e.input.charCodeAt(++e.position), f === 39)
+        if (W(e, g, e.position, !0), f = e.input.charCodeAt(++e.position), f === 39)
           g = e.position, e.position++, x = e.position;
         else
           return !0;
-      else B(f) ? (Z(e, g, x, !0), te(e, Y(e, !1, u)), g = x = e.position) : e.position === e.lineStart && ye(e) ? R(e, "unexpected end of the document within a single quoted scalar") : (e.position++, W(f) || (x = e.position));
-    R(e, "unexpected end of the stream within a single quoted scalar");
+      else z(f) ? (W(e, g, x, !0), te(e, Y(e, !1, u)), g = x = e.position) : e.position === e.lineStart && ye(e) ? M(e, "unexpected end of the document within a single quoted scalar") : (e.position++, J(f) || (x = e.position));
+    M(e, "unexpected end of the stream within a single quoted scalar");
   }
   function Ee(e, u) {
     let g, x, f, A = e.input.charCodeAt(e.position);
@@ -1593,23 +1593,23 @@ function Jn() {
       return !1;
     for (e.kind = "scalar", e.result = "", e.position++, g = x = e.position; (A = e.input.charCodeAt(e.position)) !== 0; ) {
       if (A === 34)
-        return Z(e, g, e.position, !0), e.position++, !0;
+        return W(e, g, e.position, !0), e.position++, !0;
       if (A === 92) {
-        if (Z(e, g, e.position, !0), A = e.input.charCodeAt(++e.position), B(A))
+        if (W(e, g, e.position, !0), A = e.input.charCodeAt(++e.position), z(A))
           Y(e, !1, u);
         else if (A < 256 && He[A])
           e.result += Se[A], e.position++;
         else if ((f = ut(A)) > 0) {
           let o = f, h = 0;
           for (; o > 0; o--)
-            A = e.input.charCodeAt(++e.position), (f = ct(A)) >= 0 ? h = (h << 4) + f : R(e, "expected hexadecimal character");
+            A = e.input.charCodeAt(++e.position), (f = ct(A)) >= 0 ? h = (h << 4) + f : M(e, "expected hexadecimal character");
           e.result += dt(h), e.position++;
         } else
-          R(e, "unknown escape sequence");
+          M(e, "unknown escape sequence");
         g = x = e.position;
-      } else B(A) ? (Z(e, g, x, !0), te(e, Y(e, !1, u)), g = x = e.position) : e.position === e.lineStart && ye(e) ? R(e, "unexpected end of the document within a double quoted scalar") : (e.position++, W(A) || (x = e.position));
+      } else z(A) ? (W(e, g, x, !0), te(e, Y(e, !1, u)), g = x = e.position) : e.position === e.lineStart && ye(e) ? M(e, "unexpected end of the document within a double quoted scalar") : (e.position++, J(A) || (x = e.position));
     }
-    R(e, "unexpected end of the stream within a double quoted scalar");
+    M(e, "unexpected end of the stream within a double quoted scalar");
   }
   function je(e, u) {
     let g = !0, x, f, A;
@@ -1618,23 +1618,23 @@ function Jn() {
     const $ = e.anchor;
     let v, b, _, w;
     const E = /* @__PURE__ */ Object.create(null);
-    let C, O, M, N = e.input.charCodeAt(e.position);
-    if (N === 91)
+    let C, O, R, P = e.input.charCodeAt(e.position);
+    if (P === 91)
       v = 93, w = !1, h = [];
-    else if (N === 123)
+    else if (P === 123)
       v = 125, w = !0, h = {};
     else
       return !1;
-    for (e.anchor !== null && X(e, e.anchor, h), N = e.input.charCodeAt(++e.position); N !== 0; ) {
-      if (Y(e, !0, u), N = e.input.charCodeAt(e.position), N === v)
+    for (e.anchor !== null && X(e, e.anchor, h), P = e.input.charCodeAt(++e.position); P !== 0; ) {
+      if (Y(e, !0, u), P = e.input.charCodeAt(e.position), P === v)
         return e.position++, e.tag = o, e.anchor = $, e.kind = w ? "mapping" : "sequence", e.result = h, !0;
-      if (g ? N === 44 && R(e, "expected the node content, but found ','") : R(e, "missed comma between flow collection entries"), O = C = M = null, b = _ = !1, N === 63) {
-        const H = e.input.charCodeAt(e.position + 1);
-        K(H) && (b = _ = !0, e.position++, Y(e, !0, u));
+      if (g ? P === 44 && M(e, "expected the node content, but found ','") : M(e, "missed comma between flow collection entries"), O = C = R = null, b = _ = !1, P === 63) {
+        const U = e.input.charCodeAt(e.position + 1);
+        K(U) && (b = _ = !0, e.position++, Y(e, !0, u));
       }
-      x = e.line, f = e.lineStart, A = e.position, ne(e, u, a, !1, !0), O = e.tag, C = e.result, Y(e, !0, u), N = e.input.charCodeAt(e.position), (_ || e.line === x) && N === 58 && (b = !0, N = e.input.charCodeAt(++e.position), Y(e, !0, u), ne(e, u, a, !1, !0), M = e.result), w ? ee(e, h, E, O, C, M, x, f, A) : b ? h.push(ee(e, null, E, O, C, M, x, f, A)) : h.push(C), Y(e, !0, u), N = e.input.charCodeAt(e.position), N === 44 ? (g = !0, N = e.input.charCodeAt(++e.position)) : g = !1;
+      x = e.line, f = e.lineStart, A = e.position, ne(e, u, a, !1, !0), O = e.tag, C = e.result, Y(e, !0, u), P = e.input.charCodeAt(e.position), (_ || e.line === x) && P === 58 && (b = !0, P = e.input.charCodeAt(++e.position), Y(e, !0, u), ne(e, u, a, !1, !0), R = e.result), w ? ee(e, h, E, O, C, R, x, f, A) : b ? h.push(ee(e, null, E, O, C, R, x, f, A)) : h.push(C), Y(e, !0, u), P = e.input.charCodeAt(e.position), P === 44 ? (g = !0, P = e.input.charCodeAt(++e.position)) : g = !1;
     }
-    R(e, "unexpected end of the stream within a flow collection");
+    M(e, "unexpected end of the stream within a flow collection");
   }
   function Ge(e, u) {
     let g, x = c, f = !1, A = !1, o = u, h = 0, $ = !1, v, b = e.input.charCodeAt(e.position);
@@ -1646,42 +1646,42 @@ function Jn() {
       return !1;
     for (e.kind = "scalar", e.result = ""; b !== 0; )
       if (b = e.input.charCodeAt(++e.position), b === 43 || b === 45)
-        c === x ? x = b === 43 ? y : p : R(e, "repeat of a chomping mode identifier");
+        c === x ? x = b === 43 ? y : p : M(e, "repeat of a chomping mode identifier");
       else if ((v = Ue(b)) >= 0)
-        v === 0 ? R(e, "bad explicit indentation width of a block scalar; it cannot be less than one") : A ? R(e, "repeat of an indentation width identifier") : (o = u + v - 1, A = !0);
+        v === 0 ? M(e, "bad explicit indentation width of a block scalar; it cannot be less than one") : A ? M(e, "repeat of an indentation width identifier") : (o = u + v - 1, A = !0);
       else
         break;
-    if (W(b)) {
+    if (J(b)) {
       do
         b = e.input.charCodeAt(++e.position);
-      while (W(b));
+      while (J(b));
       if (b === 35)
         do
           b = e.input.charCodeAt(++e.position);
-        while (!B(b) && b !== 0);
+        while (!z(b) && b !== 0);
     }
     for (; b !== 0; ) {
       for (ge(e), e.lineIndent = 0, b = e.input.charCodeAt(e.position); (!A || e.lineIndent < o) && b === 32; )
         e.lineIndent++, b = e.input.charCodeAt(++e.position);
-      if (!A && e.lineIndent > o && (o = e.lineIndent), B(b)) {
+      if (!A && e.lineIndent > o && (o = e.lineIndent), z(b)) {
         h++;
         continue;
       }
-      if (!A && o === 0 && R(e, "missing indentation for block scalar"), e.lineIndent < o) {
+      if (!A && o === 0 && M(e, "missing indentation for block scalar"), e.lineIndent < o) {
         x === y ? e.result += t.repeat(`
 `, f ? 1 + h : h) : x === c && f && (e.result += `
 `);
         break;
       }
-      g ? W(b) ? ($ = !0, e.result += t.repeat(`
+      g ? J(b) ? ($ = !0, e.result += t.repeat(`
 `, f ? 1 + h : h)) : $ ? ($ = !1, e.result += t.repeat(`
 `, h + 1)) : h === 0 ? f && (e.result += " ") : e.result += t.repeat(`
 `, h) : e.result += t.repeat(`
 `, f ? 1 + h : h), f = !0, A = !0, h = 0;
       const _ = e.position;
-      for (; !B(b) && b !== 0; )
+      for (; !z(b) && b !== 0; )
         b = e.input.charCodeAt(++e.position);
-      Z(e, _, e.position, !1);
+      W(e, _, e.position, !1);
     }
     return !0;
   }
@@ -1691,7 +1691,7 @@ function Jn() {
     if (e.firstTabInLine !== -1) return !1;
     e.anchor !== null && X(e, e.anchor, f);
     let o = e.input.charCodeAt(e.position);
-    for (; o !== 0 && (e.firstTabInLine !== -1 && (e.position = e.firstTabInLine, R(e, "tab characters must not be used in indentation")), o === 45); ) {
+    for (; o !== 0 && (e.firstTabInLine !== -1 && (e.position = e.firstTabInLine, M(e, "tab characters must not be used in indentation")), o === 45); ) {
       const h = e.input.charCodeAt(e.position + 1);
       if (!K(h))
         break;
@@ -1701,7 +1701,7 @@ function Jn() {
       }
       const $ = e.line;
       if (ne(e, u, d, !1, !0), f.push(e.result), Y(e, !0, -1), o = e.input.charCodeAt(e.position), (e.line === $ || e.lineIndent > u) && o !== 0)
-        R(e, "bad indentation of a sequence entry");
+        M(e, "bad indentation of a sequence entry");
       else if (e.lineIndent < u)
         break;
     }
@@ -1713,31 +1713,31 @@ function Jn() {
     let _ = null, w = null, E = null, C = !1, O = !1;
     if (e.firstTabInLine !== -1) return !1;
     e.anchor !== null && X(e, e.anchor, v);
-    let M = e.input.charCodeAt(e.position);
-    for (; M !== 0; ) {
-      !C && e.firstTabInLine !== -1 && (e.position = e.firstTabInLine, R(e, "tab characters must not be used in indentation"));
-      const N = e.input.charCodeAt(e.position + 1), H = e.line;
-      if ((M === 63 || M === 58) && K(N))
-        M === 63 ? (C && (ee(e, v, b, _, w, null, f, A, o), _ = w = E = null), O = !0, C = !0, x = !0) : C ? (C = !1, x = !0) : R(e, "incomplete explicit mapping pair; a key node is missed; or followed by a non-tabulated empty line"), e.position += 1, M = N;
+    let R = e.input.charCodeAt(e.position);
+    for (; R !== 0; ) {
+      !C && e.firstTabInLine !== -1 && (e.position = e.firstTabInLine, M(e, "tab characters must not be used in indentation"));
+      const P = e.input.charCodeAt(e.position + 1), U = e.line;
+      if ((R === 63 || R === 58) && K(P))
+        R === 63 ? (C && (ee(e, v, b, _, w, null, f, A, o), _ = w = E = null), O = !0, C = !0, x = !0) : C ? (C = !1, x = !0) : M(e, "incomplete explicit mapping pair; a key node is missed; or followed by a non-tabulated empty line"), e.position += 1, R = P;
       else {
         if (f = e.line, A = e.lineStart, o = e.position, !ne(e, g, l, !1, !0))
           break;
-        if (e.line === H) {
-          for (M = e.input.charCodeAt(e.position); W(M); )
-            M = e.input.charCodeAt(++e.position);
-          if (M === 58)
-            M = e.input.charCodeAt(++e.position), K(M) || R(e, "a whitespace character is expected after the key-value separator within a block mapping"), C && (ee(e, v, b, _, w, null, f, A, o), _ = w = E = null), O = !0, C = !1, x = !1, _ = e.tag, w = e.result;
+        if (e.line === U) {
+          for (R = e.input.charCodeAt(e.position); J(R); )
+            R = e.input.charCodeAt(++e.position);
+          if (R === 58)
+            R = e.input.charCodeAt(++e.position), K(R) || M(e, "a whitespace character is expected after the key-value separator within a block mapping"), C && (ee(e, v, b, _, w, null, f, A, o), _ = w = E = null), O = !0, C = !1, x = !1, _ = e.tag, w = e.result;
           else if (O)
-            R(e, "can not read an implicit mapping pair; a colon is missed");
+            M(e, "can not read an implicit mapping pair; a colon is missed");
           else
             return e.tag = h, e.anchor = $, !0;
         } else if (O)
-          R(e, "can not read a block mapping entry; a multiline key may not be an implicit key");
+          M(e, "can not read a block mapping entry; a multiline key may not be an implicit key");
         else
           return e.tag = h, e.anchor = $, !0;
       }
-      if ((e.line === H || e.lineIndent > u) && (C && (f = e.line, A = e.lineStart, o = e.position), ne(e, u, m, !0, x) && (C ? w = e.result : E = e.result), C || (ee(e, v, b, _, w, E, f, A, o), _ = w = E = null), Y(e, !0, -1), M = e.input.charCodeAt(e.position)), (e.line === H || e.lineIndent > u) && M !== 0)
-        R(e, "bad indentation of a mapping entry");
+      if ((e.line === U || e.lineIndent > u) && (C && (f = e.line, A = e.lineStart, o = e.position), ne(e, u, m, !0, x) && (C ? w = e.result : E = e.result), C || (ee(e, v, b, _, w, E, f, A, o), _ = w = E = null), Y(e, !0, -1), R = e.input.charCodeAt(e.position)), (e.line === U || e.lineIndent > u) && R !== 0)
+        M(e, "bad indentation of a mapping entry");
       else if (e.lineIndent < u)
         break;
     }
@@ -1746,34 +1746,34 @@ function Jn() {
   function ft(e) {
     let u = !1, g = !1, x, f, A = e.input.charCodeAt(e.position);
     if (A !== 33) return !1;
-    e.tag !== null && R(e, "duplication of a tag property"), A = e.input.charCodeAt(++e.position), A === 60 ? (u = !0, A = e.input.charCodeAt(++e.position)) : A === 33 ? (g = !0, x = "!!", A = e.input.charCodeAt(++e.position)) : x = "!";
+    e.tag !== null && M(e, "duplication of a tag property"), A = e.input.charCodeAt(++e.position), A === 60 ? (u = !0, A = e.input.charCodeAt(++e.position)) : A === 33 ? (g = !0, x = "!!", A = e.input.charCodeAt(++e.position)) : x = "!";
     let o = e.position;
     if (u) {
       do
         A = e.input.charCodeAt(++e.position);
       while (A !== 0 && A !== 62);
-      e.position < e.length ? (f = e.input.slice(o, e.position), A = e.input.charCodeAt(++e.position)) : R(e, "unexpected end of the stream within a verbatim tag");
+      e.position < e.length ? (f = e.input.slice(o, e.position), A = e.input.charCodeAt(++e.position)) : M(e, "unexpected end of the stream within a verbatim tag");
     } else {
       for (; A !== 0 && !K(A); )
-        A === 33 && (g ? R(e, "tag suffix cannot contain exclamation marks") : (x = e.input.slice(o - 1, e.position + 1), P.test(x) || R(e, "named tag handle cannot contain such characters"), g = !0, o = e.position + 1)), A = e.input.charCodeAt(++e.position);
-      f = e.input.slice(o, e.position), U.test(f) && R(e, "tag suffix cannot contain flow indicator characters");
+        A === 33 && (g ? M(e, "tag suffix cannot contain exclamation marks") : (x = e.input.slice(o - 1, e.position + 1), N.test(x) || M(e, "named tag handle cannot contain such characters"), g = !0, o = e.position + 1)), A = e.input.charCodeAt(++e.position);
+      f = e.input.slice(o, e.position), q.test(f) && M(e, "tag suffix cannot contain flow indicator characters");
     }
-    f && !q.test(f) && R(e, "tag name cannot contain such characters: " + f);
+    f && !H.test(f) && M(e, "tag name cannot contain such characters: " + f);
     try {
       f = decodeURIComponent(f);
     } catch {
-      R(e, "tag name is malformed: " + f);
+      M(e, "tag name is malformed: " + f);
     }
-    return u ? e.tag = f : s.call(e.tagMap, x) ? e.tag = e.tagMap[x] + f : x === "!" ? e.tag = "!" + f : x === "!!" ? e.tag = "tag:yaml.org,2002:" + f : R(e, 'undeclared tag handle "' + x + '"'), !0;
+    return u ? e.tag = f : s.call(e.tagMap, x) ? e.tag = e.tagMap[x] + f : x === "!" ? e.tag = "!" + f : x === "!!" ? e.tag = "tag:yaml.org,2002:" + f : M(e, 'undeclared tag handle "' + x + '"'), !0;
   }
   function We(e) {
     let u = e.input.charCodeAt(e.position);
     if (u !== 38) return !1;
-    e.anchor !== null && R(e, "duplication of an anchor property"), u = e.input.charCodeAt(++e.position);
+    e.anchor !== null && M(e, "duplication of an anchor property"), u = e.input.charCodeAt(++e.position);
     const g = e.position;
     for (; u !== 0 && !K(u) && !oe(u); )
       u = e.input.charCodeAt(++e.position);
-    return e.position === g && R(e, "name of an anchor node must contain at least one character"), e.anchor = e.input.slice(g, e.position), !0;
+    return e.position === g && M(e, "name of an anchor node must contain at least one character"), e.anchor = e.input.slice(g, e.position), !0;
   }
   function Ze(e) {
     let u = e.input.charCodeAt(e.position);
@@ -1782,9 +1782,9 @@ function Jn() {
     const g = e.position;
     for (; u !== 0 && !K(u) && !oe(u); )
       u = e.input.charCodeAt(++e.position);
-    e.position === g && R(e, "name of an alias node must contain at least one character");
+    e.position === g && M(e, "name of an alias node must contain at least one character");
     const x = e.input.slice(g, e.position);
-    return s.call(e.anchorMap, x) || R(e, 'unidentified alias "' + x + '"'), e.result = e.anchorMap[x], Y(e, !0, -1), !0;
+    return s.call(e.anchorMap, x) || M(e, 'unidentified alias "' + x + '"'), e.result = e.anchorMap[x], Y(e, !0, -1), !0;
   }
   function mt(e, u, g, x) {
     const f = Ce(e);
@@ -1792,14 +1792,14 @@ function Jn() {
   }
   function ne(e, u, g, x, f) {
     let A, o, h = 1, $ = !1, v = !1, b = null, _, w, E;
-    e.depth >= e.maxDepth && R(e, "nesting exceeded maxDepth (" + e.maxDepth + ")"), e.depth += 1, e.listener !== null && e.listener("open", e), e.tag = null, e.anchor = null, e.kind = null, e.result = null;
+    e.depth >= e.maxDepth && M(e, "nesting exceeded maxDepth (" + e.maxDepth + ")"), e.depth += 1, e.listener !== null && e.listener("open", e), e.tag = null, e.anchor = null, e.kind = null, e.result = null;
     const C = A = o = m === g || d === g;
     if (x && Y(e, !0, -1) && ($ = !0, e.lineIndent > u ? h = 1 : e.lineIndent === u ? h = 0 : e.lineIndent < u && (h = -1)), h === 1)
       for (; ; ) {
-        const O = e.input.charCodeAt(e.position), M = Ce(e);
+        const O = e.input.charCodeAt(e.position), R = Ce(e);
         if ($ && (O === 33 && e.tag !== null || O === 38 && e.anchor !== null) || !ft(e) && !We(e))
           break;
-        b === null && (b = M), Y(e, !0, -1) ? ($ = !0, o = C, e.lineIndent > u ? h = 1 : e.lineIndent === u ? h = 0 : e.lineIndent < u && (h = -1)) : o = !1;
+        b === null && (b = R), Y(e, !0, -1) ? ($ = !0, o = C, e.lineIndent > u ? h = 1 : e.lineIndent === u ? h = 0 : e.lineIndent < u && (h = -1)) : o = !1;
       }
     if (o && (o = $ || f), h === 1 || m === g)
       if (a === g || l === g ? w = u : w = u + 1, E = e.position - e.lineStart, h === 1)
@@ -1812,14 +1812,14 @@ function Jn() {
             b,
             b.position - b.lineStart,
             w
-          ) || A && Ge(e, w) || Ke(e, w) || Ee(e, w) ? v = !0 : Ze(e) ? (v = !0, (e.tag !== null || e.anchor !== null) && R(e, "alias node should not have any properties")) : Be(e, w, a === g) && (v = !0, e.tag === null && (e.tag = "?")), e.anchor !== null && X(e, e.anchor, e.result);
+          ) || A && Ge(e, w) || Ke(e, w) || Ee(e, w) ? v = !0 : Ze(e) ? (v = !0, (e.tag !== null || e.anchor !== null) && M(e, "alias node should not have any properties")) : ze(e, w, a === g) && (v = !0, e.tag === null && (e.tag = "?")), e.anchor !== null && X(e, e.anchor, e.result);
         }
       else h === 0 && (v = o && ie(e, E));
     if (e.tag === null)
       e.anchor !== null && X(e, e.anchor, e.result);
     else if (e.tag === "?") {
-      e.result !== null && e.kind !== "scalar" && R(e, 'unacceptable node kind for !<?> tag; it should be "scalar", not "' + e.kind + '"');
-      for (let O = 0, M = e.implicitTypes.length; O < M; O += 1)
+      e.result !== null && e.kind !== "scalar" && M(e, 'unacceptable node kind for !<?> tag; it should be "scalar", not "' + e.kind + '"');
+      for (let O = 0, R = e.implicitTypes.length; O < R; O += 1)
         if (_ = e.implicitTypes[O], _.resolve(e.result)) {
           e.result = _.construct(e.result), e.tag = _.tag, e.anchor !== null && X(e, e.anchor, e.result);
           break;
@@ -1830,13 +1830,13 @@ function Jn() {
       else {
         _ = null;
         const O = e.typeMap.multi[e.kind || "fallback"];
-        for (let M = 0, N = O.length; M < N; M += 1)
-          if (e.tag.slice(0, O[M].tag.length) === O[M].tag) {
-            _ = O[M];
+        for (let R = 0, P = O.length; R < P; R += 1)
+          if (e.tag.slice(0, O[R].tag.length) === O[R].tag) {
+            _ = O[R];
             break;
           }
       }
-      _ || R(e, "unknown tag !<" + e.tag + ">"), e.result !== null && _.kind !== e.kind && R(e, "unacceptable node kind for !<" + e.tag + '> tag; it should be "' + _.kind + '", not "' + e.kind + '"'), _.resolve(e.result, e.tag) ? (e.result = _.construct(e.result, e.tag), e.anchor !== null && X(e, e.anchor, e.result)) : R(e, "cannot resolve a node with !<" + e.tag + "> explicit tag");
+      _ || M(e, "unknown tag !<" + e.tag + ">"), e.result !== null && _.kind !== e.kind && M(e, "unacceptable node kind for !<" + e.tag + '> tag; it should be "' + _.kind + '", not "' + e.kind + '"'), _.resolve(e.result, e.tag) ? (e.result = _.construct(e.result, e.tag), e.anchor !== null && X(e, e.anchor, e.result)) : M(e, "cannot resolve a node with !<" + e.tag + "> explicit tag");
     }
     return e.listener !== null && e.listener("close", e), e.depth -= 1, e.tag !== null || e.anchor !== null || v;
   }
@@ -1849,33 +1849,33 @@ function Jn() {
       for (; x !== 0 && !K(x); )
         x = e.input.charCodeAt(++e.position);
       const A = e.input.slice(f, e.position), o = [];
-      for (A.length < 1 && R(e, "directive name must not be less than one character in length"); x !== 0; ) {
-        for (; W(x); )
+      for (A.length < 1 && M(e, "directive name must not be less than one character in length"); x !== 0; ) {
+        for (; J(x); )
           x = e.input.charCodeAt(++e.position);
         if (x === 35) {
           do
             x = e.input.charCodeAt(++e.position);
-          while (x !== 0 && !B(x));
+          while (x !== 0 && !z(x));
           break;
         }
-        if (B(x)) break;
+        if (z(x)) break;
         for (f = e.position; x !== 0 && !K(x); )
           x = e.input.charCodeAt(++e.position);
         o.push(e.input.slice(f, e.position));
       }
-      x !== 0 && ge(e), s.call(ze, A) ? ze[A](e, A, o) : fe(e, 'unknown document directive "' + A + '"');
+      x !== 0 && ge(e), s.call(Be, A) ? Be[A](e, A, o) : fe(e, 'unknown document directive "' + A + '"');
     }
-    if (Y(e, !0, -1), e.lineIndent === 0 && e.input.charCodeAt(e.position) === 45 && e.input.charCodeAt(e.position + 1) === 45 && e.input.charCodeAt(e.position + 2) === 45 ? (e.position += 3, Y(e, !0, -1)) : g && R(e, "directives end mark is expected"), ne(e, e.lineIndent - 1, m, !1, !0), Y(e, !0, -1), e.checkLineBreaks && I.test(e.input.slice(u, e.position)) && fe(e, "non-ASCII line breaks are interpreted as content"), e.documents.push(e.result), e.position === e.lineStart && ye(e)) {
+    if (Y(e, !0, -1), e.lineIndent === 0 && e.input.charCodeAt(e.position) === 45 && e.input.charCodeAt(e.position + 1) === 45 && e.input.charCodeAt(e.position + 2) === 45 ? (e.position += 3, Y(e, !0, -1)) : g && M(e, "directives end mark is expected"), ne(e, e.lineIndent - 1, m, !1, !0), Y(e, !0, -1), e.checkLineBreaks && I.test(e.input.slice(u, e.position)) && fe(e, "non-ASCII line breaks are interpreted as content"), e.documents.push(e.result), e.position === e.lineStart && ye(e)) {
       e.input.charCodeAt(e.position) === 46 && (e.position += 3, Y(e, !0, -1));
       return;
     }
-    e.position < e.length - 1 && R(e, "end of the stream or a document separator is expected");
+    e.position < e.length - 1 && M(e, "end of the stream or a document separator is expected");
   }
   function Qe(e, u) {
     e = String(e), u = u || {}, e.length !== 0 && (e.charCodeAt(e.length - 1) !== 10 && e.charCodeAt(e.length - 1) !== 13 && (e += `
 `), e.charCodeAt(0) === 65279 && (e = e.slice(1)));
-    const g = new z(e, u), x = e.indexOf("\0");
-    for (x !== -1 && (g.position = x, R(g, "null byte is not allowed in input")), g.input += "\0"; g.input.charCodeAt(g.position) === 32; )
+    const g = new B(e, u), x = e.indexOf("\0");
+    for (x !== -1 && (g.position = x, M(g, "null byte is not allowed in input")), g.input += "\0"; g.input.charCodeAt(g.position) === 32; )
       g.lineIndent += 1, g.position += 1;
     for (; g.position < g.length - 1; )
       gt(g);
@@ -1903,8 +1903,8 @@ var Ut = {}, Pi;
 function Wn() {
   if (Pi) return Ut;
   Pi = 1;
-  const t = Ne(), i = qe(), n = ti(), r = Object.prototype.toString, s = Object.prototype.hasOwnProperty, a = 65279, l = 9, d = 10, m = 13, c = 32, p = 33, y = 34, S = 35, I = 37, U = 38, P = 39, q = 42, G = 44, B = 45, W = 58, K = 61, oe = 62, ct = 63, ut = 64, Ue = 91, Ae = 93, dt = 96, ke = 123, He = 124, Se = 125, z = {};
-  z[0] = "\\0", z[7] = "\\a", z[8] = "\\b", z[9] = "\\t", z[10] = "\\n", z[11] = "\\v", z[12] = "\\f", z[13] = "\\r", z[27] = "\\e", z[34] = '\\"', z[92] = "\\\\", z[133] = "\\N", z[160] = "\\_", z[8232] = "\\L", z[8233] = "\\P";
+  const t = Ne(), i = qe(), n = ti(), r = Object.prototype.toString, s = Object.prototype.hasOwnProperty, a = 65279, l = 9, d = 10, m = 13, c = 32, p = 33, y = 34, S = 35, I = 37, q = 38, N = 39, H = 42, Q = 44, z = 45, J = 58, K = 61, oe = 62, ct = 63, ut = 64, Ue = 91, Ae = 93, dt = 96, ke = 123, He = 124, Se = 125, B = {};
+  B[0] = "\\0", B[7] = "\\a", B[8] = "\\b", B[9] = "\\t", B[10] = "\\n", B[11] = "\\v", B[12] = "\\f", B[13] = "\\r", B[27] = "\\e", B[34] = '\\"', B[92] = "\\\\", B[133] = "\\N", B[160] = "\\_", B[8232] = "\\L", B[8233] = "\\P";
   const Ye = [
     "y",
     "Y",
@@ -1922,7 +1922,7 @@ function Wn() {
     "off",
     "Off",
     "OFF"
-  ], R = /^[-+]?[0-9_]+(?::[0-9_]+)+(?:\.[0-9_]*)?$/;
+  ], M = /^[-+]?[0-9_]+(?::[0-9_]+)+(?:\.[0-9_]*)?$/;
   function fe(o, h) {
     if (h === null) return {};
     const $ = {}, v = Object.keys(h);
@@ -1968,13 +1968,13 @@ function Wn() {
     return `
 ` + t.repeat(" ", o.indent * h);
   }
-  function ze(o, h) {
+  function Be(o, h) {
     for (let $ = 0, v = o.implicitTypes.length; $ < v; $ += 1)
       if (o.implicitTypes[$].resolve(h))
         return !0;
     return !1;
   }
-  function Z(o) {
+  function W(o) {
     return o === c || o === l;
   }
   function se(o) {
@@ -1985,70 +1985,70 @@ function Wn() {
     o !== m && o !== d;
   }
   function ge(o, h, $) {
-    const v = ee(o), b = v && !Z(o);
+    const v = ee(o), b = v && !W(o);
     return (
       // ns-plain-safe
       ($ ? v : v && // - c-flow-indicator
-      o !== G && o !== Ue && o !== Ae && o !== ke && o !== Se) && // ns-plain-char
+      o !== Q && o !== Ue && o !== Ae && o !== ke && o !== Se) && // ns-plain-char
       o !== S && // false on '#'
-      !(h === W && !b) || // false on ': '
-      ee(h) && !Z(h) && o === S || // change to true on '[^ ]#'
-      h === W && b
+      !(h === J && !b) || // false on ': '
+      ee(h) && !W(h) && o === S || // change to true on '[^ ]#'
+      h === J && b
     );
   }
   function Y(o) {
-    return se(o) && o !== a && !Z(o) && // - s-white
+    return se(o) && o !== a && !W(o) && // - s-white
     // - (c-indicator ::=
     // “-” | “?” | “:” | “,” | “[” | “]” | “{” | “}”
-    o !== B && o !== ct && o !== W && o !== G && o !== Ue && o !== Ae && o !== ke && o !== Se && // | “#” | “&” | “*” | “!” | “|” | “=” | “>” | “'” | “"”
-    o !== S && o !== U && o !== q && o !== p && o !== He && o !== K && o !== oe && o !== P && o !== y && // | “%” | “@” | “`”)
+    o !== z && o !== ct && o !== J && o !== Q && o !== Ue && o !== Ae && o !== ke && o !== Se && // | “#” | “&” | “*” | “!” | “|” | “=” | “>” | “'” | “"”
+    o !== S && o !== q && o !== H && o !== p && o !== He && o !== K && o !== oe && o !== N && o !== y && // | “%” | “@” | “`”)
     o !== I && o !== ut && o !== dt;
   }
   function ye(o) {
-    return !Z(o) && o !== W;
+    return !W(o) && o !== J;
   }
   function te(o, h) {
     const $ = o.charCodeAt(h);
     let v;
     return $ >= 55296 && $ <= 56319 && h + 1 < o.length && (v = o.charCodeAt(h + 1), v >= 56320 && v <= 57343) ? ($ - 55296) * 1024 + v - 56320 + 65536 : $;
   }
-  function Be(o) {
+  function ze(o) {
     return /^\n* /.test(o);
   }
   const Ke = 1, Ee = 2, je = 3, Ge = 4, ie = 5;
   function Je(o, h, $, v, b, _, w, E) {
-    let C, O = 0, M = null, N = !1, H = !1;
+    let C, O = 0, R = null, P = !1, U = !1;
     const ii = v !== -1;
-    let Te = -1, Re = Y(te(o, 0)) && ye(te(o, o.length - 1));
+    let Te = -1, Me = Y(te(o, 0)) && ye(te(o, o.length - 1));
     if (h || w)
       for (C = 0; C < o.length; O >= 65536 ? C += 2 : C++) {
         if (O = te(o, C), !se(O))
           return ie;
-        Re = Re && ge(O, M, E), M = O;
+        Me = Me && ge(O, R, E), R = O;
       }
     else {
       for (C = 0; C < o.length; O >= 65536 ? C += 2 : C++) {
         if (O = te(o, C), O === d)
-          N = !0, ii && (H = H || // Foldable line = too long, and not more-indented.
+          P = !0, ii && (U = U || // Foldable line = too long, and not more-indented.
           C - Te - 1 > v && o[Te + 1] !== " ", Te = C);
         else if (!se(O))
           return ie;
-        Re = Re && ge(O, M, E), M = O;
+        Me = Me && ge(O, R, E), R = O;
       }
-      H = H || ii && C - Te - 1 > v && o[Te + 1] !== " ";
+      U = U || ii && C - Te - 1 > v && o[Te + 1] !== " ";
     }
-    return !N && !H ? Re && !w && !b(o) ? Ke : _ === ce ? ie : Ee : $ > 9 && Be(o) ? ie : w ? _ === ce ? ie : Ee : H ? Ge : je;
+    return !P && !U ? Me && !w && !b(o) ? Ke : _ === ce ? ie : Ee : $ > 9 && ze(o) ? ie : w ? _ === ce ? ie : Ee : U ? Ge : je;
   }
   function ft(o, h, $, v, b) {
     o.dump = (function() {
       if (h.length === 0)
         return o.quotingType === ce ? '""' : "''";
-      if (!o.noCompatMode && (Ye.indexOf(h) !== -1 || R.test(h)))
+      if (!o.noCompatMode && (Ye.indexOf(h) !== -1 || M.test(h)))
         return o.quotingType === ce ? '"' + h + '"' : "'" + h + "'";
       const _ = o.indent * Math.max(1, $), w = o.lineWidth === -1 ? -1 : Math.max(Math.min(o.lineWidth, 40), o.lineWidth - _), E = v || // No block styles in flow mode.
       o.flowLevel > -1 && $ >= o.flowLevel;
       function C(O) {
-        return ze(o, O);
+        return Be(o, O);
       }
       switch (Je(
         h,
@@ -2076,7 +2076,7 @@ function Wn() {
     })();
   }
   function We(o, h) {
-    const $ = Be(o) ? String(h) : "", v = o[o.length - 1] === `
+    const $ = ze(o) ? String(h) : "", v = o[o.length - 1] === `
 `, _ = v && (o[o.length - 2] === `
 ` || o === `
 `) ? "+" : v ? "" : "-";
@@ -2117,7 +2117,7 @@ function Wn() {
     let h = "", $ = 0;
     for (let v = 0; v < o.length; $ >= 65536 ? v += 2 : v++) {
       $ = te(o, v);
-      const b = z[$];
+      const b = B[$];
       !b && se($) ? (h += o[v], $ >= 65536 && (h += o[v + 1])) : h += b || X($);
     }
     return h;
@@ -2147,8 +2147,8 @@ function Wn() {
       let C = "";
       v !== "" && (C += ", "), o.condenseFlow && (C += '"');
       const O = _[w];
-      let M = $[O];
-      o.replacer && (M = o.replacer.call($, O, M)), g(o, h, O, !1, !1) && (o.dump.length > 1024 && (C += "? "), C += o.dump + (o.condenseFlow ? '"' : "") + ":" + (o.condenseFlow ? "" : " "), g(o, h, M, !1, !1) && (C += o.dump, v += C));
+      let R = $[O];
+      o.replacer && (R = o.replacer.call($, O, R)), g(o, h, O, !1, !1) && (o.dump.length > 1024 && (C += "? "), C += o.dump + (o.condenseFlow ? '"' : "") + ":" + (o.condenseFlow ? "" : " "), g(o, h, R, !1, !1) && (C += o.dump, v += C));
     }
     o.tag = b, o.dump = "{" + v + "}";
   }
@@ -2164,12 +2164,12 @@ function Wn() {
     for (let E = 0, C = w.length; E < C; E += 1) {
       let O = "";
       (!v || b !== "") && (O += me(o, h));
-      const M = w[E];
-      let N = $[M];
-      if (o.replacer && (N = o.replacer.call($, M, N)), !g(o, h + 1, M, !0, !0, !0))
+      const R = w[E];
+      let P = $[R];
+      if (o.replacer && (P = o.replacer.call($, R, P)), !g(o, h + 1, R, !0, !0, !0))
         continue;
-      const H = o.tag !== null && o.tag !== "?" || o.dump && o.dump.length > 1024;
-      H && (o.dump && d === o.dump.charCodeAt(0) ? O += "?" : O += "? "), O += o.dump, H && (O += me(o, h)), g(o, h + 1, N, !0, H) && (o.dump && d === o.dump.charCodeAt(0) ? O += ":" : O += ": ", O += o.dump, b += O);
+      const U = o.tag !== null && o.tag !== "?" || o.dump && o.dump.length > 1024;
+      U && (o.dump && d === o.dump.charCodeAt(0) ? O += "?" : O += "? "), O += o.dump, U && (O += me(o, h)), g(o, h + 1, P, !0, U) && (o.dump && d === o.dump.charCodeAt(0) ? O += ":" : O += ": ", O += o.dump, b += O);
     }
     o.tag = _, o.dump = b || "{}";
   }
@@ -2199,14 +2199,14 @@ function Wn() {
     const E = r.call(o.dump), C = v;
     v && (v = o.flowLevel < 0 || o.flowLevel > h);
     const O = E === "[object Object]" || E === "[object Array]";
-    let M, N;
-    if (O && (M = o.duplicates.indexOf($), N = M !== -1), (o.tag !== null && o.tag !== "?" || N || o.indent !== 2 && h > 0) && (b = !1), N && o.usedDuplicates[M])
-      o.dump = "*ref_" + M;
+    let R, P;
+    if (O && (R = o.duplicates.indexOf($), P = R !== -1), (o.tag !== null && o.tag !== "?" || P || o.indent !== 2 && h > 0) && (b = !1), P && o.usedDuplicates[R])
+      o.dump = "*ref_" + R;
     else {
-      if (O && N && !o.usedDuplicates[M] && (o.usedDuplicates[M] = !0), E === "[object Object]")
-        v && Object.keys(o.dump).length !== 0 ? (e(o, h, o.dump, b), N && (o.dump = "&ref_" + M + o.dump)) : (yt(o, h, o.dump), N && (o.dump = "&ref_" + M + " " + o.dump));
+      if (O && P && !o.usedDuplicates[R] && (o.usedDuplicates[R] = !0), E === "[object Object]")
+        v && Object.keys(o.dump).length !== 0 ? (e(o, h, o.dump, b), P && (o.dump = "&ref_" + R + o.dump)) : (yt(o, h, o.dump), P && (o.dump = "&ref_" + R + " " + o.dump));
       else if (E === "[object Array]")
-        v && o.dump.length !== 0 ? (o.noArrayIndent && !w && h > 0 ? Ve(o, h - 1, o.dump, b) : Ve(o, h, o.dump, b), N && (o.dump = "&ref_" + M + o.dump)) : (Qe(o, h, o.dump), N && (o.dump = "&ref_" + M + " " + o.dump));
+        v && o.dump.length !== 0 ? (o.noArrayIndent && !w && h > 0 ? Ve(o, h - 1, o.dump, b) : Ve(o, h, o.dump, b), P && (o.dump = "&ref_" + R + o.dump)) : (Qe(o, h, o.dump), P && (o.dump = "&ref_" + R + " " + o.dump));
       else if (E === "[object String]")
         o.tag !== "?" && ft(o, o.dump, h, _, C);
       else {
@@ -2216,10 +2216,10 @@ function Wn() {
         throw new i("unacceptable kind of an object to dump " + E);
       }
       if (o.tag !== null && o.tag !== "?") {
-        let H = encodeURI(
+        let U = encodeURI(
           o.tag[0] === "!" ? o.tag.slice(1) : o.tag
         ).replace(/!/g, "%21");
-        o.tag[0] === "!" ? H = "!" + H : H.slice(0, 18) === "tag:yaml.org,2002:" ? H = "!!" + H.slice(18) : H = "!<" + H + ">", o.dump = H + " " + o.dump;
+        o.tag[0] === "!" ? U = "!" + U : U.slice(0, 18) === "tag:yaml.org,2002:" ? U = "!!" + U.slice(18) : U = "!<" + U + ">", o.dump = U + " " + o.dump;
       }
     }
     return !0;
@@ -2267,7 +2267,7 @@ function Zn() {
       throw new Error("Function yaml." + r + " is removed in js-yaml 4. Use yaml." + s + " instead, which is now safe by default.");
     };
   }
-  return j.Type = J(), j.Schema = Vi(), j.FAILSAFE_SCHEMA = nn(), j.JSON_SCHEMA = ln(), j.CORE_SCHEMA = cn(), j.DEFAULT_SCHEMA = ti(), j.load = t.load, j.loadAll = t.loadAll, j.dump = i.dump, j.YAMLException = qe(), j.types = {
+  return j.Type = G(), j.Schema = Vi(), j.FAILSAFE_SCHEMA = nn(), j.JSON_SCHEMA = ln(), j.CORE_SCHEMA = cn(), j.DEFAULT_SCHEMA = ti(), j.load = t.load, j.loadAll = t.loadAll, j.dump = i.dump, j.YAMLException = qe(), j.types = {
     binary: hn(),
     float: an(),
     map: tn(),
@@ -2287,10 +2287,10 @@ var Qn = Zn();
 const Vn = /* @__PURE__ */ jn(Qn), {
   Type: Er,
   Schema: Tr,
-  FAILSAFE_SCHEMA: Rr,
+  FAILSAFE_SCHEMA: Mr,
   JSON_SCHEMA: gn,
   CORE_SCHEMA: Or,
-  DEFAULT_SCHEMA: Mr,
+  DEFAULT_SCHEMA: Rr,
   load: Xn,
   loadAll: Dr,
   dump: er,
@@ -2309,7 +2309,7 @@ function tr(t, i = !1) {
     if (i && typeof a == "string" && /{{|{%/.test(a))
       return { condition: "template", value_template: a };
     if (!a || typeof a != "object" || Array.isArray(a))
-      throw new Q(
+      throw new Z(
         i ? "Enter a condition or a list of conditions." : "Enter an action or a list of actions."
       );
     return a;
@@ -2322,17 +2322,17 @@ function lt(t) {
       if (typeof n == "number") {
         if (!Number.isFinite(n)) throw new TypeError();
         if (Number.isInteger(n) && !Number.isSafeInteger(n))
-          throw new Q(
+          throw new Z(
             "This integer exceeds browser precision. Quote long identifiers as text or use an HA action for an exact number."
           );
       }
       return n;
     });
   } catch (i) {
-    throw i instanceof Q ? i : new Q("Remove circular references and non-finite numbers from the action or condition.");
+    throw i instanceof Z ? i : new Z("Remove circular references and non-finite numbers from the action or condition.");
   }
 }
-class Q extends Error {
+class Z extends Error {
 }
 function yn(t, i = 0) {
   if (t instanceof Error) return t.message;
@@ -2354,7 +2354,7 @@ const ir = (t) => {
   let r = "Home Assistant couldn’t save this deferred action.";
   return /revision/.test(n) ? r = "This action changed elsewhere. Close the editor, reopen it, and try again." : /permission|unauthorized|admin/.test(n) ? r = "You need administrator access to manage deferred actions." : /choose a target|target required|must specify.*(?:entity_id|device_id)/.test(n) ? r = "Select a target in the action before saving." : /job[_ ]key|same key/.test(n) ? r = "Check that the job key is available." : /valid_until/.test(n) ? r = "‘Don’t run after’ must be later than the scheduled time." : /invalid_time|execution time|execute_at/.test(n) ? r = "Check the scheduled time and time zone." : /storage|disk/.test(n) ? r = "Home Assistant couldn’t confirm the save. Check storage before trying again." : /condition/.test(n) ? r = "One or more conditions are incomplete or invalid." : /sequence|action/.test(n) && (r = "The action sequence is incomplete or invalid."), { message: r, details: i };
 }, ve = (t, i = "save") => {
-  if (t instanceof Q) return { message: t.message };
+  if (t instanceof Z) return { message: t.message };
   const n = ir(t);
   return i === "load" && !/permission|unauthorized|admin/i.test(n.details) ? { message: "Couldn’t load the deferred actions queue. Check Home Assistant and reconnect.", details: n.details } : {
     message: n.message,
@@ -2480,18 +2480,18 @@ const re = (t, i) => new Intl.DateTimeFormat(void 0, {
   const y = /* @__PURE__ */ new Map();
   for (const S of r) {
     const I = new Date(S.execute_at);
-    let U;
-    if (S.status === "executing") U = "Running";
-    else if (S.status === "paused") U = "Paused";
-    else if (I.getTime() < i.getTime()) U = "Overdue";
+    let q;
+    if (S.status === "executing") q = "Running";
+    else if (S.status === "paused") q = "Paused";
+    else if (I.getTime() < i.getTime()) q = "Overdue";
     else if (!p)
-      U = "Next", p = !0;
+      q = "Next", p = !0;
     else {
-      const q = Ui(I, s);
-      U = q === a ? "Later today" : q === c ? "Tomorrow" : "Later";
+      const H = Ui(I, s);
+      q = H === a ? "Later today" : H === c ? "Tomorrow" : "Later";
     }
-    const P = y.get(U);
-    P ? P.push(S) : y.set(U, [S]);
+    const N = y.get(q);
+    N ? N.push(S) : y.set(q, [S]);
   }
   return ["Running", "Paused", "Overdue", "Next", "Later today", "Tomorrow", "Later"].flatMap(
     (S) => y.has(S) ? [{ label: S, jobs: y.get(S) }] : []
@@ -2514,14 +2514,14 @@ const re = (t, i) => new Intl.DateTimeFormat(void 0, {
   }
   const i = t.map(Yi);
   return `Run ${t.length} steps (${i.slice(0, 3).join(", ")}${i.length > 3 ? ", …" : ""}) in order`;
-}, zt = (t) => {
+}, Bt = (t) => {
   const i = t.runFor ? `Run ${t.runFor.start}, then ${t.runFor.end} after ${t.runFor.duration}` : yr(t.sequence), n = t.hasConditions ? ` Conditions are checked at run time; if unmet, ${t.conditionFailure === "fail" ? "the job fails" : t.conditionFailure === "cancel" ? "the job is cancelled" : "this run is skipped"}.` : "", r = `${t.overdue ? ` ${t.overdue}.` : ""}${t.validUntil ? ` It will not run after ${t.validUntil}.` : ""}`;
   return `${t.when}: ${i}.${n}${r}`;
-}, vr = [5, 15, 30, 60], Bt = (t) => t?.explicit_target_entities ?? [], V = (t) => ["completed", "cancelled", "failed", "missed", "skipped", "expired"].includes(t), zi = (t) => {
+}, vr = [5, 15, 30, 60], zt = (t) => t?.explicit_target_entities ?? [], V = (t) => ["completed", "cancelled", "failed", "missed", "skipped", "expired"].includes(t), Bi = (t) => {
   const i = t.overdue_policy ? "job override" : "inherited";
   return t.effective_overdue_policy === "execute_within_grace" ? `Run only if at most ${t.effective_overdue_grace_minutes} minutes late (${i})` : `${t.effective_overdue_policy === "execute" ? "Run when Home Assistant comes back" : "Don’t run"} (${i})`;
 };
-function Bi(t, i) {
+function zi(t, i) {
   const n = Date.parse(t) - Date.parse(i);
   if (n || t === i) return n;
   const r = (s) => Number((s.match(/\.\d{3}(\d{1,3})/)?.[1] ?? "").padEnd(3, "0"));
@@ -2531,7 +2531,7 @@ function jt(t, i) {
   const n = V(t.status), r = V(i.status);
   if (n !== r) return n ? 1 : -1;
   const s = (l) => l.completed_at || l.modified_at || l.execute_at;
-  return (n ? Bi(s(i), s(t)) : Bi(t.execute_at, i.execute_at)) || t.id.localeCompare(i.id);
+  return (n ? zi(s(i), s(t)) : zi(t.execute_at, i.execute_at)) || t.id.localeCompare(i.id);
 }
 const br = (t) => new Intl.DateTimeFormat("en-GB", {
   timeZone: t,
@@ -2586,7 +2586,11 @@ let D = class extends De {
       this.socketGeneration++, this.resetSession(), this.waitingForSocket = !0;
     }, this.onReady = () => {
       this.waitingForSocket && (this.waitingForSocket = !1, this.initialize(this.connectionGeneration));
-    }, this.search = "", this.tagFilter = "", this.dialogs = new bn(), this.connectionGeneration = 0, this.socketGeneration = 0, this.refreshing = !1, this.bufferedPush = [];
+    }, this.search = "", this.tagFilter = "", this.dialogs = new bn(), this.connectionGeneration = 0, this.socketGeneration = 0, this.refreshing = !1, this.bufferedPush = [], this.dismissOutsideMenu = (t) => {
+      if (!this.menuJobId) return;
+      const i = this.shadowRoot?.querySelector(".menu")?.parentElement;
+      (!i || !t.composedPath().includes(i)) && (this.menuJobId = void 0);
+    };
   }
   connectedCallback() {
     super.connectedCallback(), this.panelSize = new ResizeObserver(() => {
@@ -2595,10 +2599,10 @@ let D = class extends De {
         "--panel-right",
         Math.max(0, document.documentElement.clientWidth - i) + "px"
       );
-    }), this.panelSize.observe(this), this.clock = window.setInterval(() => this.requestUpdate(), 1e3), this.hasUpdated && this.bindConnection();
+    }), this.panelSize.observe(this), document.addEventListener("click", this.dismissOutsideMenu, !0), document.addEventListener("focusin", this.dismissOutsideMenu, !0), this.clock = window.setInterval(() => this.requestUpdate(), 1e3), this.hasUpdated && this.bindConnection();
   }
   disconnectedCallback() {
-    this.detachConnection(), this.panelSize?.disconnect(), this.clock && window.clearInterval(this.clock), this.clock = void 0, window.clearTimeout(this.editorTimer), super.disconnectedCallback();
+    document.removeEventListener("click", this.dismissOutsideMenu, !0), document.removeEventListener("focusin", this.dismissOutsideMenu, !0), this.menuJobId = void 0, this.detachConnection(), this.panelSize?.disconnect(), this.clock && window.clearInterval(this.clock), this.clock = void 0, window.clearTimeout(this.editorTimer), super.disconnectedCallback();
   }
   firstUpdated() {
     this.bindConnection(), this.prepareEditors();
@@ -2668,7 +2672,7 @@ let D = class extends De {
       if (t !== this.connectionGeneration) return;
       if (!a["deferred-actions"]) {
         if (s()) return;
-        throw new Q("Deferred Actions is unavailable. Check integration setup.");
+        throw new Z("Deferred Actions is unavailable. Check integration setup.");
       }
       const l = await cr(this.hass, (d) => {
         t === this.connectionGeneration && this.handlePush(d);
@@ -2802,7 +2806,7 @@ let D = class extends De {
         this.originalYaml.imprecise = !0;
       }
     }
-    this.runForTarget = {}, this.targetRequest++, this.checkingTarget = !1, this.targetError = void 0, this.chosenPair = void 0, this.runForPairs = [], this.runForStart = this.runForEnd = "", this.resolutionEntities = [...Bt(t)], this.conditionFailure = t?.condition_failure ?? "skip", this.overduePolicy = t?.overdue_policy ?? "", this.overdueGraceMinutes = t?.overdue_grace ? String(t.effective_overdue_grace_minutes) : "", this.validUntil = t?.valid_until ? be(t.valid_until, this.timeZone) : "", this.editTime = t ? be(t.execute_at, this.timeZone) : "", this.scheduleMode = t ? "absolute" : "delay", this.creationKind = "later", this.jobKey = t?.job_key ?? "", this.previewDelay = 20, this.previewUnit = "minutes", this.editor = { job: t, mode: this.nativeReady === !1 ? "yaml" : "visual" }, this.menuJobId = void 0, this.error = void 0, this.errorDetails = void 0;
+    this.runForTarget = {}, this.targetRequest++, this.checkingTarget = !1, this.targetError = void 0, this.chosenPair = void 0, this.runForPairs = [], this.runForStart = this.runForEnd = "", this.resolutionEntities = [...zt(t)], this.conditionFailure = t?.condition_failure ?? "skip", this.overduePolicy = t?.overdue_policy ?? "", this.overdueGraceMinutes = t?.overdue_grace ? String(t.effective_overdue_grace_minutes) : "", this.validUntil = t?.valid_until ? be(t.valid_until, this.timeZone) : "", this.editTime = t ? be(t.execute_at, this.timeZone) : "", this.scheduleMode = t ? "absolute" : "delay", this.creationKind = "later", this.jobKey = t?.job_key ?? "", this.previewDelay = 20, this.previewUnit = "minutes", this.editor = { job: t, mode: this.nativeReady === !1 ? "yaml" : "visual" }, this.menuJobId = void 0, this.error = void 0, this.errorDetails = void 0;
   }
   openRunFor() {
     this.openEditor(), this.creationKind = "run_for";
@@ -2974,12 +2978,12 @@ let D = class extends De {
           <div>
             <strong>What will happen</strong
             ><span
-              >${zt({
+              >${Bt({
       sequence: t.sequence,
       when: `At ${re(t.execute_at, this.timeZone)}`,
       hasConditions: t.has_conditions,
       conditionFailure: t.condition_failure,
-      overdue: zi(t),
+      overdue: Bi(t),
       validUntil: t.valid_until ? re(t.valid_until, this.timeZone) : void 0
     })}</span
             >
@@ -3024,7 +3028,7 @@ let D = class extends De {
       "Scheduled UTC": t.execute_at,
       "Don’t run after": t.valid_until ? `${re(t.valid_until, this.timeZone)} (${t.valid_until})` : "—",
       Conditions: t.has_conditions ? `Yes — ${t.condition_failure === "skip" ? "skip this run" : t.condition_failure === "cancel" ? "cancel the action" : "mark as failed"} if not met` : "None",
-      "Overdue behavior": zi(t),
+      "Overdue behavior": Bi(t),
       Created: t.created_at,
       Modified: t.modified_at,
       Completed: t.completed_at || "—",
@@ -3032,7 +3036,7 @@ let D = class extends De {
       "Job key": t.job_key || "—",
       Tags: t.tags.join(", ") || "—",
       "Resolved targets": t.target_entities.join(", ") || "—",
-      "Resolution hints": Bt(t).join(", ") || "—",
+      "Resolution hints": zt(t).join(", ") || "—",
       Revision: String(t.revision),
       "Terminal reason": t.terminal_reason || "—",
       "Last error": t.last_error || "—"
@@ -3247,6 +3251,16 @@ let D = class extends De {
         </footer>
       </form>
     </div>`;
+  }
+  readSchedule(t) {
+    if (this.scheduleMode === "absolute") {
+      const n = `${String(t.get("date"))}T${String(t.get("time"))}`;
+      return { execute_at: this.localWallTimeToIso(n) };
+    }
+    const i = Number(t.get("delay_value"));
+    if (!Number.isFinite(i) || i <= 0)
+      throw new Z("Delay must be greater than zero");
+    return { delay: { [String(t.get("delay_unit"))]: i } };
   }
   renderScheduleFields() {
     return this.editor?.job ? k`<section class="editor-section schedule-editor">
@@ -3577,33 +3591,33 @@ let D = class extends De {
     const n = this.editor?.job, r = t.currentTarget, s = new FormData(r), a = s.get("conflict_mode"), l = a ? { conflict_mode: String(a) } : {};
     try {
       if (!this.editor?.job && this.creationKind === "run_for") {
-        const P = Number(s.get("delay_value")), q = String(s.get("delay_unit"));
-        if (!Number.isFinite(P) || P <= 0)
-          throw new Q("Duration must be greater than zero");
+        const N = Number(s.get("delay_value")), H = String(s.get("delay_unit"));
+        if (!Number.isFinite(N) || N <= 0)
+          throw new Z("Duration must be greater than zero");
         if (!this.runForStart || !this.runForEnd || !Ht(this.runForTarget) || !this.actionsFor(this.runForStart).includes(this.runForEnd))
-          throw new Q("Choose a target, start action, and end action");
+          throw new Z("Choose a target, start action, and end action");
         this.saving = !0, await sr(this.hass, {
           name: String(s.get("name")),
           description: String(s.get("description") ?? "") || void 0,
-          duration: { [q]: P },
+          duration: { [H]: N },
           start_action: this.runForStart,
           end_action: this.runForEnd,
           target: this.runForTarget,
           job_key: String(s.get("job_key") ?? "") || void 0,
-          tags: String(s.get("tags") ?? "").split(",").map((G) => G.trim()).filter(Boolean),
+          tags: String(s.get("tags") ?? "").split(",").map((Q) => Q.trim()).filter(Boolean),
           ...l
         }), await this.refresh(), this.draftId === i && (this.editor = void 0);
         return;
       }
       const d = this.editor?.mode === "visual" ? this.visualActions : this.readDraftYaml(this.actionYaml);
-      if (!d.length) throw new Q("Add at least one action.");
-      const m = this.conditionMode === "visual" ? this.visualConditions : this.readDraftYaml(this.conditionsYaml, !0), c = String(s.get("overdue_grace_minutes") ?? ""), p = n?.overdue_grace ? String(n.effective_overdue_grace_minutes) : "", y = n?.valid_until && this.validUntil === be(n.valid_until, this.timeZone) ? n.valid_until : this.validUntil ? this.localWallTimeToIso(this.validUntil) : null, S = String(s.get("tags") ?? ""), I = String(s.get("description") ?? ""), U = {
+      if (!d.length) throw new Z("Add at least one action.");
+      const m = this.conditionMode === "visual" ? this.visualConditions : this.readDraftYaml(this.conditionsYaml, !0), c = String(s.get("overdue_grace_minutes") ?? ""), p = n?.overdue_grace ? String(n.effective_overdue_grace_minutes) : "", y = n?.valid_until && this.validUntil === be(n.valid_until, this.timeZone) ? n.valid_until : this.validUntil ? this.localWallTimeToIso(this.validUntil) : null, S = String(s.get("tags") ?? ""), I = String(s.get("description") ?? ""), q = {
         name: String(s.get("name")).trim(),
         // Preserve API values the text controls cannot round-trip on their own.
         description: n && I === (n.description ?? "").replace(/\r\n?/g, `
 `) ? n.description ?? null : I || null,
         job_key: this.jobKey === n?.job_key ? n.job_key : this.jobKey.trim() || null,
-        tags: n && S === n.tags.join(", ").replace(/[\r\n]/g, "") ? n.tags : S.split(",").map((P) => P.trim()).filter(Boolean),
+        tags: n && S === n.tags.join(", ").replace(/[\r\n]/g, "") ? n.tags : S.split(",").map((N) => N.trim()).filter(Boolean),
         target_entities: this.resolutionEntities,
         sequence: d,
         conditions: m,
@@ -3613,29 +3627,18 @@ let D = class extends De {
         valid_until: y
       };
       if (this.saving = !0, n) {
-        const P = { ...n, target_entities: Bt(n) }, q = Object.fromEntries(
-          Object.entries(U).filter(
-            ([G, B]) => JSON.stringify(P[G] ?? null) !== JSON.stringify(B)
+        const N = { ...n, target_entities: zt(n) }, H = Object.fromEntries(
+          Object.entries(q).filter(
+            ([Q, z]) => JSON.stringify(N[Q] ?? null) !== JSON.stringify(z)
           )
         );
-        this.editTime !== be(n.execute_at, this.timeZone) && (q.execute_at = this.localWallTimeToIso(this.editTime)), n.needs_review && !Object.keys(q).length && (q.name = n.name), Object.keys(q).length && await ar(this.hass, { job_id: n.id, expected_revision: n.revision, ...q });
-      } else {
-        let P;
-        if (this.scheduleMode === "absolute") {
-          const q = String(s.get("date")), G = String(s.get("time"));
-          P = { execute_at: this.localWallTimeToIso(`${q}T${G}`) };
-        } else {
-          const q = Number(s.get("delay_value")), G = String(s.get("delay_unit"));
-          if (!Number.isFinite(q) || q <= 0)
-            throw new Q("Delay must be greater than zero");
-          P = { delay: { [G]: q } };
-        }
+        this.editTime !== be(n.execute_at, this.timeZone) && (H.execute_at = this.localWallTimeToIso(this.editTime)), n.needs_review && !Object.keys(H).length && (H.name = n.name), Object.keys(H).length && await ar(this.hass, { job_id: n.id, expected_revision: n.revision, ...H });
+      } else
         await rr(this.hass, {
-          ...U,
-          ...P,
+          ...q,
+          ...this.readSchedule(s),
           ...l
         });
-      }
       this.draftId === i && (this.editor = void 0);
     } catch (d) {
       this.draftId === i && this.editor ? this.setError(d) : this.backgroundError = ve(d);
@@ -3662,7 +3665,7 @@ let D = class extends De {
     if (!t) return "Choose an action";
     const n = t.split(".").pop()?.replace(/^media_/, "").replaceAll("_", " ") ?? "Run action", r = n.charAt(0).toUpperCase() + n.slice(1), a = ["entity_id", "device_id", "area_id", "floor_id", "label_id"].flatMap((y) => {
       const S = i[y];
-      return (Array.isArray(S) ? S : S ? [S] : []).filter(Boolean).map((U) => ({ kind: y, id: U }));
+      return (Array.isArray(S) ? S : S ? [S] : []).filter(Boolean).map((q) => ({ kind: y, id: q }));
     });
     if (!a.length) return r;
     const { kind: l, id: d } = a[0], m = l === "device_id" ? this.hass.devices?.[d] : void 0, c = l === "entity_id" && this.hass.states?.[d]?.attributes.friendly_name || m?.name_by_user || m?.name || l === "area_id" && this.hass.areas?.[d]?.name || d.split(".").pop()?.replaceAll("_", " "), p = a.length > 1 ? ` and ${a.length - 1} more` : "";
@@ -3673,7 +3676,7 @@ let D = class extends De {
     if (this.creationKind === "run_for" && !t && (!this.runForStart || !this.runForEnd))
       return "Choose a target and two actions to preview the schedule.";
     if (this.creationKind === "run_for" && !t)
-      return zt({
+      return Bt({
         sequence: [],
         when: "Now",
         runFor: {
@@ -3684,7 +3687,7 @@ let D = class extends De {
       });
     if (!i) return "Preview unavailable until the action YAML is a valid list.";
     const n = this.conditionMode === "visual" ? this.visualConditions : this.previewYamlList(this.conditionsYaml, !0);
-    return n ? zt({
+    return n ? Bt({
       sequence: i,
       when: t ? `Scheduled for ${this.editTime.replace("T", " ")} (${this.timeZone})` : this.scheduleMode === "delay" ? `In ${this.previewDelay} ${this.previewUnit}` : "At the selected date and time",
       hasConditions: n.length > 0,
@@ -3711,9 +3714,9 @@ let D = class extends De {
     try {
       return ji(t, this.timeZone);
     } catch (i) {
-      throw (i instanceof Error ? i.message : "").includes("twice") ? new Q(
+      throw (i instanceof Error ? i.message : "").includes("twice") ? new Z(
         `This time occurs twice in ${this.timeZone}. Choose another time or use an action with an explicit UTC offset.`
-      ) : new Q(
+      ) : new Z(
         `Choose a valid date and time in the Home Assistant time zone (${this.timeZone}).`
       );
     }
@@ -3726,7 +3729,7 @@ let D = class extends De {
     }
   }
   showQuickDialog(t, i) {
-    this.menuJobId = void 0, this.error = void 0, this.errorDetails = void 0, this.quickDialog = { job: t, kind: i };
+    i === "duplicate" && (this.scheduleMode = "delay", this.previewDelay = 20, this.previewUnit = "minutes"), this.menuJobId = void 0, this.error = void 0, this.errorDetails = void 0, this.quickDialog = { job: t, kind: i };
   }
   renderQuickDialog() {
     const t = this.quickDialog;
@@ -3760,12 +3763,12 @@ let D = class extends De {
           </button>
         </header>
         ${this.renderError()}
-        ${t.kind === "reschedule" ? k`<small>${this.timeZone}</small>
+        ${t.kind === "duplicate" ? k`<div ?inert=${r}>${this.renderScheduleFields()}</div>` : t.kind === "reschedule" ? k`<small>${this.timeZone}</small>
               <div class="two">
                 <label>Date<input name="date" type="date" ?disabled=${r} .value=${i} required /></label
                 ><label>Time<input name="time" type="time" ?disabled=${r} .value=${n} required /></label>
               </div>` : k`<label
-              >${t.kind === "extend" ? "Minutes to add (negative reduces time)" : t.kind === "snooze" ? "Minutes to snooze" : "Run the copy in how many minutes?"}<input
+              >${t.kind === "extend" ? "Minutes to add (negative reduces time)" : "Minutes to snooze"}<input
                 name="minutes"
                 ?disabled=${r}
                 type="number"
@@ -3794,7 +3797,14 @@ let D = class extends De {
     if (!i || this.operations.has(i.kind + "/" + i.job.id)) return;
     this.error = void 0, this.errorDetails = void 0;
     const n = new FormData(t.currentTarget);
-    if (i.kind === "reschedule")
+    if (i.kind === "duplicate")
+      try {
+        await this.operate("duplicate", i.job, this.readSchedule(n));
+      } catch (r) {
+        this.setError(r);
+        return;
+      }
+    else if (i.kind === "reschedule")
       try {
         const r = `${String(n.get("date"))}T${String(n.get("time"))}`;
         r !== be(i.job.execute_at, this.timeZone) && await this.operate("reschedule", i.job, { execute_at: this.localWallTimeToIso(r) });
@@ -3804,15 +3814,11 @@ let D = class extends De {
       }
     else {
       const r = Number(n.get("minutes"));
-      if (!Number.isFinite(r) || (["duplicate", "snooze"].includes(i.kind) ? r <= 0 : r === 0)) {
+      if (!Number.isFinite(r) || (i.kind === "snooze" ? r <= 0 : r === 0)) {
         this.error = "Enter a valid number of minutes";
         return;
       }
-      await this.operate(
-        i.kind,
-        i.job,
-        ["extend", "snooze"].includes(i.kind) ? { duration: { minutes: r } } : { delay: { minutes: r } }
-      );
+      await this.operate(i.kind, i.job, { duration: { minutes: r } });
     }
     !this.error && this.quickDialog === i && (this.quickDialog = void 0);
   }
@@ -5031,7 +5037,7 @@ F([
   L()
 ], D.prototype, "tagFilter", 2);
 D = F([
-  zn("deferred-actions-panel")
+  Bn("deferred-actions-panel")
 ], D);
 export {
   D as DeferredActionsPanel
