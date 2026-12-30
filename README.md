@@ -275,6 +275,14 @@ When HA selects entities indirectly through an area, floor, device or label, Def
 
 An enabled light that is offline still counts. The usual readiness checks and partial-failure alerts apply. Naming an entity explicitly also keeps it in the checks, even if an area selection includes the same entity. If no eligible targets remain, the panel offers no timer for that selection. A scheduled device command can wait for a match and then fail or miss its deadline.
 
+**Generic turn commands**
+
+For `homeassistant.turn_on`, `homeassistant.turn_off` and `homeassistant.toggle`, Deferred Actions checks which device types support the requested command when resolving areas, floors, devices and labels. For example, turning off the Lounge can switch off its heater without waiting for an offline temperature sensor or sending a failure alert about that sensor. An offline switch in the same room still counts. An area containing only sensors cannot by itself satisfy a turn-off command.
+
+HA registers services separately for each domain. Deferred Actions recognises custom services once registered and also checks for standard services that may still be loading at startup. A switch can have a restored state before `switch.turn_off` is ready. The scheduler can wait for that service within the usual time limits. During normal operation other ready device types can proceed, and a persistently unavailable switch can still trigger a failure alert.
+
+Explicit entity IDs stay in the checks. For `run_for`, the scheduler freezes the eligible targets for each action at creation. Generic commands do not grant permission to replay actions during interrupted-start recovery.
+
 Set `target_ready_timeout` to a value from 0 to 600 seconds. Zero disables waiting. The overdue policy, grace period and **Don't run after** deadline still apply. The wait never extends them.
 
 The scheduler checks the actual time again when a timer fires, including after sleep. It allows up to two seconds of live timer jitter for the overdue policy. A `valid_until` cutoff always wins.
