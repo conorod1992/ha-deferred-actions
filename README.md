@@ -89,6 +89,8 @@ Restart Home Assistant, then go to:
 
 For normal use, you do **not** need to write YAML.
 
+On a cold start, the panel waits up to ten seconds for Home Assistant's editor library. If it is unavailable, you can still edit YAML and use the basic target picker. **Retry visual editor** checks again without replacing your YAML. Choose **Use visual editor** when you are ready to switch views.
+
 ### Create your first deferred action
 
 1. Open **Deferred Actions** from the Home Assistant sidebar.
@@ -144,6 +146,29 @@ Deferred Actions validates both sequences and saves a start record before the fi
 - Choose specific targets. Empty selections, `all`, `none`, templated selectors and unknown device or area IDs prevent a paired start. Each direct paired end target must exist in HA's state machine or entity registry. A registered entity can still be loading.
 - `run_for` resolves area, device and entity registry selections when it creates the pair. Later changes to area membership leave that list unchanged. Services that address devices directly outside an HA entity platform keep their device IDs. Ordinary deferred jobs resolve registry IDs in `target` at execution.
 - For paired entity actions, `target.exclude` removes selections **before** the start and end targets are saved. HA versions with native exclusions support area, device, floor and label exclusions as well as entities. Older versions can exclude entity IDs. HA expands generic groups into members during selection. Unknown exclusions and selections with no remaining matches are rejected.
+
+**Device-specific timers**
+
+The panel offers the following pairs when both services are registered and every matching entity reports the required capabilities. Choose the start action explicitly and check the names in **Applies to**. If the selection or capabilities change before dispatch, select the target again to review the new list.
+
+| Device | Start | Scheduled end |
+|---|---|---|
+| Thermostat | `climate.turn_on` | `climate.turn_off` |
+| Water heater | `water_heater.turn_on` | `water_heater.turn_off` |
+| Valve | `valve.open_valve` | `valve.close_valve` |
+| Siren | `siren.turn_on` | `siren.turn_off` |
+| Vacuum | `vacuum.start` | `vacuum.stop` |
+
+These are fixed commands. A thermostat uses its own turn-on behaviour, and a vacuum receives a stop command without a request to dock. The end action does not restore previous settings. **Check the device manually if the start fails or is interrupted.** These pairs have no automatic rollback. They do not expand access through `create_safe`.
+
+**Combined timers**
+
+To run a lamp and a switch together, select both, choose **Turn on · combined devices**, then check the preview and duration. Combined timers can include lights, switches, fans that support on and off, and input booleans. For an area, review the specific devices listed. Thermostats, valves and other device types require separate timers.
+
+- Starts run one device type at a time. The scheduler records each step before dispatch. If the start is interrupted, recovery only targets eligible devices that were known to be off beforehand.
+- After a successful start, **the scheduled end turns off every listed target, including devices that were already on**. Cancelling the timer removes this scheduled end and leaves the devices in their current states.
+- The generated turn-offs run independently. A failed light command cannot block the switch command. A missing target or a service error marks the combined job failed. Check the devices before retrying. Returning devices do not trigger a replay.
+- Changing the end sequence makes it an ordinary HA script. HA then controls execution order and error handling. For your own automations use real HA actions in `start_sequence` and `end_sequence`. The combined choice is a panel feature.
 
 **Checks before starting**
 
@@ -913,7 +938,7 @@ npm run test:browser
 npm run test:browser -- --browser=webkit
 ```
 
-The smoke test boots v1.8.1 with a populated queue, upgrades it, denies read and write access temporarily, interrupts scripts and terminates a test process. It checks delayed device reports during recovery, requests an HA restart, then brings a relay online after the new instance's timer fires. Finally it restores the original backup, changes the old queue and upgrades it again. Permission errors during the outage and recorder warnings after the abrupt exit are expected. Check for the final `PASS` line. Keep browser traces local because they can include credentials for the temporary HA session.
+The smoke test boots v1.8.1 with a populated queue, upgrades it, denies read and write access temporarily, interrupts scripts and terminates a test process. It checks delayed device reports during recovery, arms a combined timer and requests an HA restart. The next process verifies both turn-offs and brings a separate relay online after its timer fires. Finally it restores the original backup, changes the old queue and upgrades it again. Permission errors during the outage and recorder warnings after the abrupt exit are expected. Check for the final `PASS` line. Keep browser traces local because they can include credentials for the temporary HA session.
 
 ---
 
