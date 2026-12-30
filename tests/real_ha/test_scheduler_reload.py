@@ -7,6 +7,7 @@ import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.signal import KEY_HA_STOP
 from homeassistant.setup import async_setup_component
 
 from custom_components.deferred_actions.models import InvalidActionError, utc_now
@@ -15,6 +16,49 @@ from custom_components.deferred_actions.storage import DeferredActionsStorage
 
 async def schedule(manager, *steps):
     return await manager.async_create(name="Lifecycle", delay={"minutes": 5}, sequence=list(steps))
+
+
+@pytest.mark.parametrize(
+    "kind", ["accepted", "early_shutdown", "rejected", "remaining", "unreached"]
+)
+async def test_scheduled_restart_outcome(hass, entry, recorded, monkeypatch, kind):
+    """Run HA's actual restart service and shutdown jobs in the test instance."""
+    assert await async_setup_component(hass, "homeassistant", {})
+    manager = entry.runtime_data.manager
+    monkeypatch.setattr(
+        "homeassistant.config.async_check_ha_config_file",
+        AsyncMock(return_value="invalid configuration" if kind == "rejected" else None),
+    )
+    steps = [{"action": "homeassistant.restart"}]
+    if kind == "early_shutdown":
+        from homeassistant.components.homeassistant import async_set_stop_handler
+
+        async def restart(instance, requested):
+            assert requested
+            instance.data[KEY_HA_STOP] = asyncio.create_task(instance.async_stop())
+            await asyncio.sleep(0.05)
+
+        async_set_stop_handler(hass, restart)
+    if kind == "remaining":
+        steps += [{"delay": "00:05:00"}, {"action": "probe.record"}]
+    if kind == "unreached":
+
+        async def shutdown(call):
+            hass.data[KEY_HA_STOP] = asyncio.create_task(hass.async_stop())
+            await asyncio.sleep(0.1)
+
+        hass.services.async_register("probe", "shutdown", shutdown)
+        steps = [{"action": "probe.shutdown"}, {"action": "probe.record"}, *steps]
+    job = await schedule(manager, *steps)
+    manager.jobs[job["id"]].execute_at = utc_now()
+    async with asyncio.timeout(10):
+        await manager._async_due_callback(utc_now())
+        if kind != "rejected":
+            await hass.data[KEY_HA_STOP]
+    jobs, rejected = await DeferredActionsStorage(hass).async_load()
+    assert not rejected and not recorded
+    accepted = kind in {"accepted", "early_shutdown"}
+    assert jobs[job["id"]].status == ("completed" if accepted else "failed")
 
 
 async def test_unrelated_reload_still_dispatches(hass, entry, recorded, monkeypatch):

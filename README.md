@@ -665,6 +665,8 @@ An interrupted execution (shutdown, reload or cancelled caller) is recorded as `
 
 Do not schedule Deferred Actions to reload its own configuration entry. Explicit self-reloads are rejected. If an indirect service call reloads the integration, the new instance takes over recovery and the interrupted script stops. You can still schedule a reload of another integration.
 
+Put `homeassistant.restart` or `homeassistant.stop` last in a sequence. If that request initiates shutdown, the scheduler gives it up to two seconds to return and save its outcome. **Completed** means HA accepted the request. It cannot confirm that the next startup succeeded.
+
 `completed` means the HA script finished. A false condition step that aborts the script or a sequence with every top-level step explicitly disabled is reported as `skipped`. HA evaluates templated `enabled` values as limited templates. Use a condition to check entity state. A single enabled action with no available discoverable targets can fail before dispatch. When only some targets are available or a sequence has multiple steps, check for a warning in the details. Use an explicit `target` for availability checks. For HA platforms and loaded entity components such as helpers, literal selectors in `data` and `data_template` also count as targets. Named scripts receive their service data as variables. Services outside those domains can also use those fields as ordinary data. Dynamic targets, nested scripts and physical device outcomes may be impossible to verify. Use explicit state checks and bounded retries only for actions you know are safe to repeat.
 
 Normal finished outcomes such as expiry, skipping and policy-driven misses use `terminal_reason`.

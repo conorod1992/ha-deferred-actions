@@ -19,7 +19,12 @@ from homeassistant.helpers.script import (
     ScriptRunResult,
     async_validate_actions_config,
 )
-from homeassistant.helpers.trace import StopReason, script_execution_cv, script_execution_get
+from homeassistant.helpers.trace import (
+    StopReason,
+    script_execution_cv,
+    script_execution_get,
+    trace_cv,
+)
 from homeassistant.helpers.typing import ConfigType
 
 from .access import execution_context
@@ -38,6 +43,22 @@ _LOGGER = logging.getLogger(__name__)
 active_script: ContextVar[ReferenceType[Script] | None] = ContextVar(
     "deferred_active_script", default=None
 )
+
+
+def dispatched_shutdown(job: DeferredJob) -> bool:
+    """Only give the initiating service time to finish, never preceding steps."""
+    last = job.sequence[-1]
+    action = last.get("action") or last.get("service") or last.get("service_template")
+    if not isinstance(action, str) or action.lower() not in {
+        "homeassistant.restart",
+        "homeassistant.stop",
+    }:
+        return False
+    trace = trace_cv.get()
+    if not trace or not (steps := trace.get(str(len(job.sequence) - 1))):
+        return False
+    params = steps[-1].as_dict().get("result", {}).get("params", {})
+    return (params.get("domain"), params.get("service")) == tuple(action.lower().split("."))
 
 
 async def async_compile_sequence(

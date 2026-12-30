@@ -64,6 +64,7 @@ from .executor import (
     async_execute_job,
     async_validate_conditions,
     async_validate_sequence,
+    dispatched_shutdown,
 )
 from .models import (
     AmbiguousJobError,
@@ -235,13 +236,29 @@ class DeferredActionsManager:
             self._readiness.clear()
             # A nested script or dynamic service can reload us indirectly.
             # Waiting for its owner here would make the reload wait on itself.
-            ancestors = (
-                self._execution_tasks & execution_ancestors() if not self._shutdown else set()
-            )
+            ancestors = self._execution_tasks & execution_ancestors()
+            finishing = set()
+            if self._shutdown:
+                # HA may start its shutdown jobs before the initiating service
+                # returns. Only let the initiating final request finish. A
+                # successful service return and a durable write are still required.
+                for key, task in self._running.items():
+                    if (
+                        task in ancestors
+                        and key in self.jobs
+                        and dispatched_shutdown(self.jobs[key])
+                    ):
+                        finishing.add(task)
+                ancestors.clear()
             tasks = self._execution_tasks - ancestors
-        for task in tasks:
+        for task in tasks - finishing:
             if not task.cancelling():
                 task.cancel()
+        if finishing:
+            _, unfinished = await asyncio.wait(finishing, timeout=2)
+            for task in unfinished:
+                if not task.cancelling():
+                    task.cancel()
         if tasks:
             _, pending = await asyncio.wait(tasks, timeout=10)
             if pending:
