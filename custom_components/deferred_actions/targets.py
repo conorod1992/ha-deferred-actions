@@ -9,6 +9,7 @@ from typing import Any
 from homeassistant.const import EVENT_SERVICE_REGISTERED, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback, valid_entity_id
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.area_registry import EVENT_AREA_REGISTRY_UPDATED
 from homeassistant.helpers.device_registry import EVENT_DEVICE_REGISTRY_UPDATED
@@ -18,7 +19,7 @@ from homeassistant.helpers.floor_registry import EVENT_FLOOR_REGISTRY_UPDATED
 from homeassistant.helpers.label_registry import EVENT_LABEL_REGISTRY_UPDATED
 from homeassistant.helpers.template import is_template_string
 
-from .const import SAFE_ACTIONS
+from .const import DOMAIN, SAFE_ACTIONS
 from .models import InvalidActionError, literal_entities
 
 try:
@@ -141,6 +142,41 @@ def _select(hass: HomeAssistant, action: str, target: dict[str, Any]) -> Selecte
         kwargs = {"hass": hass} if "hass" in ServiceCall.__slots__ else {}
         selector = ServiceCall(domain=domain, service=service, data=selection, **kwargs)
     return async_extract_referenced_entity_ids(hass, selector, expand_group=False)
+
+
+def validate_reload_targets(hass: HomeAssistant, sequence: list[dict]) -> None:
+    """Reject explicit reloads of this scheduler, including saved legacy jobs."""
+    for step in enabled_steps(sequence):
+        action = step.get("action") or step.get("service") or step.get("service_template")
+        if not isinstance(action, str) or action.lower() != "homeassistant.reload_config_entry":
+            continue
+        own = {entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN)}
+        data = {}
+        for key in ("data", "data_template", "target"):
+            part = step.get(key)
+            if isinstance(part, dict):
+                data.update(part)
+        if "entity_id" in step:
+            data["entity_id"] = step["entity_id"]
+        message = "Deferred Actions cannot reload its own configuration entry"
+        if str(data.get("entry_id")) in own:
+            raise InvalidActionError(message)
+        target = {key: data[key] for key in TARGET_KEYS if key in data}
+        if not target or is_template_string(str(target)):
+            continue
+        selected = _select(hass, action.lower(), target)
+        if not selected:
+            continue
+        for entity in selected.referenced | selected.indirectly_referenced:
+            if (row := er.async_get(hass).async_get(entity)) and row.config_entry_id in own:
+                raise InvalidActionError(message)
+        for device_id in selected.referenced_devices:
+            device = dr.async_get(hass).async_get(device_id)
+            if not device:
+                continue
+            entry_id = getattr(device, "config_entry_id", None)
+            if entry_id in own or (entry_id is None and own.intersection(device.config_entries)):
+                raise InvalidActionError(message)
 
 
 def _entities(action: str, selected: SelectedEntities) -> set[str]:

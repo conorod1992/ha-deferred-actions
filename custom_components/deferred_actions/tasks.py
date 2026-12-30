@@ -1,6 +1,24 @@
 """Cancellation boundaries for Deferred Actions tasks."""
 
 import asyncio
+from contextvars import ContextVar
+from weakref import ReferenceType, ref
+
+_OWNERS: ContextVar[tuple[ReferenceType[asyncio.Task], ...]] = ContextVar(
+    "deferred_action_owners", default=()
+)
+
+
+def mark_execution() -> None:
+    """Record the owner in its dedicated task and any descendant HA calls."""
+    task = asyncio.current_task()
+    if task is not None:
+        _OWNERS.set((*_OWNERS.get(), ref(task)))
+
+
+def execution_ancestors() -> set[asyncio.Task]:
+    """Only live tasks can be waiting on the service that initiated a reload."""
+    return {task for owner in _OWNERS.get() if (task := owner()) and not task.done()}
 
 
 async def async_wait_for_task[T](task: asyncio.Task[T], *, interrupt: bool = False) -> T:

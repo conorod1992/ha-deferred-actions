@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from copy import deepcopy
 from typing import Any
+from weakref import ReferenceType, ref
 
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import condition
@@ -30,9 +32,12 @@ from .models import (
     normalize_conditions,
     validate_json,
 )
-from .targets import inspect_targets, validate_required_targets
+from .targets import inspect_targets, validate_reload_targets, validate_required_targets
 
 _LOGGER = logging.getLogger(__name__)
+active_script: ContextVar[ReferenceType[Script] | None] = ContextVar(
+    "deferred_active_script", default=None
+)
 
 
 async def async_compile_sequence(
@@ -44,6 +49,7 @@ async def async_compile_sequence(
     try:
         validate_json(sequence)
         actions = cv.SCRIPT_SCHEMA(deepcopy(sequence))
+        validate_reload_targets(hass, sequence)
         return await async_validate_actions_config(hass, actions)
     except Exception as err:
         raise InvalidActionError(f"Invalid action sequence: {err}") from err
@@ -147,10 +153,12 @@ async def async_run_script(
 ) -> ScriptRunResult | None:
     """Capture only this script's stop reason without leaking into caller traces."""
     token = script_execution_cv.set(StopReason())
+    current = active_script.set(ref(script))
     try:
         result = await script.async_run(**kwargs)
         reason = script_execution_get()
     finally:
+        active_script.reset(current)
         script_execution_cv.reset(token)
         await _async_release_script(hass, script)
     if reason == "aborted":

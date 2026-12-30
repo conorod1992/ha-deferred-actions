@@ -25,7 +25,7 @@ from .run_for import (
     validate_end_services,
 )
 from .targets import TARGET_KEYS, inspect_targets
-from .tasks import async_wait_for_task
+from .tasks import async_wait_for_task, mark_execution
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -359,6 +359,7 @@ async def async_run_for(
     )
 
     async def start_and_arm() -> dict[str, Any]:
+        mark_execution()
         recovery: list[dict] = []
         recovery_runtime = None
         checkpoint: tuple[list[dict], bool] | None = None
@@ -432,12 +433,15 @@ async def async_run_for(
                 result = await async_run_script(
                     manager.hass, start_script, context=context, run_variables=variables
                 )
+                if manager._handed_off:
+                    # The replacement has already claimed the interrupted start.
+                    raise asyncio.CancelledError
                 if segment.stop < len(start_sequence) and result is not None:
                     variables = dict(result.variables)
             prepared.job.execute_at = manager._calculate_time(None, duration)
             return await manager.async_commit_create(prepared)
         except BaseException:
-            if checkpoint is None:
+            if checkpoint is None or manager._handed_off:
                 raise
             # A caller or unload can stop the start script. Once recovery
             # begins, finish it and settle its journal before propagating a

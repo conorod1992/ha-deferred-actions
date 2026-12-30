@@ -13,9 +13,10 @@ from typing import Any
 from uuid import uuid4
 
 from homeassistant.auth.models import User
+from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntryState
 from homeassistant.core import Context, CoreState, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_point_in_utc_time,
@@ -58,6 +59,7 @@ from .const import (
 )
 from .executor import (
     ScriptAborted,
+    active_script,
     async_conditions_pass,
     async_execute_job,
     async_validate_conditions,
@@ -90,7 +92,7 @@ from .models import (
 from .run_for import async_confirm_off
 from .storage import DeferredActionsStorage
 from .targets import async_watch_targets, inspect_targets
-from .tasks import async_wait_for_task
+from .tasks import async_wait_for_task, execution_ancestors, mark_execution
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -141,6 +143,7 @@ class DeferredActionsManager:
         self._create_reservations: dict[str, str] = {}
         self._start_intents: dict[str, DeferredJob] = {}
         self._unloaded = False
+        self._handed_off = False
         self._loaded = False
         self._active = False
         self._interrupted: set[str] = set()
@@ -212,6 +215,16 @@ class DeferredActionsManager:
 
     async def async_unload(self, *, flush: bool = True) -> bool:
         """Stop callbacks and flush storage."""
+        try:
+            return await self._async_unload(flush)
+        except BaseException:
+            async with self._lock:
+                if not self._shutdown and not self._handed_off:
+                    self._unloaded = False
+                    self._async_reschedule_locked()
+            raise
+
+    async def _async_unload(self, flush: bool) -> bool:
         async with self._lock:
             self._unloaded = True
             if self._cancel_next:
@@ -220,7 +233,12 @@ class DeferredActionsManager:
             for wait in self._readiness.values():
                 wait.unsubscribe()
             self._readiness.clear()
-            tasks = tuple(self._execution_tasks)
+            # A nested script or dynamic service can reload us indirectly.
+            # Waiting for its owner here would make the reload wait on itself.
+            ancestors = (
+                self._execution_tasks & execution_ancestors() if not self._shutdown else set()
+            )
+            tasks = self._execution_tasks - ancestors
         for task in tasks:
             if not task.cancelling():
                 task.cancel()
@@ -249,8 +267,41 @@ class DeferredActionsManager:
                     self._unloaded = self._shutdown
                     self._async_reschedule_locked()
                     return False
+            if ancestors:
+                # The replacement manager recovers the durable executing marker.
+                # Never cancel HA's own reload while it holds the entry lock.
+                self._handed_off = True
+                self._stop_after_reload(ancestors)
             self._listeners.clear()
         return True
+
+    @callback
+    def _stop_after_reload(self, ancestors: set[asyncio.Task]) -> None:
+        """Stop the old scripts before HA advances to their next action."""
+
+        script_ref = active_script.get()
+
+        @callback
+        def stop() -> None:
+            if script_ref and (script := script_ref()) and script.is_running:
+                self.hass.async_create_task(
+                    script.async_stop(), "Stop reloading deferred script", eager_start=True
+                )
+            for task in ancestors:
+                if not task.done() and not task.cancelling():
+                    task.cancel()
+
+        @callback
+        def on_update(_change, entry):
+            if entry.domain == DOMAIN and entry.state is ConfigEntryState.LOADED:
+                stop()
+
+        def finished(_task):
+            unsubscribe()
+            stop()  # Also cover removal and failed setup.
+
+        unsubscribe = async_dispatcher_connect(self.hass, SIGNAL_CONFIG_ENTRY_CHANGED, on_update)
+        asyncio.current_task().add_done_callback(finished)
 
     def update_options(self, options: dict[str, Any]) -> None:
         previous = self.options
@@ -370,6 +421,8 @@ class DeferredActionsManager:
 
     async def _save_and_schedule_locked(self, *, retry: bool = False) -> None:
         """Serialize verified writes under the manager lock and pause on failure."""
+        if self._handed_off:
+            raise ManagerUnavailableError("The replacement manager owns the queue")
         if self._retry_delay and not retry:
             raise StorageError("Deferred Actions is waiting for storage to recover")
         try:
@@ -716,6 +769,8 @@ class DeferredActionsManager:
     async def _async_finish_execution(
         self, job: DeferredJob, revision: int, *, manual: bool, live: bool
     ) -> dict[str, Any]:
+        mark_execution()
+
         def check_window() -> None:
             now = utc_now()
             if job.valid_until and now >= job.valid_until:
@@ -803,6 +858,8 @@ class DeferredActionsManager:
                 last_error = None
                 terminal_reason = warning if isinstance(warning, str) else None
                 event = "job_completed"
+        if self._handed_off:
+            raise asyncio.CancelledError
         final = self.hass.async_create_task(
             self._finalize(job, revision, status, last_error, terminal_reason, event),
             f"Finalize deferred action {job.id}",
