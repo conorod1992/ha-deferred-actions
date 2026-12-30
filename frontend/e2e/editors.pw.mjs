@@ -110,6 +110,18 @@ for (const kind of ["device", "area", "entity"]) {
     await expect(end).toHaveValue("switch.turn_off");
     await expect(start.locator("option")).toHaveCount(3);
     await expect(start).not.toContainText("light.turn_on");
+    // Older HA versions do not have a native exclusion picker.
+    const exclude = target.getByRole("button", { name: "Exclude target", exact: true });
+    if (kind === "area" && await exclude.count()) {
+      await exclude.click();
+      await targetOption(page, /^Heater relay/).click();
+      await expect(panel.locator(".run-target").getByRole("alert")).toContainText("No matching action pair");
+      await expect(start).toBeDisabled();
+      await expect(end).toHaveValue("");
+      await target.getByRole("button", { name: "Remove exclusion" }).click();
+      await expect(start).toHaveValue("switch.turn_on");
+      await expect(end).toHaveValue("switch.turn_off");
+    }
     await start.selectOption("switch.turn_off");
     await expect(end).toHaveValue("switch.turn_on");
     await start.selectOption("switch.turn_on");
