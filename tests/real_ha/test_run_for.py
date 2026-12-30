@@ -9,7 +9,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.deferred_actions import services, storage
+from custom_components.deferred_actions import run_for, services, storage
 from custom_components.deferred_actions.const import DOMAIN
 from custom_components.deferred_actions.models import utc_now
 from custom_components.deferred_actions.storage import DeferredActionsStorage
@@ -165,7 +165,67 @@ async def test_cancelled_settlement_preserves_start_error_and_failure_event(
         assert not jobs and "job_failed" not in events
 
 
-async def test_journal_before_first_effect_and_recover_after_crash(hass, entry, switches, recorded):
+@pytest.mark.parametrize("delay", [0.1, 0.3, 2, None])
+async def test_recovery_waits_for_every_state_report_once(
+    hass, entry, switches, monkeypatch, delay
+):
+    async def fail(call):
+        raise HomeAssistantError("after both effects")
+
+    async def delayed_off(call):
+        switches.append(call.service)
+        hass.states.async_set("switch.heater", "off")
+        if delay is not None:
+            hass.loop.call_later(delay, hass.states.async_set, "switch.pump", "off")
+
+    if delay is None:
+        monkeypatch.setattr(run_for, "_OFF_CONFIRMATION_SECONDS", 0.05)
+    hass.services.async_register("probe", "fail", fail)
+    hass.services.async_register("switch", "turn_off", delayed_off)
+    hass.states.async_set("switch.pump", "off")
+    data = pair()
+    for key in ("start_sequence", "end_sequence"):
+        data[key][0]["target"]["entity_id"] = ["switch.heater", "switch.pump"]
+    with pytest.raises(HomeAssistantError, match="after both effects"):
+        await run(hass, data)
+    assert switches == ["turn_on", "turn_off"]
+    jobs, rejected = await DeferredActionsStorage(hass).async_load()
+    assert not rejected
+    if delay is None:
+        (failed,) = jobs.values()
+        assert failed.status == "failed"
+    else:
+        assert not jobs and hass.states.is_state("switch.pump", "off")
+
+
+async def test_cancelling_confirmation_removes_listener(hass, entry, monkeypatch):
+    register = run_for.async_track_state_change_event
+    removed = []
+
+    def track(*args):
+        undo = register(*args)
+
+        def detach():
+            removed.append(True)
+            undo()
+
+        return detach
+
+    monkeypatch.setattr(run_for, "async_track_state_change_event", track)
+    task = asyncio.create_task(
+        run_for.async_confirm_off(hass, [{"target": {"entity_id": ["switch.heater"]}}])
+    )
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert removed == [True]
+
+
+@pytest.mark.parametrize("delay", [0, 0.3])
+async def test_journal_before_first_effect_and_recover_after_crash(
+    hass, entry, switches, recorded, delay
+):
     manager = entry.runtime_data.manager
 
     async def snapshot(call):
@@ -178,6 +238,13 @@ async def test_journal_before_first_effect_and_recover_after_crash(hass, entry, 
 
     snapshots = {}
     hass.services.async_register("switch", "turn_on", snapshot)
+    if delay:
+
+        async def late(call):
+            switches.append(call.service)
+            hass.loop.call_later(delay, hass.states.async_set, "switch.heater", "off")
+
+        hass.services.async_register("switch", "turn_off", late)
     data = pair()
     data["start_sequence"].pop()
     result = await run(hass, data)

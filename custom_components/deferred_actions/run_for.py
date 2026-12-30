@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 from copy import deepcopy
 from itertools import pairwise
 from typing import Any
 
-from homeassistant.core import HomeAssistant, SupportsResponse
+from homeassistant.core import HomeAssistant, SupportsResponse, callback
 from homeassistant.exceptions import TemplateError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.template import Template, is_template_string
 
 from .const import INVERSE_ACTIONS
@@ -17,6 +19,7 @@ from .models import InvalidActionError, paired_end_targets
 from .targets import TARGET_KEYS, resolve_targets, static_enabled, uses_entity_targets
 
 _PAIRED = set(INVERSE_ACTIONS) | set(INVERSE_ACTIONS.values())
+_OFF_CONFIRMATION_SECONDS = 5
 
 
 def _action(step: dict) -> str | None:
@@ -351,10 +354,29 @@ def recovery_sequence(
     ], incomplete
 
 
-def confirmed_off(hass: HomeAssistant, sequence: list[dict]) -> bool:
-    """Check all paired targets, including those in a different service domain."""
-    return all(
-        hass.states.is_state(entity, "off")
-        for step in sequence
-        for entity in step["target"]["entity_id"]
-    )
+async def async_confirm_off(hass: HomeAssistant, sequence: list[dict]) -> bool:
+    """Wait for reports from all paired targets without repeating a command."""
+    entities = {entity for step in sequence for entity in step["target"]["entity_id"]}
+
+    def all_off() -> bool:
+        return all(hass.states.is_state(entity, "off") for entity in entities)
+
+    if all_off():
+        return True
+    changed = asyncio.Event()
+
+    @callback
+    def wake(_event):
+        changed.set()
+
+    unsubscribe = async_track_state_change_event(hass, list(entities), wake)
+    try:
+        async with asyncio.timeout(_OFF_CONFIRMATION_SECONDS):
+            while not all_off():
+                await changed.wait()
+                changed.clear()
+        return True
+    except TimeoutError:
+        return all_off()
+    finally:
+        unsubscribe()

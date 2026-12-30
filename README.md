@@ -150,7 +150,7 @@ Deferred Actions validates both sequences and saves a start record before the fi
 
 Deferred Actions can attempt to turn off devices that were known to be off beforehand. Recovery covers consecutive, directly targeted turn-on steps at the beginning of the start sequence. Each step is recorded immediately before dispatch, so a failed first call cannot trigger recovery of a later step that was never reached. The end sequence must consist of matching, enabled turn-off steps. A delay, condition or other action ends the set of starts eligible for automatic recovery. Disabled steps are ignored when planning recovery.
 
-Recovery attempts each eligible turn-off service independently, so one failing service cannot prevent another from running. If only some of the devices can be recovered, the job is marked failed so you can review it and check the equipment. An arbitrary end script could cause new side effects, so it is never run automatically to undo an uncertain start. Use independent safety controls on equipment that needs them.
+Recovery attempts each eligible turn-off service independently, so one failing service cannot prevent another from running. It waits up to five seconds for all paired devices to report off, without repeating the command. If recovery is incomplete or cannot be confirmed, the job is marked failed so you can review it and check the equipment. An arbitrary end script could cause new side effects, so it is never run automatically to undo an uncertain start. Use independent safety controls on equipment that needs them.
 
 For common actions, Deferred Actions can suggest a sensible opposite action automatically, including:
 

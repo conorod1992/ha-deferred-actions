@@ -87,7 +87,7 @@ from .models import (
     utc_now,
     validate_json,
 )
-from .run_for import confirmed_off
+from .run_for import async_confirm_off
 from .storage import DeferredActionsStorage
 from .targets import async_watch_targets, inspect_targets
 from .tasks import async_wait_for_task
@@ -745,7 +745,7 @@ class DeferredActionsManager:
                 if job.linkage.get("phase") == "recovering" and (
                     job.linkage.get("incomplete")
                     or warning
-                    or not confirmed_off(self.hass, job.sequence)
+                    or not await async_confirm_off(self.hass, job.sequence)
                 ):
                     raise ExecutionFailedError(
                         "Interrupted run_for start. Could not confirm complete recovery. Check the devices"

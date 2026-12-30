@@ -18,8 +18,8 @@ from .access import async_authorize, attribution
 from .const import DOMAIN
 from .models import DeferredActionsError, InvalidActionError, JobSelector
 from .run_for import (
+    async_confirm_off,
     build_sequences,
-    confirmed_off,
     recovery_sequence,
     start_segments,
     validate_end_services,
@@ -386,7 +386,7 @@ async def async_run_for(
                 try:
                     async with asyncio.timeout(10):
                         await async_run_recovery(manager.hass, recovery_runtime, context)
-                    compensated = not incomplete and confirmed_off(manager.hass, recovery)
+                    compensated = not incomplete and await async_confirm_off(manager.hass, recovery)
                 except (Exception, asyncio.CancelledError):
                     _LOGGER.exception("Failed to compensate run-for operation")
             try:
