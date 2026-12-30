@@ -5,6 +5,7 @@ from homeassistant.auth.const import GROUP_ID_READ_ONLY, GROUP_ID_USER
 from homeassistant.core import Context
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockUser
 
 from custom_components.deferred_actions.access import async_check_execution
@@ -73,6 +74,36 @@ async def test_creator_editor_and_requester(
     assert completed["attribution"]["run_requested_by_user_id"] == admin.user_id
     assert recorded[0].context.user_id == creator.user_id
     assert recorded[0].context.parent_id == creator.id
+
+
+async def test_user_running_a_script_keeps_their_own_permissions(hass, entry, recorded):
+    user = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
+    manager = entry.runtime_data.manager
+    existing = await manager.async_create(**CREATE, job_key="protected")
+    requests = {
+        "create": CREATE,
+        "run_for": {"duration": 120, "start_action": "switch.turn_on", "entity_id": "switch.probe"},
+        "extend": {"job_key": "protected", "duration": 120},
+        "create_safe": SAFE,
+    }
+    scripts = {
+        f"try_{action}": {"sequence": [{"action": f"{DOMAIN}.{action}", "data": data}]}
+        for action, data in requests.items()
+    }
+    assert await async_setup_component(hass, "script", {"script": scripts})
+    for action in ("create", "run_for", "extend"):
+        with pytest.raises(Unauthorized):
+            await hass.services.async_call(
+                "script", f"try_{action}", {}, context=Context(user_id=user.id), blocking=True
+            )
+    assert list(manager.jobs) == [existing["id"]]
+    assert manager.jobs[existing["id"]].revision == existing["revision"]
+    await hass.services.async_call(
+        "script", "try_create_safe", {}, context=Context(user_id=user.id), blocking=True
+    )
+    safe = manager.async_get(name=SAFE["name"])
+    assert safe["attribution"]["restricted"]
+    assert safe["attribution"]["created_by_user_id"] == user.id
 
 
 async def test_restricted_creation_and_revocation(hass, entry, recorded):

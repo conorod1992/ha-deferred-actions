@@ -675,6 +675,8 @@ Do not schedule Deferred Actions to reload its own configuration entry. Explicit
 
 Put `homeassistant.restart` or `homeassistant.stop` last in a sequence. If that request initiates shutdown, the scheduler gives it up to two seconds to return and save its outcome. **Completed** means HA accepted the request. It cannot confirm that the next startup succeeded.
 
+A script step with `stop` and `error: true` records a failed job and fires `deferred_actions_job_failed`. A normal script stop leaves the steps after it unexecuted.
+
 `completed` means the HA script finished. A false condition step that aborts the script or a sequence with every top-level step explicitly disabled is reported as `skipped`. HA evaluates templated `enabled` values as limited templates. Use a condition to check entity state. A single enabled action with no available discoverable targets can fail before dispatch. When only some targets are available or a sequence has multiple steps, check for a warning in the details. Use an explicit `target` for availability checks. For HA platforms and loaded entity components such as helpers, literal selectors in `data` and `data_template` also count as targets. Named scripts receive their service data as variables. Services outside those domains can also use those fields as ordinary data. Dynamic targets, nested scripts and physical device outcomes may be impossible to verify. Use explicit state checks and bounded retries only for actions you know are safe to repeat.
 
 Normal finished outcomes such as expiry, skipping and policy-driven misses use `terminal_reason`.
@@ -756,6 +758,8 @@ For callers that should only be allowed to schedule a restricted set of simple a
 ## Security
 
 The sidebar, management WebSocket commands, queue reads and unrestricted actions require an active administrator for user calls. Home Assistant system contexts without a user, including many automations, are trusted. A missing, disabled or demoted administrator account cannot run its unrestricted scheduled actions. Review scripts and automations you expose to others, including the inputs they accept.
+
+**A script runs with its caller’s permissions.** If a household member without administrator access runs a script that calls `deferred_actions.create`, `run_for` or `extend`, HA refuses that step, even if an administrator wrote the script. Use [`create_safe`](#restricted-scheduling-with-create_safe) for a permitted single action. For a fixed routine, an administrator can configure an automation that reacts to a specific helper and supplies its own action, target and duration. Limit who can trigger it and keep unrestricted action names, templates and job keys out of user input.
 
 An active non-admin can call `create_safe` for the configured actions on entities they can control. They need read access to condition inputs. Restricted jobs use `keep_all`. Execution rechecks the account, permissions and allowed action settings. This limits the direct call. It cannot constrain effects that other automations trigger in response.
 
