@@ -64,13 +64,10 @@ for (const kind of ["device", "area", "entity"]) {
     await panel.locator(".create-actions button").first().click();
     await panel.locator("input[name=name]").fill(name);
     const start = panel.locator("select[aria-label='Start action']");
-    const initial = await panel.evaluate((element) =>
-      element.hass.services.light?.turn_on ? "light" : "switch",
-    );
-    await expect(start).toHaveValue(initial + ".turn_on");
-    await expect(panel.locator("select[aria-label='End action']")).toHaveValue(initial + ".turn_off");
-    await start.selectOption("switch.turn_on");
-    await expect(panel.locator("select[aria-label='End action']")).toHaveValue("switch.turn_off");
+    const end = panel.locator("select[aria-label='End action']");
+    await expect(start).toBeDisabled();
+    await expect(start).toHaveValue("");
+    await expect(end).toHaveValue("");
     const target = panel.locator(".run-target ha-target-picker");
     await expect(target).toBeVisible();
     const legacy = target.locator("." + kind + "_id.add");
@@ -91,6 +88,14 @@ for (const kind of ["device", "area", "entity"]) {
     await expect(option).toBeVisible();
     await option.click();
     await expect(selectedLabel(target, label)).toBeVisible();
+    await expect(start).toHaveValue("switch.turn_on");
+    await expect(end).toHaveValue("switch.turn_off");
+    await expect(start.locator("option")).toHaveCount(3);
+    await expect(start).not.toContainText("light.turn_on");
+    await start.selectOption("switch.turn_off");
+    await expect(end).toHaveValue("switch.turn_on");
+    await start.selectOption("switch.turn_on");
+    await expect(end).toHaveValue("switch.turn_off");
     await expect
       .poll(() => panel.evaluate((element, key) => Boolean(element.runForTarget[key]?.length), kind + "_id"))
       .toBe(true);

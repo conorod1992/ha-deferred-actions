@@ -1,10 +1,11 @@
 import { DialogFocus } from "./dialog-focus";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { createJob, listJobs, operateJob, runFor, subscribeJobs, updateJob } from "./api";
+import { createJob, listJobs, operateJob, runFor, runForOptions, subscribeJobs, updateJob, type ActionPair } from "./api";
 import {
   assertSendable,
   fromYaml,
+  hasSelection,
   presentError,
   toYaml,
   UserFacingError,
@@ -33,13 +34,6 @@ type EditorMode = "visual" | "yaml";
 type ScheduleMode = "delay" | "absolute";
 type CreationKind = "later" | "run_for";
 type QuickDialog = { job: DeferredJob; kind: "reschedule" | "extend" | "snooze" | "duplicate" };
-const RUN_FOR_INVERSES: Record<string, string> = {
-  "light.turn_on": "light.turn_off",
-  "switch.turn_on": "switch.turn_off",
-  "fan.turn_on": "fan.turn_off",
-  "input_boolean.turn_on": "input_boolean.turn_off",
-  "media_player.media_play": "media_player.media_pause",
-};
 
 @customElement("deferred-actions-panel")
 export class DeferredActionsPanel extends LitElement {
@@ -65,8 +59,13 @@ export class DeferredActionsPanel extends LitElement {
   @state() private validUntil = "";
   @state() private editTime = "";
   @state() private runForTarget: VisualTarget = {};
-  @state() private runForStart = "light.turn_on";
-  @state() private runForEnd = "light.turn_off";
+  @state() private runForStart = "";
+  @state() private runForEnd = "";
+  @state() private runForPairs: ActionPair[] = [];
+  @state() private checkingTarget = false;
+  @state() private targetError?: string;
+  private chosenPair?: { start: string; end: string };
+  private targetRequest = 0;
   @state() private jobKey = "";
   @state() private previewDelay = 20;
   @state() private previewUnit = "minutes";
@@ -466,8 +465,12 @@ export class DeferredActionsPanel extends LitElement {
       }
     }
     this.runForTarget = {};
-    this.runForStart = this.hass.services?.light?.turn_on ? "light.turn_on" : "switch.turn_on";
-    this.runForEnd = RUN_FOR_INVERSES[this.runForStart] ?? "";
+    this.targetRequest++;
+    this.checkingTarget = false;
+    this.targetError = undefined;
+    this.chosenPair = undefined;
+    this.runForPairs = [];
+    this.runForStart = this.runForEnd = "";
     this.resolutionEntities = [...resolutionHints(job)];
     this.conditionFailure = job?.condition_failure ?? "skip";
     this.overduePolicy = job?.overdue_policy ?? "";
@@ -1008,7 +1011,7 @@ export class DeferredActionsPanel extends LitElement {
               }}
             >
               ${this.saving ? "Close" : "Cancel"}</button
-            ><button class="primary" ?disabled=${this.saving}>
+            ><button class="primary" ?disabled=${this.saving || (runForEditor && this.checkingTarget)}>
               ${this.saving ? "Saving…" : job ? "Save" : "Create"}
             </button>
           </div>
@@ -1104,7 +1107,55 @@ export class DeferredActionsPanel extends LitElement {
     </section>`;
   }
 
+  private async selectRunForTarget(target: VisualTarget): Promise<void> {
+    const request = ++this.targetRequest;
+    this.runForTarget = target;
+    this.runForPairs = [];
+    this.runForStart = this.runForEnd = "";
+    this.targetError = undefined;
+    this.checkingTarget = hasSelection(target);
+    if (!this.checkingTarget) {
+      this.chosenPair = undefined;
+      return;
+    }
+    try {
+      const pairs = await runForOptions(this.hass, target);
+      if (request !== this.targetRequest) return;
+      this.runForPairs = pairs;
+      const chosen = this.chosenPair;
+      if (chosen && this.actionsFor(chosen.start).includes(chosen.end)) {
+        this.runForStart = chosen.start;
+        this.runForEnd = chosen.end;
+        return;
+      }
+      this.chosenPair = undefined;
+      const pair = pairs.length === 1 ? pairs[0] : undefined;
+      // Never choose a physical access action or a domain in a mixed area on the user's behalf.
+      if (pair && !/^(?:cover|lock)\./.test(pair.start)) {
+        this.runForStart = pair.start;
+        this.runForEnd = pair.end;
+      }
+      if (!pairs.length)
+        this.targetError = "No matching action pair. Choose compatible entities or use explicit run_for sequences in HA.";
+    } catch (error) {
+      if (request !== this.targetRequest) return;
+      const reason = presentError(error);
+      this.targetError = reason.details ?? reason.message;
+    } finally {
+      if (request === this.targetRequest) this.checkingTarget = false;
+    }
+  }
+
+  private actionsFor(start: string): string[] {
+    const pair = this.runForPairs.find((p) => p.start === start || p.end === start);
+    return pair ? [pair.start, pair.end] : [];
+  }
+
   private renderRunForFields() {
+    const actions = this.runForPairs.flatMap((pair) => [pair.start, pair.end]);
+    const selected = this.runForPairs.find((p) => p.start === this.runForStart || p.end === this.runForStart);
+    const preview = selected && ((this.runForTarget.exclude && hasSelection(this.runForTarget.exclude)) || this.runForPairs.length > 1)
+      ? { entity_id: selected.entities } : this.runForTarget;
     return html`<section class="editor-section run-for-editor">
       <div class="section-head">
         <div>
@@ -1122,22 +1173,31 @@ export class DeferredActionsPanel extends LitElement {
               "target",
               this.runForTarget,
               (value) => {
-                this.runForTarget = value ?? {};
+                void this.selectRunForTarget(value ?? {});
               },
               this.narrow,
             )
           : fallbackTarget(this.hass, this.runForTarget, (value) => {
-              this.runForTarget = value;
+              void this.selectRunForTarget(value);
             })}
         <small>Choose entities, devices or areas. The same entities receive both actions.</small>
+        ${this.checkingTarget ? html`<small role="status">Checking available actions…</small>` : nothing}
+        ${this.targetError ? html`<small role="alert">${this.targetError}</small>` : nothing}
+        ${this.runForPairs.length > 1 && !selected
+          ? html`<small role="status">Choose which type of device to control.</small>` : nothing}
+        ${selected ? html`<small>Applies to ${selected.entities.map((id) =>
+          this.hass.states?.[id]?.attributes.friendly_name ?? id).join(", ")}.</small>` : nothing}
       </div>
       <div class="two">
-        ${this.renderService("Start action", this.runForStart, (action) => {
+        ${this.renderService("Start action", this.runForStart, actions, (action) => {
           this.runForStart = action;
-          this.runForEnd = RUN_FOR_INVERSES[action] ?? "";
+          const inverse = this.actionsFor(action).find((candidate) => candidate !== action);
+          this.runForEnd = inverse === "lock.unlock" ? "" : inverse ?? "";
+          this.chosenPair = { start: action, end: this.runForEnd };
         })}
-        ${this.renderService("End action", this.runForEnd, (action) => {
+        ${this.renderService("End action", this.runForEnd, this.actionsFor(this.runForStart), (action) => {
           this.runForEnd = action;
+          this.chosenPair = { start: this.runForStart, end: action };
         })}
       </div>
       <label
@@ -1167,11 +1227,11 @@ export class DeferredActionsPanel extends LitElement {
         </div></label
       >
       <div class="timeline">
-        <div><span>Now</span><strong>${this.actionLabel(this.runForStart, this.runForTarget)}</strong></div>
+        <div><span>Now</span><strong>${this.actionLabel(this.runForStart, preview)}</strong></div>
         <ha-icon icon="mdi:arrow-right"></ha-icon>
         <div>
           <span>After ${this.previewDelay} ${this.previewUnit}</span
-          ><strong>${this.actionLabel(this.runForEnd, this.runForTarget)}</strong>
+          ><strong>${this.actionLabel(this.runForEnd, preview)}</strong>
         </div>
       </div>
     </section>`;
@@ -1197,20 +1257,18 @@ export class DeferredActionsPanel extends LitElement {
     </details>`;
   }
 
-  private renderService(label: string, value: string, update: (next: string) => void) {
-    const actions = Object.entries(this.hass.services ?? {})
-      .flatMap(([domain, services]) => Object.keys(services).map((service) => `${domain}.${service}`))
-      .sort();
-    if (value && !actions.includes(value)) actions.unshift(value);
+  private renderService(label: string, value: string, actions: string[], update: (next: string) => void) {
     return html`<label
       >${label}<select
         aria-label=${label}
+        ?disabled=${!actions.length}
         required
         @change=${(event: Event) => update((event.currentTarget as HTMLSelectElement).value)}
       >
         <option value="" .selected=${!value}>Choose an action</option>
         ${actions.map(
-          (action) => html`<option value=${action} .selected=${action === value}>${action}</option>`,
+          (action) => html`<option value=${action} .selected=${action === value}
+            >${this.actionLabel(action, {})} · ${action.split(".")[0]?.replaceAll("_", " ")}</option>`,
         )}
       </select></label
     >`;
@@ -1363,7 +1421,8 @@ export class DeferredActionsPanel extends LitElement {
         if (
           !this.runForStart ||
           !this.runForEnd ||
-          !Object.values(this.runForTarget).some((ids) => ids?.length)
+          !hasSelection(this.runForTarget) ||
+          !this.actionsFor(this.runForStart).includes(this.runForEnd)
         )
           throw new UserFacingError("Choose a target, start action, and end action");
         this.saving = true;
@@ -1492,7 +1551,8 @@ export class DeferredActionsPanel extends LitElement {
   }
 
   private actionLabel(action: string, target: VisualTarget): string {
-    const verb = action.split(".").pop()?.replaceAll("_", " ") ?? "Run action";
+    if (!action) return "Choose an action";
+    const verb = action.split(".").pop()?.replace(/^media_/, "").replaceAll("_", " ") ?? "Run action";
     const label = verb.charAt(0).toUpperCase() + verb.slice(1);
     // Native pickers can leave empty lists in front of the active selection.
     const kinds = ["entity_id", "device_id", "area_id", "floor_id", "label_id"] as const;
@@ -1516,6 +1576,8 @@ export class DeferredActionsPanel extends LitElement {
   private editorPreview(job?: DeferredJob): string {
     const sequence =
       this.editor?.mode === "visual" ? this.visualActions : this.previewYamlList(this.actionYaml);
+    if (this.creationKind === "run_for" && !job && (!this.runForStart || !this.runForEnd))
+      return "Choose a target and two actions to preview the schedule.";
     if (this.creationKind === "run_for" && !job)
       return buildJobPreview({
         sequence: [],

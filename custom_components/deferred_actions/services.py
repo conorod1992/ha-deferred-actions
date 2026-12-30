@@ -20,6 +20,7 @@ from .models import DeferredActionsError, InvalidActionError, JobSelector
 from .run_for import (
     async_confirm_off,
     build_sequences,
+    panel_options,
     recovery_sequence,
     start_segments,
     validate_end_services,
@@ -480,6 +481,8 @@ async def async_dispatch(
     if {"attribution", "actor", "linkage", "restricted_user"} & data.keys():
         raise ValueError("Attribution is assigned by Home Assistant")
     if panel:
+        if operation == "run_for_options":
+            return panel_options(manager.hass, data.get("target"))
         offset = data.pop("offset", 0) if operation == "list" else 0
         if type(offset) is not int or offset < 0:
             raise ValueError("Invalid snapshot offset")

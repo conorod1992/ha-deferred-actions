@@ -59,6 +59,55 @@ describe("editor preview", () => {
   });
 });
 
+describe("run_for suggestions", () => {
+  const heater = { start: "switch.turn_on", end: "switch.turn_off", entities: ["switch.heater"] };
+  const lamp = { start: "light.turn_on", end: "light.turn_off", entities: ["light.desk"] };
+  const lock = { start: "lock.unlock", end: "lock.lock", entities: ["lock.front"] };
+  const picker = (callWS: ReturnType<typeof vi.fn>) => {
+    const panel = new DeferredActionsPanel() as unknown as {
+      hass: unknown;
+      selectRunForTarget: (target: object) => Promise<void>;
+      runForStart: string;
+      runForEnd: string;
+      checkingTarget: boolean;
+      chosenPair?: { start: string; end: string };
+    };
+    panel.hass = { callWS };
+    return panel;
+  };
+
+  it("discards stale suggestions and never treats exclusions as a target", async () => {
+    let finish!: (value: unknown) => void;
+    const callWS = vi.fn().mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce([heater]);
+    const panel = picker(callWS);
+    const pending = panel.selectRunForTarget({ entity_id: "light.desk" });
+    await panel.selectRunForTarget({ entity_id: "switch.heater" });
+    finish([lamp]);
+    await pending;
+    expect(panel.runForStart).toBe(heater.start);
+    expect(panel.runForEnd).toBe(heater.end);
+    expect(panel.checkingTarget).toBe(false);
+    await panel.selectRunForTarget({ entity_id: [], exclude: { entity_id: ["switch.heater"] } });
+    expect(panel.runForStart).toBe("");
+    expect(callWS).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps compatible explicit choices and leaves ambiguous or access actions unselected", async () => {
+    const panel = picker(vi.fn().mockResolvedValueOnce([heater, lamp])
+      .mockResolvedValueOnce([heater, lamp]).mockResolvedValueOnce([lock]));
+    await panel.selectRunForTarget({ area_id: "office" });
+    expect(panel.runForStart).toBe("");
+    panel.chosenPair = { start: lamp.end, end: lamp.start };
+    await panel.selectRunForTarget({ area_id: "studio" });
+    expect(panel.runForStart).toBe(lamp.end);
+    expect(panel.runForEnd).toBe(lamp.start);
+    await panel.selectRunForTarget({ entity_id: "lock.front" });
+    expect(panel.runForStart).toBe("");
+    expect(panel.runForEnd).toBe("");
+  });
+});
+
 // A closed dialog can outlive the browser request when a service is slow.
 it.each(["success", "failure"])("keeps a new draft independent of a late save %s", async (outcome) => {
   const panel = new DeferredActionsPanel() as unknown as Record<string, unknown>;

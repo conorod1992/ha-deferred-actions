@@ -1,4 +1,4 @@
-import { assertSendable } from "./editor-model";
+import { assertSendable, type VisualTarget } from "./editor-model";
 import type { DeferredJob, HomeAssistant, ListResponse, PushEvent } from "./types";
 
 const command = <T>(hass: HomeAssistant, operation: string, data: Record<string, unknown> = {}): Promise<T> => {
@@ -26,6 +26,9 @@ export const createJob = (
   hass: HomeAssistant,
   data: Record<string, unknown>,
 ): Promise<{ job: DeferredJob }> => command(hass, "create", data);
+export type ActionPair = { start: string; end: string; entities: string[] };
+export const runForOptions = (hass: HomeAssistant, target: VisualTarget): Promise<ActionPair[]> =>
+  command(hass, "run_for_options", { target });
 export const runFor = (hass: HomeAssistant, data: Record<string, unknown>): Promise<unknown> => {
   assertSendable(data);
   return hass.callService("deferred_actions", "run_for", data, undefined, true, true);

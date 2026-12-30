@@ -88,6 +88,41 @@ async def test_freeze_both_halves_after_exclusion(hass, entry, switches, flat):
     assert hass.states.is_state(spared.entity_id, "on")
 
 
+async def test_panel_choices_follow_registry_features_and_exclusions(
+    hass, entry, switches, hass_ws_client
+):
+    area = ar.async_get(hass).async_create("Kitchen")
+    registry = er.async_get(hass)
+    for domain, name in [("switch", "relay"), ("cover", "blind")]:
+        entity = registry.async_get_or_create(domain, "probe", name, suggested_object_id=name)
+        registry.async_update_entity(entity.entity_id, area_id=area.id)
+    hass.states.async_set("switch.relay", "off")
+    hass.states.async_set("cover.blind", "closed", {"supported_features": 1})
+    hass.services.async_register("cover", "open_cover", lambda _: None)
+    hass.services.async_register("cover", "close_cover", lambda _: None)
+    client = await hass_ws_client(hass)
+
+    async def options(index, target):
+        await client.send_json(
+            {"id": index, "type": f"{DOMAIN}/run_for_options", "data": {"target": target}}
+        )
+        return (await client.receive_json())["result"]
+
+    heater = {"start": "switch.turn_on", "end": "switch.turn_off", "entities": ["switch.relay"]}
+    blind = {"start": "cover.open_cover", "end": "cover.close_cover", "entities": ["cover.blind"]}
+    assert await options(1, {"area_id": area.id}) == [heater]
+    hass.states.async_set("cover.blind", "closed", {"supported_features": 3})
+    assert await options(2, {"area_id": area.id}) == [heater, blind]
+    assert await options(3, {"area_id": area.id, "exclude": {"entity_id": "cover.blind"}}) == [
+        heater
+    ]
+    assert await options(4, {"entity_id": ["switch.relay", "cover.blind"]}) == []
+    hass.services.async_remove("switch", "turn_off")
+    assert await options(5, {"area_id": area.id}) == [blind]
+    assert not switches and not entry.runtime_data.manager.jobs
+    await client.close()
+
+
 async def test_refuse_empty_or_unsafe_target(hass, entry, switches):
     for target in (
         {},

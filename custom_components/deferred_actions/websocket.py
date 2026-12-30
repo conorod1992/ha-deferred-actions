@@ -13,6 +13,7 @@ from .services import async_dispatch
 
 COMMANDS = (
     "list",
+    "run_for_options",
     "get",
     "create",
     "update",

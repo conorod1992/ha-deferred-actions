@@ -34,7 +34,7 @@ async def test_user_boundaries_and_disallowed_spoofing(
     with pytest.raises(Unauthorized):
         await async_dispatch(manager, "list", {}, Context(user_id="removed"))
     client = await hass_ws_client(hass, hass_read_only_access_token)
-    for index, name in enumerate(("list", "subscribe", "create"), 1):
+    for index, name in enumerate(("list", "subscribe", "create", "run_for_options"), 1):
         await client.send_json({"id": index, "type": f"{DOMAIN}/{name}"})
         result = await client.receive_json()
         assert not result["success"] and result["error"]["code"] == "unauthorized"

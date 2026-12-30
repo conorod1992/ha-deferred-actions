@@ -135,6 +135,7 @@ Deferred Actions validates both sequences and saves a start record before the fi
 
 **Choosing targets**
 
+- Pick the target first in the panel. The action lists show common pairs for the selected entities, including on/off switches, lights and fans. For a mixed area, pick the type of device to control and check the matching names. Locks and covers require an explicit choice. For custom services or parameters, call `deferred_actions.run_for` with explicit start and end sequences.
 - With the shorthand, the start and end must resolve to the same entities. Use explicit sequences if the two actions intentionally target different entities.
 - Choose specific targets. Empty selections, `all`, `none`, templated selectors and unknown device or area IDs prevent a paired start. Each direct paired end target must exist in HA's state machine or entity registry. A registered entity can still be loading.
 - `run_for` resolves area, device and entity registry selections when it creates the pair. Later changes to area membership leave that list unchanged. Services that address devices directly outside an HA entity platform keep their device IDs. Ordinary deferred jobs resolve registry IDs in `target` at execution.

@@ -7,6 +7,9 @@ from copy import deepcopy
 from itertools import pairwise
 from typing import Any
 
+from homeassistant.components.cover import CoverEntityFeature
+from homeassistant.components.media_player import MediaPlayerEntityFeature
+from homeassistant.const import ATTR_SUPPORTED_FEATURES
 from homeassistant.core import HomeAssistant, SupportsResponse, callback
 from homeassistant.exceptions import TemplateError
 from homeassistant.helpers import device_registry as dr
@@ -26,6 +29,19 @@ from .targets import (
 
 _PAIRED = set(INVERSE_ACTIONS) | set(INVERSE_ACTIONS.values())
 _OFF_CONFIRMATION_SECONDS = 5
+
+# These are suggestions for the panel's two parameter-free actions. They
+# never authorize an additional automatic recovery action.
+_PANEL_PAIRS = {
+    **INVERSE_ACTIONS,
+    "cover.open_cover": "cover.close_cover",
+    "lock.unlock": "lock.lock",
+    "humidifier.turn_on": "humidifier.turn_off",
+}
+_PAIR_FEATURES = {
+    "cover": CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE,
+    "media_player": MediaPlayerEntityFeature.PLAY | MediaPlayerEntityFeature.PAUSE,
+}
 
 
 def _action(step: dict) -> str | None:
@@ -64,6 +80,30 @@ def normalize_target(raw: Any) -> dict[str, Any]:
     if excluded := _selectors(raw.get("exclude", {})):
         target["exclude"] = excluded
     return target
+
+
+def panel_options(hass: HomeAssistant, raw: Any) -> list[dict[str, Any]]:
+    """Offer pairs for the selected entities using the same rules as dispatch."""
+    target = normalize_target(raw)
+    options = []
+    for start, end in _PANEL_PAIRS.items():
+        domain, _, service = start.partition(".")
+        if not hass.services.has_service(domain, service) or not hass.services.has_service(
+            domain, end.partition(".")[2]
+        ):
+            continue
+        entities = sorted(resolve_targets(hass, start, target))
+        if not entities or any(not entity.startswith(f"{domain}.") for entity in entities):
+            continue
+        required = _PAIR_FEATURES.get(domain, 0)
+        if any(
+            (state := hass.states.get(entity)) is None
+            or (state.attributes.get(ATTR_SUPPORTED_FEATURES, 0) & required) != required
+            for entity in entities
+        ):
+            continue
+        options.append({"start": start, "end": end, "entities": entities})
+    return options
 
 
 def _freeze(hass: HomeAssistant, sequence: list[dict], *, starting: bool = False) -> list[dict]:

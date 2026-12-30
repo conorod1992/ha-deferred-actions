@@ -1,9 +1,15 @@
 import { dump, JSON_SCHEMA, load } from "js-yaml";
 
 export type EditorList = Record<string, unknown>[];
-export type VisualTarget = Partial<
+type Selectors = Partial<
   Record<"entity_id" | "device_id" | "area_id" | "floor_id" | "label_id", string | string[]>
 >;
+export type VisualTarget = Selectors & { exclude?: Selectors };
+
+export function hasSelection(target: VisualTarget): boolean {
+  return Object.entries(target).some(([kind, ids]) =>
+    kind !== "exclude" && (typeof ids === "string" || Array.isArray(ids)) && ids.length > 0);
+}
 
 export const toYaml = (value: EditorList): string =>
   dump(value, { schema: JSON_SCHEMA, noRefs: true, lineWidth: -1 });
