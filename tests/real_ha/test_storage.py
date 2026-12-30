@@ -124,6 +124,36 @@ async def test_duplicate_ids_retained_without_running_and_backup_preserved(hass)
     assert await hass.async_add_executor_job(backup.read_bytes) == original
 
 
+async def test_reupgrade_keeps_every_distinct_private_backup(hass, freezer):
+    path = Path(DeferredActionsStorage(hass)._store.path)
+    originals = set()
+    for name in ("Original", "Changed", "Changed again", "Changed"):
+        row = {**_valid_record(), "name": name}
+        originals.add(await hass.async_add_executor_job(_write_store, path, [row], 3))
+        jobs, rejected = await DeferredActionsStorage(hass).async_load()
+        assert not rejected and jobs["valid"].name == name
+
+    def snapshots():
+        files = list(path.parent.glob(f"{path.name}.v1.3*.bak"))
+        assert len(files) == 3 and all(not f.stat().st_mode & 0o077 for f in files)
+        return {f.read_bytes() for f in files}
+
+    assert await hass.async_add_executor_job(snapshots) == originals
+
+
+async def test_backup_failure_preserves_downgraded_queue(hass):
+    store = DeferredActionsStorage(hass)
+    path = Path(store._store.path)
+    original = await hass.async_add_executor_job(_write_store, path, [_valid_record()], 3)
+    with patch("os.fsync", side_effect=OSError("disk full")), pytest.raises(ConfigEntryNotReady):
+        await store.async_load()
+    assert await hass.async_add_executor_job(path.read_bytes) == original
+    backup = path.with_name(f"{path.name}.v1.3.bak")
+    assert not await hass.async_add_executor_job(backup.exists)
+    await store.async_load()
+    assert await hass.async_add_executor_job(backup.read_bytes) == original
+
+
 async def test_upgrade_v181_rebuilds_indexes_preserves_input_and_quarantine(hass):
     store = DeferredActionsStorage(hass)
     path = Path(store._store.path)

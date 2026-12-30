@@ -761,7 +761,7 @@ A client-supplied source label cannot grant permissions. An administrator adopti
 2. Install the updated custom component and restart HA. Review **Settings → System → Repairs** and the panel. Older panel jobs without an authenticated creator remain scheduled in HA's system context. Review each flagged job, then save an edit as an administrator to adopt it or cancel it. The original owner cannot be recovered from an old record.
 3. If rollback is needed, stop Home Assistant first. Preserve a separate copy of the current data. Restore a matching previous component and storage backup together, or restore the full HA backup. For v1.8.1, the automatic pre-migration copy is `.storage/deferred_actions.jobs.v1.3.bak`. Restore its contents to `.storage/deferred_actions.jobs` only while stopped. Account for actions created or already run since that backup. Restored timers can run again on startup.
 
-The automatic copy is created privately before converting a previous queue format. An existing different backup blocks migration. Preserve it separately before moving it aside. A queue backup contains private job data. Keep it protected.
+The automatic copy is created privately before converting a previous queue format. After a downgrade, upgrading changed data creates a separate copy with a UTC timestamp and counter, such as `.storage/deferred_actions.jobs.v1.3.20261230T140000000000Z-1.bak`. Identical backups are reused. Choose the copy matching the version and queue you intend to restore. Keep these files private.
 
 ---
 

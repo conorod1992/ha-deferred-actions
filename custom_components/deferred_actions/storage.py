@@ -8,6 +8,8 @@ import math
 import os
 from collections import Counter
 from copy import deepcopy
+from datetime import UTC, datetime
+from itertools import count
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -36,6 +38,34 @@ def _finite_number(value: str) -> float:
     if not math.isfinite(number):
         raise ValueError("Non-finite number in Deferred Actions storage")
     return number
+
+
+def _backup_queue(path: Path, minor: int, original: bytes) -> None:
+    """Keep distinct pre-upgrade snapshots, including after a downgrade."""
+    prefix = f"{path.name}.v{STORAGE_VERSION}.{minor}"
+    first = path.with_name(f"{prefix}.bak")
+    # A setup retry after a failed migration need not create another copy.
+    for existing in (first, *path.parent.glob(f"{prefix}.*.bak")):
+        if not existing.is_symlink() and existing.is_file() and existing.read_bytes() == original:
+            return
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    for index in count():
+        backup = first if not index else path.with_name(f"{prefix}.{stamp}-{index}.bak")
+        try:
+            fd = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            continue
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(original)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except OSError:
+            # Only this attempt owns this exclusive file. Never reuse an
+            # incomplete backup or one whose flush failed on the next boot.
+            backup.unlink(missing_ok=True)
+            raise
+        return
 
 
 def _read_queue(path: Path, *, initial: bool = True) -> dict[str, Any]:
@@ -79,17 +109,7 @@ def _read_queue(path: Path, *, initial: bool = True) -> dict[str, Any]:
         raw["_upgrade"] = True
         # Keep the original contents, including quarantined records, before
         # converting older rows. Never replace a previous upgrade backup.
-        backup = path.with_name(f"{path.name}.v{STORAGE_VERSION}.{minor}.bak")
-        try:
-            with os.fdopen(
-                os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb"
-            ) as stream:
-                stream.write(original)
-        except FileExistsError:
-            if backup.read_bytes() != original:
-                raise ValueError(
-                    "A different upgrade backup exists. Preserve it and move it aside"
-                ) from None
+        _backup_queue(path, minor, original)
     return raw
 
 
