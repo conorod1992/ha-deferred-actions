@@ -83,24 +83,31 @@ _DURATION_FIELDS = ("days", "hours", "minutes", "seconds", "milliseconds")
 
 
 def _duration_schema(number_validator):
-    def parse_clock(value):
-        if not isinstance(value, str) or not (
-            match := re.fullmatch(r"(-?)([0-9]{2,9}):([0-5][0-9]):([0-5][0-9])", value)
+    mapping = vol.Schema(
+        {vol.Optional(key): number_validator for key in _DURATION_FIELDS},
+        extra=vol.PREVENT_EXTRA,
+    )
+
+    def parse(value):
+        if isinstance(value, dict):
+            return mapping(value)
+        if isinstance(value, str):
+            value = value.strip()
+        if isinstance(value, (int, float)) or (
+            isinstance(value, str) and re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", value)
         ):
-            raise vol.Invalid("Use HH:MM:SS or a duration mapping")
+            return {"seconds": number_validator(value)}
+        if not isinstance(value, str) or not (
+            match := re.fullmatch(r"(-?)([0-9]{1,9}):([0-5][0-9])(?::([0-5][0-9]))?", value)
+        ):
+            raise vol.Invalid("Use seconds, H:MM, H:MM:SS or a duration mapping")
         sign, hours, minutes, seconds = match.groups()
         if sign and number_validator is not _SIGNED_NUMBER:
             raise vol.Invalid("A duration must not be negative")
-        total = int(hours) * 3600 + int(minutes) * 60 + int(seconds)
+        total = int(hours) * 3600 + int(minutes) * 60 + int(seconds or 0)
         return {"seconds": -total if sign else total}
 
-    return vol.Any(
-        vol.Schema(
-            {vol.Optional(key): number_validator for key in _DURATION_FIELDS},
-            extra=vol.PREVENT_EXTRA,
-        ),
-        parse_clock,
-    )
+    return parse
 
 
 _DURATION_SCHEMA = _duration_schema(_NONNEGATIVE_NUMBER)

@@ -314,7 +314,7 @@ When using the **sidebar UI**, choose the date and time normally.
 
 For actions and the panel, `execute_at` and `valid_until` accept ISO datetimes. Include an offset for an exact instant, for example `2030-08-02T23:00:00+01:00`. Without an offset, `2030-08-02T23:00:00` uses Home Assistant's configured time zone. A local time in a daylight-saving gap is invalid. If the clock repeats an hour, supply an explicit offset to choose which occurrence to use.
 
-A single action mapping is valid wherever a sequence is accepted. Durations accept a mapping such as `{minutes: 20}` or quoted `"00:20:00"`. Only `extend` accepts a negative duration.
+A single action mapping is valid wherever a sequence is accepted. For a 20-minute duration use `{minutes: 20}`, `"00:20:00"`, `"0:20:00"`, `"00:20"` or `1200` seconds. Quote clock strings in YAML. Two fields mean hours and minutes. A number or numeric string means seconds. Only `extend` accepts a negative duration.
 
 ---
 

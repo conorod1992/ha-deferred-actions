@@ -125,9 +125,77 @@ async def test_ha_clock_gap_and_fold(call, hass, freezer):
 
 
 async def test_clock_duration_rejects_bad_fields(call):
-    for delay in ("-00:01:00", "00:60:00", "1:30", "00:01:60", "00:00:00"):
+    for delay in (
+        "-00:01:00",
+        "00:60:00",
+        "1:3",
+        "00:01:60",
+        "00:00:00",
+        -1,
+        "-120",
+        True,
+        float("nan"),
+        "inf",
+        "1e90",
+        10**60,
+        "999999999:59:59",
+    ):
         with pytest.raises((ServiceValidationError, vol.Invalid)):
             await call("create", **{**CREATE, "delay": delay})
+
+
+@pytest.mark.parametrize("duration", ["0:20:00", "00:20", 1200, "1200", {"minutes": 20}])
+@pytest.mark.parametrize("panel", [False, True])
+async def test_duration_forms_across_transports(
+    hass, entry, recorded, hass_ws_client, call, freezer, duration, panel
+):
+    client = await hass_ws_client(hass) if panel else None
+    freezer.move_to("2026-01-05T00:00:00+00:00")
+    seq = 0
+
+    async def invoke(operation, **data):
+        nonlocal seq
+        if not client:
+            return await call(operation, **data)
+        seq += 1
+        await client.send_json({"id": seq, "type": f"{DOMAIN}/{operation}", "data": data})
+        response = await client.receive_json()
+        assert response["success"], response
+        return response["result"]["job"]
+
+    try:
+        expected = "2026-01-05T00:20:00Z"
+        job = await invoke("create", **{**CREATE, "delay": duration, "overdue_grace": duration})
+        assert job["execute_at"] == expected
+        selector = {"job_id": job["id"]}
+        for action in ("update", "reschedule", "duplicate"):
+            assert (await invoke(action, **selector, delay=duration))["execute_at"] == expected
+        await invoke("pause", **selector)
+        assert (await invoke("resume", **selector, delay=duration))["execute_at"] == expected
+        await invoke("snooze", **selector, duration=duration)
+        assert (await invoke("extend", **selector, duration="-0:20"))["execute_at"] == expected
+        for offset in (duration, -1200):
+            updated = await invoke("extend", **selector, duration=offset)
+        assert updated["execute_at"] == expected
+        if not panel:
+            pair = await invoke(
+                "run_for",
+                duration=duration,
+                start_sequence=CREATE["sequence"],
+                end_sequence=CREATE["sequence"],
+            )
+            assert pair["execute_at"] == expected and len(recorded) == 1
+            safe = await invoke(
+                "create_safe",
+                name="Safe",
+                delay=duration,
+                action="switch.turn_off",
+                target_entities=["switch.probe"],
+            )
+            assert safe["execute_at"] == expected
+    finally:
+        if client:
+            await client.close()
 
 
 async def test_atomic_time_and_expiry_edits(call, hass, freezer, entry):
