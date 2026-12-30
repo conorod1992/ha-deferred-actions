@@ -88,6 +88,35 @@ async def test_freeze_both_halves_after_exclusion(hass, entry, switches, flat):
     assert hass.states.is_state(spared.entity_id, "on")
 
 
+@pytest.mark.parametrize("exclude_group", [True, False])
+async def test_freeze_group_members_before_subtracting_exclusions(
+    hass, entry, switches, exclude_group
+):
+    hass.states.async_set("switch.spare", "off")
+    members = ["switch.heater", "switch.spare"]
+    hass.states.async_set("group.room", "off", {"entity_id": members})
+    hass.states.async_set("group.exempt", "off", {"entity_id": ["switch.spare"]})
+    timer = await run(
+        hass,
+        {
+            "duration": 120,
+            "start_action": "switch.turn_on",
+            "target": {
+                "entity_id": members if exclude_group else "group.room",
+                "exclude": {"entity_id": "group.exempt" if exclude_group else "switch.spare"},
+            },
+        },
+    )
+    assert timer["job"]["sequence"][0]["target"] == {"entity_id": ["switch.heater"]}
+    assert hass.states.is_state("switch.spare", "off")
+    hass.states.async_set("group.room", "on", {"entity_id": ["switch.spare"]})
+    hass.states.async_set("switch.spare", "on")
+    await entry.runtime_data.manager.async_execute_now(timer["job"]["id"])
+    assert hass.states.is_state("switch.spare", "on")
+    assert hass.states.is_state("switch.heater", "off")
+    assert switches == ["turn_on", "turn_off"]
+
+
 async def test_panel_choices_follow_registry_features_and_exclusions(
     hass, entry, switches, hass_ws_client
 ):

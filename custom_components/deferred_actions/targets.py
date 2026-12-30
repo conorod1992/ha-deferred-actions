@@ -150,7 +150,9 @@ def _normalize_ids(hass: HomeAssistant, target: dict[str, Any]) -> dict[str, Any
     return selection
 
 
-def _select(hass: HomeAssistant, action: str, target: dict[str, Any]) -> SelectedEntities | None:
+def _select(
+    hass: HomeAssistant, action: str, target: dict[str, Any], *, expand_group: bool = False
+) -> SelectedEntities | None:
     domain, _, service = action.lower().partition(".")
     selection = _normalize_ids(hass, target)
     if selection is None:
@@ -167,7 +169,7 @@ def _select(hass: HomeAssistant, action: str, target: dict[str, Any]) -> Selecte
     else:
         kwargs = {"hass": hass} if "hass" in ServiceCall.__slots__ else {}
         selector = ServiceCall(domain=domain, service=service, data=selection, **kwargs)
-    return async_extract_referenced_entity_ids(hass, selector, expand_group=False)
+    return async_extract_referenced_entity_ids(hass, selector, expand_group=expand_group)
 
 
 def validate_reload_targets(hass: HomeAssistant, sequence: list[dict]) -> None:
@@ -246,9 +248,14 @@ def resolve_targets(hass: HomeAssistant, action: str, target: dict[str, Any]) ->
             # (e.g. hidden entities). Literal entity subtraction is exact.
             if set(excluded) != {"entity_id"}:
                 raise InvalidActionError("This HA version can only exclude individual entities")
-            subtract = omit.referenced
+            expanded = _select(hass, action, excluded, expand_group=True)
+            if expanded is None or not expanded.referenced:
+                raise InvalidActionError("No matching entities in excluded run_for targets")
+            subtract = expanded.referenced
             target = {key: value for key, value in target.items() if key != "exclude"}
-    selection = _select(hass, action, target)
+    # HA entity services expand generic groups before applying exclusions.
+    # Freeze their members now so later edits cannot widen either half.
+    selection = _select(hass, action, target, expand_group=True)
     return (
         set()
         if selection is None or _missing_selection(selection)

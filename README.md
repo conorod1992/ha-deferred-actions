@@ -143,7 +143,7 @@ Deferred Actions validates both sequences and saves a start record before the fi
 - With the shorthand, the start and end must resolve to the same entities. Use explicit sequences if the two actions intentionally target different entities.
 - Choose specific targets. Empty selections, `all`, `none`, templated selectors and unknown device or area IDs prevent a paired start. Each direct paired end target must exist in HA's state machine or entity registry. A registered entity can still be loading.
 - `run_for` resolves area, device and entity registry selections when it creates the pair. Later changes to area membership leave that list unchanged. Services that address devices directly outside an HA entity platform keep their device IDs. Ordinary deferred jobs resolve registry IDs in `target` at execution.
-- For paired entity actions, `target.exclude` removes selections **before** the start and end targets are saved. HA versions with native exclusions support area, device, floor and label exclusions as well as entities. Older versions can exclude individual entities. Unknown exclusions and selections with no remaining matches are rejected.
+- For paired entity actions, `target.exclude` removes selections **before** the start and end targets are saved. HA versions with native exclusions support area, device, floor and label exclusions as well as entities. Older versions can exclude entity IDs. HA expands generic groups into members during selection. Unknown exclusions and selections with no remaining matches are rejected.
 
 **Checks before starting**
 
