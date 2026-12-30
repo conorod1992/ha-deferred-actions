@@ -1071,7 +1071,7 @@ class DeferredActionsManager:
         return _PreparedCreate(job, mode, reservation_token)
 
     async def _restore_uncertain_start_locked(self) -> None:
-        """Replace a cancelled or unverified write with the prior snapshot."""
+        """Persist the corrected start state after a cancelled or unverified write."""
 
         # Store can finish writing before cancellation or a readback error. A restart
         # before the normal retry could recover a step we never dispatched,
@@ -1156,9 +1156,13 @@ class DeferredActionsManager:
                 self.jobs[job.id] = job
             try:
                 await self._save_and_schedule_locked()
-            except (StorageError, OSError):
+            except (StorageError, OSError, asyncio.CancelledError) as err:
                 if not compensated:
                     self._unpublished[job.id] = "job_failed"
+                if isinstance(err, asyncio.CancelledError):
+                    # The turn-off has already been attempted. Save its outcome
+                    # before a restart can replay the previous start marker.
+                    await self._restore_uncertain_start_locked()
                 return
             if not compensated:
                 self._notify("job_failed", job)

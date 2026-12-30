@@ -117,6 +117,54 @@ async def test_partial_start_and_failed_compensation(hass, entry, switches, fail
         assert hass.states.is_state("switch.heater", "off")
 
 
+@pytest.mark.parametrize("fails", [False, True])
+@pytest.mark.parametrize("interruptions", [1, 2])
+async def test_cancelled_settlement_preserves_start_error_and_failure_event(
+    hass, entry, switches, monkeypatch, fails, interruptions
+):
+    manager = entry.runtime_data.manager
+    store = manager._storage._store
+    save = store.async_save
+    events = []
+    manager.async_subscribe(lambda event: events.append(event["event"]))
+    cancelled = 0
+
+    async def interrupt_settlement(snapshot):
+        nonlocal cancelled
+        if not manager._start_intents and cancelled < interruptions:
+            cancelled += 1
+            raise asyncio.CancelledError
+        await save(snapshot)
+
+    async def fail_start(call):
+        raise HomeAssistantError("start failed after dispatch")
+
+    async def fail_off(call):
+        switches.append(call.service)
+        raise HomeAssistantError("turn-off failed")
+
+    monkeypatch.setattr(store, "async_save", interrupt_settlement)
+    hass.services.async_register("probe", "fail", fail_start)
+    if fails:
+        hass.services.async_register("switch", "turn_off", fail_off)
+    with pytest.raises(HomeAssistantError, match="start failed after dispatch"):
+        await run(hass, pair())
+    assert cancelled == interruptions
+    if interruptions == 2:
+        assert manager._retry_delay and "job_failed" not in events
+        await manager._async_retry_storage(utc_now())
+    assert not manager._retry_delay and not manager._start_intents
+    assert switches == ["turn_on", "turn_off"]
+    jobs, rejected = await DeferredActionsStorage(hass).async_load()
+    assert not rejected
+    if fails:
+        (job,) = jobs.values()
+        assert job.status == "failed" and job.linkage["phase"] == "review"
+        assert events.count("job_failed") == 1
+    else:
+        assert not jobs and "job_failed" not in events
+
+
 async def test_journal_before_first_effect_and_recover_after_crash(hass, entry, switches, recorded):
     manager = entry.runtime_data.manager
 
