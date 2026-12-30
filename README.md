@@ -146,6 +146,7 @@ Deferred Actions validates both sequences and saves a start record before the fi
 - Choose specific targets. Empty selections, `all`, `none`, templated selectors and unknown device or area IDs prevent a paired start. Each direct paired end target must exist in HA's state machine or entity registry. A registered entity can still be loading.
 - `run_for` resolves area, device and entity registry selections when it creates the pair. Later changes to area membership leave that list unchanged. Services that address devices directly outside an HA entity platform keep their device IDs. Ordinary deferred jobs resolve registry IDs in `target` at execution.
 - For paired entity actions, `target.exclude` removes selections **before** the start and end targets are saved. HA versions with native exclusions support area, device, floor and label exclusions as well as entities. Older versions can exclude entity IDs. HA expands generic groups into members during selection. Unknown exclusions and selections with no remaining matches are rejected.
+- **Run for a while** omits disabled entities when building an area or label selection. If you later enable an entity, it can appear in new timers. Existing timers and interrupted-start recovery keep their saved target IDs, even if an entity is disabled after the start.
 
 **Device-specific timers**
 
@@ -267,6 +268,12 @@ Recovery runs after Home Assistant has started. Each eligible scheduled job can 
 **Short deadlines take priority.** The extra wait applies only if the entire remaining startup period fits inside the job's execution window with more than two seconds left for dispatch. Otherwise, a partially available job can start immediately. If the first step is completely blocked, the normal readiness timeout and deadline checks still apply. A slow storage write or a sleeping host can still cause a job to miss its deadline.
 
 **During normal operation**, only the first enabled step can hold up an ordinary script. If its service is registered and some targets are available, the scheduler starts the original script immediately. HA controls the order of subsequent steps and how they handle errors. The scheduler does not replay the script when a missing device returns. During recovery of an interrupted run-for start, independent turn-offs can begin as soon as one is ready, even during startup. Incomplete recovery is reported as failed.
+
+**Disabled and unavailable entities**
+
+When HA selects entities indirectly through an area, floor, device or label, Deferred Actions ignores entries marked disabled in HA's entity registry. For example, a disabled Lounge light will not delay a job for the other Lounge lights or trigger a failure alert. This applies whether the user, the device or the integration disabled the entity.
+
+An enabled light that is offline still counts. The usual readiness checks and partial-failure alerts apply. Naming an entity explicitly also keeps it in the checks, even if an area selection includes the same entity. If no eligible targets remain, the panel offers no timer for that selection. A scheduled device command can wait for a match and then fail or miss its deadline.
 
 Set `target_ready_timeout` to a value from 0 to 600 seconds. Zero disables waiting. The overdue policy, grace period and **Don't run after** deadline still apply. The wait never extends them.
 
