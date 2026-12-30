@@ -4,15 +4,31 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
+import re
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.core import Context, HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from .const import DOMAIN, INVERSE_ACTIONS
-from .models import DeferredActionsError
+from .access import async_authorize, attribution
+from .const import DOMAIN
+from .models import DeferredActionsError, InvalidActionError, JobSelector
+from .run_for import (
+    RECOVERY_DISPATCH_SECONDS,
+    async_confirm_off,
+    build_sequences,
+    panel_options,
+    panel_plan,
+    recovery_sequence,
+    start_segments,
+    validate_end_services,
+)
+from .targets import TARGET_KEYS, inspect_targets
+from .tasks import async_wait_for_task, mark_execution
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,22 +47,70 @@ SERVICE_NAMES = (
     "pause",
     "resume",
     "execute_now",
+    "stop",
     "duplicate",
     "cancel_all",
     "delete_history",
     "cleanup_history",
 )
 
-_NONNEGATIVE_NUMBER = vol.All(vol.Coerce(float), vol.Range(min=0))
-_SIGNED_NUMBER = vol.Coerce(float)
+
+def _finite_duration(value: Any) -> float:
+    """Accept numeric input and template strings, never booleans or infinity."""
+    if isinstance(value, bool):
+        raise vol.Invalid("Expected a numeric duration")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as err:
+        raise vol.Invalid("Expected a numeric duration") from err
+    if not math.isfinite(number):
+        raise vol.Invalid("Expected a finite duration")
+    return number
+
+
+def _whole_number(value: Any) -> int:
+    """A fractional or boolean revision must never match by truncation."""
+    if isinstance(value, str) and re.fullmatch(r"[0-9]+", value.strip()):
+        try:
+            return int(value)
+        except ValueError as err:
+            raise vol.Invalid("Expected a whole number") from err
+    if type(value) is int or (isinstance(value, float) and value.is_integer()):
+        return int(value)
+    raise vol.Invalid("Expected a whole number")
+
+
+_NONNEGATIVE_NUMBER = vol.All(_finite_duration, vol.Range(min=0))
+_SIGNED_NUMBER = _finite_duration
 _DURATION_FIELDS = ("days", "hours", "minutes", "seconds", "milliseconds")
 
 
 def _duration_schema(number_validator):
-    return vol.Schema(
+    mapping = vol.Schema(
         {vol.Optional(key): number_validator for key in _DURATION_FIELDS},
         extra=vol.PREVENT_EXTRA,
     )
+
+    def parse(value):
+        if isinstance(value, dict):
+            return mapping(value)
+        if isinstance(value, str):
+            value = value.strip()
+        if isinstance(value, (int, float)) or (
+            isinstance(value, str) and re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?", value)
+        ):
+            return {"seconds": number_validator(value)}
+        if not isinstance(value, str) or not (
+            match := re.fullmatch(r"(-?)([0-9]{1,9}):([0-5][0-9])(?::([0-5][0-9]))?", value)
+        ):
+            raise vol.Invalid("Use seconds, H:MM, H:MM:SS or a duration mapping")
+        sign, hours, minutes, seconds = match.groups()
+        if sign and number_validator is not _SIGNED_NUMBER:
+            raise vol.Invalid("A duration must not be negative")
+        total = int(hours) * 3600 + int(minutes) * 60 + int(seconds or 0)
+        return {"seconds": -total if sign else total}
+
+    return parse
 
 
 _DURATION_SCHEMA = _duration_schema(_NONNEGATIVE_NUMBER)
@@ -56,20 +120,32 @@ _NULLABLE_TIMESTAMP = vol.Any(None, str, datetime)
 _OVERDUE_POLICY = vol.In(("execute", "skip", "execute_within_grace"))
 _CONFLICT_MODE = vol.In(("keep_all", "replace_same_key", "cancel_same_key", "reject_same_key"))
 _NONEMPTY_STRING = vol.All(str, lambda value: value.strip(), vol.Length(min=1))
-_JOB_ID_ONLY = vol.Schema({vol.Required("job_id"): str}, extra=vol.PREVENT_EXTRA)
+_SEQUENCE = vol.Any(list, vol.All(dict, lambda item: [item]))
+_CONDITIONS = vol.Any(list, vol.All(vol.Any(dict, str), lambda item: [item]))
+
+
+def _selector_fields(key="job_key"):
+    return {
+        vol.Exclusive("job_id", "selector"): _NONEMPTY_STRING,
+        vol.Exclusive(key, "selector"): _NONEMPTY_STRING,
+        vol.Optional("expected_revision"): vol.All(_whole_number, vol.Range(min=1)),
+    }
+
+
+_JOB_SELECTOR = vol.Schema(_selector_fields(), extra=vol.PREVENT_EXTRA)
 
 _CREATE_FIELDS = {
     vol.Required("name"): _NONEMPTY_STRING,
-    vol.Required("sequence"): list,
+    vol.Required("sequence"): _SEQUENCE,
     vol.Optional("execute_at"): _TIMESTAMP,
     vol.Optional("delay"): _DURATION_SCHEMA,
-    vol.Optional("conditions"): list,
+    vol.Optional("conditions"): _CONDITIONS,
     vol.Optional("condition_failure"): vol.In(("skip", "cancel", "fail")),
-    vol.Optional("overdue_policy"): _OVERDUE_POLICY,
-    vol.Optional("overdue_grace"): _DURATION_SCHEMA,
-    vol.Optional("valid_until"): _TIMESTAMP,
+    vol.Optional("overdue_policy"): vol.Any(None, _OVERDUE_POLICY),
+    vol.Optional("overdue_grace"): vol.Any(None, _DURATION_SCHEMA),
+    vol.Optional("valid_until"): _NULLABLE_TIMESTAMP,
     vol.Optional("description"): vol.Any(None, str),
-    vol.Optional("job_key"): vol.Any(None, str),
+    vol.Optional("job_key"): vol.Any(None, _NONEMPTY_STRING),
     vol.Optional("tags"): [str],
     vol.Optional("source"): str,
     vol.Optional("target_entities"): [str],
@@ -88,10 +164,10 @@ SERVICE_SCHEMAS = {
             vol.Optional("execute_at"): _TIMESTAMP,
             vol.Optional("delay"): _DURATION_SCHEMA,
             vol.Optional("description"): vol.Any(None, str),
-            vol.Optional("job_key"): vol.Any(None, str),
+            vol.Optional("job_key"): vol.Any(None, _NONEMPTY_STRING),
             vol.Optional("tags"): [str],
             vol.Optional("conflict_mode"): _CONFLICT_MODE,
-            vol.Optional("conditions"): list,
+            vol.Optional("conditions"): _SEQUENCE,
             vol.Optional("condition_failure"): vol.In(("skip", "cancel", "fail")),
             vol.Optional("overdue_policy"): _OVERDUE_POLICY,
             vol.Optional("overdue_grace"): _DURATION_SCHEMA,
@@ -104,22 +180,26 @@ SERVICE_SCHEMAS = {
             vol.Optional("name"): _NONEMPTY_STRING,
             vol.Required("duration"): _DURATION_SCHEMA,
             vol.Optional("start_action"): str,
+            vol.Optional("panel_entities"): [str],
             vol.Optional("end_action"): str,
-            vol.Optional("start_sequence"): list,
-            vol.Optional("end_sequence"): list,
+            vol.Optional("start_sequence"): _SEQUENCE,
+            vol.Optional("end_sequence"): _SEQUENCE,
+            vol.Optional("overdue_policy"): _OVERDUE_POLICY,
+            vol.Optional("overdue_grace"): _DURATION_SCHEMA,
             vol.Optional("description"): vol.Any(None, str),
-            vol.Optional("job_key"): vol.Any(None, str),
+            vol.Optional("job_key"): vol.Any(None, _NONEMPTY_STRING),
             vol.Optional("tags"): [str],
             vol.Optional("conflict_mode"): _CONFLICT_MODE,
-            vol.Optional("entity_id"): vol.Any(str, [str]),
+            **{vol.Optional(key): vol.Any(str, [str]) for key in TARGET_KEYS},
+            vol.Optional("exclude"): dict,
             vol.Optional("target"): dict,
         },
         extra=vol.PREVENT_EXTRA,
     ),
     "get": vol.Schema(
         {
-            vol.Optional("job_id"): str,
-            vol.Optional("job_key"): str,
+            vol.Optional("job_id"): _NONEMPTY_STRING,
+            vol.Optional("job_key"): _NONEMPTY_STRING,
             vol.Optional("name"): str,
             vol.Optional("target_entity"): str,
             vol.Optional("most_recent_pending"): bool,
@@ -147,26 +227,27 @@ SERVICE_SCHEMAS = {
             vol.Optional("due_before"): str,
             vol.Optional("due_after"): str,
             vol.Optional("name_query"): str,
-            vol.Optional("job_key"): str,
+            vol.Optional("job_key"): _NONEMPTY_STRING,
             vol.Optional("tag"): str,
             vol.Optional("source"): str,
             vol.Optional("target_entity"): str,
             vol.Optional("include_history"): bool,
-            vol.Optional("limit"): vol.All(vol.Coerce(int), vol.Range(min=1, max=1000)),
+            vol.Optional("limit"): vol.All(_whole_number, vol.Range(min=1, max=1000)),
             vol.Optional("descending"): bool,
         },
         extra=vol.PREVENT_EXTRA,
     ),
     "update": vol.Schema(
         {
-            vol.Required("job_id"): str,
-            vol.Optional("expected_revision"): vol.All(vol.Coerce(int), vol.Range(min=1)),
+            **_selector_fields("lookup_job_key"),
+            vol.Optional("execute_at"): _TIMESTAMP,
+            vol.Optional("delay"): _DURATION_SCHEMA,
             vol.Optional("name"): _NONEMPTY_STRING,
             vol.Optional("description"): vol.Any(None, str),
-            vol.Optional("sequence"): list,
-            vol.Optional("job_key"): vol.Any(None, str),
+            vol.Optional("sequence"): _SEQUENCE,
+            vol.Optional("job_key"): vol.Any(None, _NONEMPTY_STRING),
             vol.Optional("tags"): [str],
-            vol.Optional("conditions"): vol.Any(None, list),
+            vol.Optional("conditions"): vol.Any(None, _CONDITIONS),
             vol.Optional("condition_failure"): vol.In(("skip", "cancel", "fail")),
             vol.Optional("overdue_policy"): vol.Any(None, _OVERDUE_POLICY),
             vol.Optional("overdue_grace"): vol.Any(None, _DURATION_SCHEMA),
@@ -177,35 +258,36 @@ SERVICE_SCHEMAS = {
     ),
     "reschedule": vol.Schema(
         {
-            vol.Required("job_id"): str,
+            **_selector_fields(),
             vol.Optional("execute_at"): _TIMESTAMP,
             vol.Optional("delay"): _DURATION_SCHEMA,
         },
         extra=vol.PREVENT_EXTRA,
     ),
     "extend": vol.Schema(
-        {vol.Required("job_id"): str, vol.Required("duration"): _SIGNED_DURATION_SCHEMA},
+        {**_selector_fields(), vol.Required("duration"): _SIGNED_DURATION_SCHEMA},
         extra=vol.PREVENT_EXTRA,
     ),
     "snooze": vol.Schema(
-        {vol.Required("job_id"): str, vol.Required("duration"): _DURATION_SCHEMA},
+        {**_selector_fields(), vol.Required("duration"): _DURATION_SCHEMA},
         extra=vol.PREVENT_EXTRA,
     ),
-    "cancel": _JOB_ID_ONLY,
-    "delete": _JOB_ID_ONLY,
-    "pause": _JOB_ID_ONLY,
+    "cancel": _JOB_SELECTOR,
+    "delete": _JOB_SELECTOR,
+    "pause": _JOB_SELECTOR,
     "resume": vol.Schema(
         {
-            vol.Required("job_id"): str,
+            **_selector_fields(),
             vol.Optional("execute_at"): _TIMESTAMP,
             vol.Optional("delay"): _DURATION_SCHEMA,
         },
         extra=vol.PREVENT_EXTRA,
     ),
-    "execute_now": _JOB_ID_ONLY,
+    "execute_now": _JOB_SELECTOR,
+    "stop": _JOB_SELECTOR,
     "duplicate": vol.Schema(
         {
-            vol.Required("job_id"): str,
+            **_selector_fields(),
             vol.Optional("name"): str,
             vol.Optional("execute_at"): _TIMESTAMP,
             vol.Optional("delay"): _DURATION_SCHEMA,
@@ -215,19 +297,20 @@ SERVICE_SCHEMAS = {
     "cancel_all": vol.Schema(
         {
             vol.Required("confirm_bulk"): bool,
-            vol.Optional("statuses"): [vol.In(("pending", "paused"))],
+            vol.Optional("statuses"): vol.All([vol.In(("pending", "paused"))], vol.Length(min=1)),
             vol.Optional("tag"): str,
-            vol.Optional("job_key"): str,
+            vol.Optional("job_key"): _NONEMPTY_STRING,
         },
         extra=vol.PREVENT_EXTRA,
     ),
     "delete_history": vol.Schema(
         {
             vol.Required("confirm_bulk"): bool,
-            vol.Optional("statuses"): [
-                vol.In(("completed", "cancelled", "failed", "missed", "skipped", "expired"))
-            ],
-            vol.Optional("before"): str,
+            vol.Optional("statuses"): vol.All(
+                [vol.In(("completed", "cancelled", "failed", "missed", "skipped", "expired"))],
+                vol.Length(min=1),
+            ),
+            vol.Optional("before"): _NONEMPTY_STRING,
         },
         extra=vol.PREVENT_EXTRA,
     ),
@@ -247,15 +330,6 @@ def _manager(hass: HomeAssistant):
     raise HomeAssistantError("Deferred Actions is not configured")
 
 
-def _attribution(call: ServiceCall, source: str) -> dict[str, Any]:
-    return {
-        "source": source,
-        "created_by_user_id": call.context.user_id,
-        "created_by_context_id": call.context.id,
-        "parent_context_id": call.context.parent_id,
-    }
-
-
 async def async_run_for(
     manager,
     data: dict[str, Any],
@@ -263,149 +337,230 @@ async def async_run_for(
     attribution: dict[str, Any],
     context=None,
 ) -> dict[str, Any]:
-    """Run the start sequence and durably schedule its eventual end sequence.
-
-    Cancellation during the start is compensated because partial side effects may
-    already exist. Ordinary start-sequence errors are surfaced without running an
-    arbitrary end sequence. Once the start completes, any failure to commit the end
-    job is compensated immediately.
-    """
+    """Journal before starting and arm the full duration only after success."""
     from homeassistant.helpers.script import Script
 
-    from .executor import async_validate_sequence
+    from .executor import (
+        ScriptAborted,
+        async_compile_sequence,
+        async_run_recovery,
+        async_run_script,
+    )
 
     duration = data.get("duration")
     if not duration:
         raise ServiceValidationError("duration is required")
-    entities = data.get("entity_id") or data.get("target", {}).get("entity_id") or []
-    if isinstance(entities, str):
-        entities = [entities]
-    start_sequence = data.get("start_sequence")
-    end_sequence = data.get("end_sequence")
-    start_action = data.get("start_action")
-    end_action = data.get("end_action")
-    if not start_sequence:
-        if not start_action or not entities:
-            raise ServiceValidationError(
-                "Provide start_sequence or an entity target and start_action"
-            )
-        start_sequence = [{"action": start_action, "target": {"entity_id": entities}}]
-    if not end_sequence:
-        end_action = end_action or INVERSE_ACTIONS.get(start_action)
-        if not end_action:
-            raise ServiceValidationError("An explicit end action or end sequence is required")
-        end_sequence = [{"action": end_action, "target": {"entity_id": entities}}]
-    start_sequence = await async_validate_sequence(manager.hass, start_sequence)
-    end_sequence = await async_validate_sequence(manager.hass, end_sequence)
+    preview = data if "panel_entities" in data else None
+    if preview is not None:
+        data = panel_plan(manager.hass, preview)
+    start_sequence, end_sequence = build_sequences(manager.hass, data)
+    start_runtime = await async_compile_sequence(manager.hass, start_sequence)
+    start_targets = inspect_targets(manager.hass, start_sequence)
+    if start_targets.warning and not start_targets.ready:
+        raise InvalidActionError(start_targets.warning)
     prepared = await manager.async_prepare_create(
         name=data.get("name", "Run for timer"),
         description=data.get("description"),
         delay=duration,
         sequence=end_sequence,
+        overdue_policy=data.get("overdue_policy"),
+        overdue_grace=data.get("overdue_grace"),
         job_key=data.get("job_key"),
         tags=data.get("tags"),
         source=attribution.get("source", "service"),
-        target_entities=entities,
         conflict_mode=data.get("conflict_mode"),
         attribution=attribution,
-        linkage={"operation": "run_for", "start_action": start_action, "end_action": end_action},
+        linkage={
+            "operation": "run_for",
+            **({"combined": True} if preview is not None and len(end_sequence) > 1 else {}),
+            "start_action": data.get("start_action"),
+            "end_action": data.get("end_action"),
+        },
     )
-    start_script = Script(manager.hass, start_sequence, "Deferred Actions run-for start", DOMAIN)
-    end_script = Script(manager.hass, end_sequence, "Deferred Actions run-for compensation", DOMAIN)
 
-    async def _compensate() -> None:
+    async def start_and_arm() -> dict[str, Any]:
+        mark_execution()
+        recovery: list[dict] = []
+        recovery_runtime = None
+        checkpoint: tuple[list[dict], bool] | None = None
+        incomplete = started = False
+        variables = None
+
+        async def finish_failure() -> None:
+            compensated = not started
+            flag_update = None
+            if recovery_runtime:
+                if checkpoint is not None and checkpoint != (recovery, incomplete):
+                    # Remove undispatched targets before compensation. When
+                    # only the warning flag changed, a busy queue can persist
+                    # that correction alongside the protective turn-off.
+                    defer_flag = checkpoint[0] == recovery and manager._lock.locked()
+                    correction = manager.async_restrict_start_recovery(
+                        prepared, recovery, incomplete=incomplete
+                    )
+                    if defer_flag:
+                        flag_update = manager.hass.async_create_task(
+                            correction, "Correct run_for recovery flag"
+                        )
+                    else:
+                        await correction
+                try:
+                    async with asyncio.timeout(RECOVERY_DISPATCH_SECONDS):
+                        await async_run_recovery(manager.hass, recovery_runtime, context)
+                    compensated = not incomplete and await async_confirm_off(manager.hass, recovery)
+                except (Exception, asyncio.CancelledError):
+                    _LOGGER.exception("Failed to compensate run-for operation")
+            try:
+                if flag_update is not None:
+                    await flag_update
+            except asyncio.CancelledError:
+                # Cancellation of the warning update alone must not replace
+                # the original start error with a caller cancellation.
+                if asyncio.current_task().cancelling():
+                    raise
+            finally:
+                # The queued flag task can be cancelled before it takes the
+                # lock. Always settle the intent after the turn-off attempt.
+                await manager.async_fail_start(prepared, compensated=compensated)
+
         try:
-            await end_script.async_run(context=context)
+            for segment in start_segments(start_sequence, end_sequence):
+                steps = start_sequence[segment]
+                planned, partial = recovery_sequence(manager.hass, steps, end_sequence, recovery)
+                compiled = await async_compile_sequence(manager.hass, planned) if planned else None
+                await manager.async_record_start(
+                    prepared, planned, incomplete=incomplete or partial
+                )
+                checkpoint = (planned, incomplete or partial)
+                # A save can yield to other automations. Only roll back earlier
+                # dispatches if this step can no longer be started safely.
+                if context is not None:
+                    await async_authorize(manager.hass, context)
+                validate_end_services(manager.hass, end_sequence)
+                if preview is not None:
+                    panel_plan(manager.hass, preview)
+                if recovery_sequence(manager.hass, steps, end_sequence, recovery) != (
+                    planned,
+                    partial,
+                ):
+                    raise InvalidActionError(
+                        "Target state changed while preparing run_for. Check the target and retry"
+                    )
+                start_script = Script(
+                    manager.hass, start_runtime[segment], "Deferred Actions run-for start", DOMAIN
+                )
+                recovery, recovery_runtime = planned, compiled
+                incomplete |= partial
+                started = True
+                result = await async_run_script(
+                    manager.hass, start_script, context=context, run_variables=variables
+                )
+                if manager._handed_off:
+                    # The replacement has already claimed the interrupted start.
+                    raise asyncio.CancelledError
+                if segment.stop < len(start_sequence) and result is not None:
+                    variables = dict(result.variables)
+            prepared.job.execute_at = manager._calculate_time(None, duration)
+            return await manager.async_commit_create(prepared)
         except BaseException:
-            _LOGGER.exception("Failed to compensate run-for operation")
+            if checkpoint is None or manager._handed_off:
+                raise
+            # A caller or unload can stop the start script. Once recovery
+            # begins, finish it and settle its journal before propagating a
+            # later cancellation, even if the caller is cancelled twice.
+            await async_wait_for_task(
+                manager.hass.async_create_task(finish_failure(), "Settle failed run_for start")
+            )
+            raise
 
     try:
-        await manager.async_run_owned(
-            lambda: start_script.async_run(context=context),
-            "Deferred Actions run-for start",
-        )
-    except asyncio.CancelledError:
-        await manager.async_abort_create(prepared)
-        await _compensate()
-        raise
-    except BaseException:
-        await manager.async_abort_create(prepared)
-        raise
+        return await manager.async_run_owned(start_and_arm, "Deferred Actions run-for start")
+    except ScriptAborted as err:
+        raise InvalidActionError(str(err)) from err
+    finally:
+        if prepared.reservation_token is not None:
+            await async_wait_for_task(
+                manager.hass.async_create_task(
+                    manager.async_abort_create(prepared), "Release run_for key"
+                )
+            )
 
-    prepared.job.execute_at = manager._calculate_time(None, duration)
-    try:
-        return await manager.async_commit_create(prepared)
-    except BaseException:
-        await manager.async_abort_create(prepared)
-        await _compensate()
-        raise
+
+async def async_dispatch(
+    manager, operation: str, data: dict[str, Any], context: Context, *, panel: bool = False
+):
+    """Apply the same trusted context and operation semantics on both transports."""
+    user = await async_authorize(manager.hass, context, allow_restricted=operation == "create_safe")
+    if {"attribution", "actor", "linkage", "restricted_user"} & data.keys():
+        raise ValueError("Attribution is assigned by Home Assistant")
+    if panel:
+        if operation == "run_for_options":
+            return panel_options(manager.hass, data.get("target"))
+        offset = data.pop("offset", 0) if operation == "list" else 0
+        if type(offset) is not int or offset < 0:
+            raise ValueError("Invalid snapshot offset")
+        full_snapshot = operation == "list" and "limit" in data and data["limit"] is None
+        if full_snapshot:
+            del data["limit"]
+        try:
+            data = SERVICE_SCHEMAS[operation](data)
+        except vol.Invalid as err:
+            raise ValueError(str(err)) from err
+        if full_snapshot:
+            data["limit"] = None
+        if offset:
+            data["offset"] = offset
+    origin = "frontend" if panel else "service"
+    if operation == "create":
+        label = data.pop("source", origin)
+        return {
+            "job": await manager.async_create(
+                **data, source=origin if panel else label, attribution=attribution(context, origin)
+            )
+        }
+    if operation == "create_safe":
+        return {
+            "job": await manager.async_create_safe(
+                **data,
+                attribution=attribution(context, "safe_service"),
+                restricted_user=user if user and not user.is_admin else None,
+            )
+        }
+    if operation == "run_for":
+        return {
+            "job": await async_run_for(
+                manager,
+                data,
+                attribution=attribution(context, origin),
+                context=context,
+            )
+        }
+    if operation in {"get", "list"}:
+        return await manager.async_read(operation, panel=panel, **data)
+    if operation in {"cancel_all", "delete_history", "cleanup_history"}:
+        return await getattr(manager, f"async_{operation}")(**data)
+    if operation in {"update", "duplicate", "execute_now"}:
+        data["actor"] = context
+    if operation in SERVICE_NAMES:
+        key_field = "lookup_job_key" if operation == "update" else "job_key"
+        job_id = data.pop("job_id", None)
+        key = data.pop(key_field, None)
+        if bool(job_id) == bool(key):
+            raise ValueError(f"Provide exactly one of job_id or {key_field}")
+        data["job_id"] = JobSelector(job_id, key, data.pop("expected_revision", None))
+        return {"job": await getattr(manager, f"async_{operation}")(**data)}
+    raise ServiceValidationError(f"Unknown Deferred Actions operation: {operation}")
 
 
 async def _async_handle_service(hass: HomeAssistant, call: ServiceCall):
-    manager = _manager(hass)
-    data = dict(call.data)
-    operation = call.service
     try:
-        if operation == "create":
-            source = data.pop("source", "service")
-            return {
-                "job": await manager.async_create(
-                    **data,
-                    source=source,
-                    attribution=_attribution(call, "service"),
-                )
-            }
-        if operation == "create_safe":
-            return {
-                "job": await manager.async_create_safe(
-                    **data,
-                    attribution=_attribution(call, "safe_service"),
-                )
-            }
-        if operation == "run_for":
-            return {
-                "job": await async_run_for(
-                    manager,
-                    data,
-                    attribution=_attribution(call, "service"),
-                    context=call.context,
-                )
-            }
-        if operation == "get":
-            return {"job": manager.async_get(**data)}
-        if operation == "list":
-            return manager.async_list(**data)
-        if operation == "update":
-            job_id = data.pop("job_id")
-            return {"job": await manager.async_update(job_id, **data)}
-        if operation == "reschedule":
-            job_id = data.pop("job_id")
-            return {"job": await manager.async_reschedule(job_id, **data)}
-        if operation == "extend":
-            return {"job": await manager.async_extend(data["job_id"], data["duration"])}
-        if operation == "snooze":
-            return {"job": await manager.async_snooze(data["job_id"], data["duration"])}
-        if operation in {"cancel", "delete", "pause", "execute_now"}:
-            return {"job": await getattr(manager, f"async_{operation}")(data["job_id"])}
-        if operation == "resume":
-            job_id = data.pop("job_id")
-            return {"job": await manager.async_resume(job_id, **data)}
-        if operation == "duplicate":
-            job_id = data.pop("job_id")
-            return {"job": await manager.async_duplicate(job_id, **data)}
-        if operation == "cancel_all":
-            return await manager.async_cancel_all(**data)
-        if operation == "delete_history":
-            return await manager.async_delete_history(**data)
-        if operation == "cleanup_history":
-            return await manager.async_cleanup_history()
+        return await async_dispatch(_manager(hass), call.service, dict(call.data), call.context)
     except DeferredActionsError as err:
         raise ServiceValidationError(
             str(err), translation_domain=DOMAIN, translation_key=err.code
         ) from err
     except (KeyError, OverflowError, TypeError, ValueError) as err:
         raise ServiceValidationError(str(err)) from err
-    raise ServiceValidationError(f"Unknown Deferred Actions operation: {operation}")
 
 
 async def async_register_services(hass: HomeAssistant) -> None:
@@ -415,7 +570,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             hass.services.async_register(
                 DOMAIN,
                 name,
-                lambda call, _hass=hass: _async_handle_service(_hass, call),
+                partial(_async_handle_service, hass),
                 schema=SERVICE_SCHEMAS[name],
                 supports_response=SupportsResponse.OPTIONAL,
             )
@@ -423,4 +578,5 @@ async def async_register_services(hass: HomeAssistant) -> None:
 
 async def async_unregister_services(hass: HomeAssistant) -> None:
     for name in SERVICE_NAMES:
-        hass.services.async_remove(DOMAIN, name)
+        if hass.services.has_service(DOMAIN, name):
+            hass.services.async_remove(DOMAIN, name)

@@ -12,8 +12,11 @@ from custom_components.deferred_actions.services import async_run_for
 
 @pytest.fixture
 async def manager(hass, mock_storage):
+    hass.states.async_set("light.probe", "off")
+    hass.services.async_register("light", "turn_off", AsyncMock())
     item = DeferredActionsManager(hass, {})
     await item.async_initialize()
+    item.async_activate(hass)
     yield item
     await item.async_unload()
 
@@ -32,7 +35,9 @@ async def create(manager, **kwargs):
         return await manager.async_create(
             name=kwargs.pop("name", "Test"),
             delay=kwargs.pop("delay", {"minutes": 20}),
-            sequence=kwargs.pop("sequence", [{"action": "light.turn_off"}]),
+            sequence=kwargs.pop(
+                "sequence", [{"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}]
+            ),
             **kwargs,
         )
 
@@ -81,21 +86,26 @@ async def test_run_for_rebases_duration_after_start_sequence(manager) -> None:
     async def run_start(*_args, **_kwargs) -> None:
         assert calculate_time.call_count == 1
         assert not manager.jobs
+        assert len(manager._start_intents) == 1
 
     script.return_value.async_run = AsyncMock(side_effect=run_start)
 
     with (
         patch.object(manager, "_calculate_time", calculate_time),
         patch("homeassistant.helpers.script.Script", script),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
     ):
         result = await async_run_for(
             manager,
             {
                 "duration": duration,
-                "start_sequence": [{"action": "light.turn_on"}],
-                "end_sequence": [{"action": "light.turn_off"}],
+                "start_sequence": [
+                    {"action": "light.turn_on", "target": {"entity_id": ["light.probe"]}}
+                ],
+                "end_sequence": [
+                    {"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}
+                ],
                 "job_key": "run-for-timing",
             },
             attribution={"source": "service"},
@@ -105,99 +115,67 @@ async def test_run_for_rebases_duration_after_start_sequence(manager) -> None:
     assert result["execute_at"] == "2026-08-31T12:07:00Z"
 
 
-async def test_run_for_does_not_compensate_normal_start_failure(manager) -> None:
-    validators = AsyncMock(side_effect=lambda _hass, value: value)
-    start_script = MagicMock()
-    start_script.async_run = AsyncMock(side_effect=RuntimeError("start failed"))
-    end_script = MagicMock()
-    end_script.async_run = AsyncMock()
-    script_factory = MagicMock(side_effect=[start_script, end_script])
+def _pair(*, wait=False):
+    steps = [{"action": "light.turn_on", "target": {"entity_id": ["light.probe"]}}]
+    if wait:
+        steps.append({"delay": {"seconds": 30}})
+    return {
+        "duration": {"minutes": 5},
+        "start_sequence": steps,
+        "end_sequence": [{"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}],
+        "job_key": "run-for-light",
+        "conflict_mode": "reject_same_key",
+    }
 
-    with (
-        patch("homeassistant.helpers.script.Script", script_factory),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
-        patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
-    ):
+
+@pytest.mark.parametrize("failure", ["already_on", "commit", "cancel"])
+async def test_run_for_compensation_through_ha(manager, failure) -> None:
+    """Exercise the real HA script and service registry, including cancellation."""
+    hass = manager.hass
+    calls = []
+    started = asyncio.Event()
+    if failure == "already_on":
+        hass.states.async_set("light.probe", "on")
+
+    async def change(call):
+        assert call.data["entity_id"] == ["light.probe"]
+        calls.append(call.service)
+        if call.service == "turn_on":
+            hass.states.async_set("light.probe", "on")
+            started.set()
+            if failure == "already_on":
+                raise RuntimeError("start failed")
+        else:
+            hass.states.async_set("light.probe", "off")
+
+    hass.services.async_register("light", "turn_on", change)
+    hass.services.async_register("light", "turn_off", change)
+    run = async_run_for(manager, _pair(wait=failure == "cancel"), attribution={"source": "service"})
+    if failure == "commit":
+        with (
+            patch.object(
+                manager, "async_commit_create", side_effect=OSError("storage unavailable")
+            ),
+            pytest.raises(OSError, match="storage unavailable"),
+        ):
+            await run
+    elif failure == "cancel":
+        task = asyncio.create_task(run)
+        async with asyncio.timeout(5):
+            await started.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    else:
         with pytest.raises(RuntimeError, match="start failed"):
-            await async_run_for(
-                manager,
-                {
-                    "duration": {"minutes": 5},
-                    "start_sequence": [{"action": "light.turn_on"}],
-                    "end_sequence": [{"action": "light.turn_off"}],
-                    "job_key": "run-for-start-failure",
-                },
-                attribution={"source": "service"},
-            )
+            await run
 
-    start_script.async_run.assert_awaited_once()
-    end_script.async_run.assert_not_awaited()
+    if failure == "already_on":
+        assert calls == ["turn_on"]
+        assert hass.states.is_state("light.probe", "on")
+    else:
+        assert calls == ["turn_on", "turn_off"]
+        assert hass.states.is_state("light.probe", "off")
+        assert not manager.jobs
     assert not manager._create_reservations
-
-
-async def test_run_for_compensates_when_commit_fails(manager) -> None:
-    validators = AsyncMock(side_effect=lambda _hass, value: value)
-    start_script = MagicMock()
-    start_script.async_run = AsyncMock()
-    end_script = MagicMock()
-    end_script.async_run = AsyncMock()
-    script_factory = MagicMock(side_effect=[start_script, end_script])
-
-    with (
-        patch("homeassistant.helpers.script.Script", script_factory),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
-        patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
-        patch.object(
-            manager,
-            "async_commit_create",
-            AsyncMock(side_effect=OSError("storage unavailable")),
-        ),
-    ):
-        with pytest.raises(OSError, match="storage unavailable"):
-            await async_run_for(
-                manager,
-                {
-                    "duration": {"minutes": 5},
-                    "start_sequence": [{"action": "light.turn_on"}],
-                    "end_sequence": [{"action": "light.turn_off"}],
-                    "job_key": "run-for-storage-failure",
-                },
-                attribution={"source": "service"},
-            )
-
-    start_script.async_run.assert_awaited_once()
-    end_script.async_run.assert_awaited_once()
-    assert not manager._create_reservations
-
-
-async def test_run_for_compensates_when_start_is_cancelled(manager) -> None:
-    validators = AsyncMock(side_effect=lambda _hass, value: value)
-    start_script = MagicMock()
-    start_script.async_run = AsyncMock(side_effect=asyncio.CancelledError)
-    end_script = MagicMock()
-    end_script.async_run = AsyncMock()
-    script_factory = MagicMock(side_effect=[start_script, end_script])
-
-    with (
-        patch("homeassistant.helpers.script.Script", script_factory),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
-        patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
-    ):
-        with pytest.raises(asyncio.CancelledError):
-            await async_run_for(
-                manager,
-                {
-                    "duration": {"minutes": 5},
-                    "start_sequence": [
-                        {"action": "light.turn_on"},
-                        {"delay": {"seconds": 30}},
-                    ],
-                    "end_sequence": [{"action": "light.turn_off"}],
-                    "job_key": "run-for-cancelled",
-                },
-                attribution={"source": "service"},
-            )
-
-    start_script.async_run.assert_awaited_once()
-    end_script.async_run.assert_awaited_once()
-    assert not manager._create_reservations
+    assert not manager._start_intents

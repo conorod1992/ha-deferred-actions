@@ -1,0 +1,103 @@
+# Copy selected entries to a Home Assistant package. Replace example entity IDs.
+script:
+  heater_for_thirty_minutes:
+    alias: Heater for 30 minutes
+    mode: single
+    sequence:
+      - action: deferred_actions.run_for
+        data:
+          name: Stop the office heater
+          start_action: switch.turn_on
+          target:
+            entity_id: switch.office_heater
+          duration: "00:30:00"
+          job_key: office_heater_auto_off
+          conflict_mode: replace_same_key
+
+automation:
+  - alias: Cancel the outstanding timer if the heater is already off
+    triggers:
+      - trigger: state
+        entity_id: switch.office_heater
+        to: "off"
+    actions:
+      - action: deferred_actions.list
+        data:
+          job_key: office_heater_auto_off
+          include_history: false
+          limit: 2
+        response_variable: active
+      - condition: template
+        value_template: "{{ active.count == 1 and active.jobs[0].status in ['pending', 'paused'] }}"
+      - condition: state
+        entity_id: switch.office_heater
+        state: "off"
+      # A replacement timer can reuse both the key and revision.
+      - action: deferred_actions.cancel
+        data:
+          job_id: "{{ active.jobs[0].id }}"
+          expected_revision: "{{ active.jobs[0].revision }}"
+
+  - alias: Only switch off the porch light if it is still on
+    triggers:
+      - trigger: sun
+        event: sunset
+    actions:
+      - action: deferred_actions.create
+        data:
+          name: Porch light after sunset
+          delay: "00:20:00"
+          conditions:
+            - condition: state
+              entity_id: light.porch
+              state: "on"
+          sequence:
+            action: light.turn_off
+            target:
+              entity_id: light.porch
+
+  - alias: Schedule the hall light for tomorrow morning
+    triggers:
+      - trigger: event
+        event_type: schedule_hall_light_tomorrow
+    actions:
+      - action: deferred_actions.create
+        data:
+          name: Hall light tomorrow at seven
+          execute_at: "{{ (today_at('07:00') + timedelta(days=1)).isoformat() }}"
+          sequence:
+            action: light.turn_on
+            target:
+              entity_id: light.hall
+
+  - alias: Check the washing machine again after ten minutes
+    triggers:
+      - trigger: state
+        entity_id: sensor.washing_machine
+        to: "finished"
+    actions:
+      - action: deferred_actions.create
+        data:
+          name: Laundry reminder
+          delay: "00:10:00"
+          conditions:
+            - condition: template
+              value_template: "{% raw %}{{ is_state('binary_sensor.example', 'on') }}{% endraw %}"
+          sequence:
+            action: persistent_notification.create
+            data:
+              title: Laundry
+              message: The washing machine has finished.
+
+  - alias: Schedule a lamp by voice
+    triggers:
+      - trigger: conversation
+        command: Turn off the office lamp in twenty minutes
+    actions:
+      - action: deferred_actions.create_safe
+        data:
+          name: Office lamp timer
+          action: light.turn_off
+          target_entities:
+            - light.office
+          delay: "00:20:00"

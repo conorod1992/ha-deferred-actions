@@ -26,9 +26,5 @@ def mock_storage():
             "custom_components.deferred_actions.storage.DeferredActionsStorage.async_save",
             AsyncMock(),
         ),
-        patch(
-            "custom_components.deferred_actions.storage.DeferredActionsStorage.async_delay_save",
-            AsyncMock(),
-        ),
     ):
         yield

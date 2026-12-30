@@ -26,14 +26,20 @@ from custom_components.deferred_actions.services import (
 
 @pytest.fixture
 async def manager(hass, mock_storage):
+    hass.states.async_set("light.probe", "off")
+    hass.services.async_register("light", "turn_off", AsyncMock())
     item = DeferredActionsManager(hass, {})
     await item.async_initialize()
+    item.async_activate(hass)
     yield item
     await item.async_unload()
 
 
 def test_create_schema_rejects_malformed_timestamp_and_duration() -> None:
-    base = {"name": "Test", "sequence": [{"action": "light.turn_off"}]}
+    base = {
+        "name": "Test",
+        "sequence": [{"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}],
+    }
     with pytest.raises(vol.Invalid):
         SERVICE_SCHEMAS["create"]({**base, "execute_at": 123})
     with pytest.raises(vol.Invalid):
@@ -95,7 +101,7 @@ async def test_services_support_optional_responses() -> None:
 async def test_run_for_preflights_failures_before_start(manager) -> None:
     existing = await manager.async_prepare_create(
         name="Existing",
-        sequence=[{"action": "light.turn_off"}],
+        sequence=[{"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}],
         delay={"minutes": 10},
         job_key="heater",
     )
@@ -105,7 +111,7 @@ async def test_run_for_preflights_failures_before_start(manager) -> None:
     validators = AsyncMock(side_effect=lambda _hass, value: value)
     with (
         patch("homeassistant.helpers.script.Script", script),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
         pytest.raises(ConflictError),
     ):
@@ -113,8 +119,12 @@ async def test_run_for_preflights_failures_before_start(manager) -> None:
             manager,
             {
                 "duration": {"minutes": 5},
-                "start_sequence": [{"action": "light.turn_on"}],
-                "end_sequence": [{"action": "light.turn_off"}],
+                "start_sequence": [
+                    {"action": "light.turn_on", "target": {"entity_id": ["light.probe"]}}
+                ],
+                "end_sequence": [
+                    {"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}
+                ],
                 "job_key": "heater",
                 "conflict_mode": "reject_same_key",
             },
@@ -124,7 +134,7 @@ async def test_run_for_preflights_failures_before_start(manager) -> None:
 
     with (
         patch("homeassistant.helpers.script.Script", script),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
         pytest.raises(InvalidTimeError),
     ):
@@ -132,8 +142,12 @@ async def test_run_for_preflights_failures_before_start(manager) -> None:
             manager,
             {
                 "duration": {"minutes": 0},
-                "start_sequence": [{"action": "light.turn_on"}],
-                "end_sequence": [{"action": "light.turn_off"}],
+                "start_sequence": [
+                    {"action": "light.turn_on", "target": {"entity_id": ["light.probe"]}}
+                ],
+                "end_sequence": [
+                    {"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}
+                ],
             },
             attribution={"source": "service"},
         )
@@ -143,16 +157,18 @@ async def test_run_for_preflights_failures_before_start(manager) -> None:
 async def test_run_for_start_failure_leaves_no_job_and_success_commits(manager) -> None:
     validators = AsyncMock(side_effect=lambda _hass, value: value)
     failing_script = MagicMock()
-    failing_script.return_value.async_run = AsyncMock(side_effect=RuntimeError("start failed"))
+    failing_script.return_value.async_run = AsyncMock(
+        side_effect=[RuntimeError("start failed"), None]
+    )
     data = {
         "duration": {"minutes": 5},
-        "start_sequence": [{"action": "light.turn_on"}],
-        "end_sequence": [{"action": "light.turn_off"}],
+        "start_sequence": [{"action": "light.turn_on", "target": {"entity_id": ["light.probe"]}}],
+        "end_sequence": [{"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}],
         "job_key": "run-for",
     }
     with (
         patch("homeassistant.helpers.script.Script", failing_script),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
         pytest.raises(RuntimeError, match="start failed"),
     ):
@@ -163,7 +179,7 @@ async def test_run_for_start_failure_leaves_no_job_and_success_commits(manager) 
     successful_script.return_value.async_run = AsyncMock()
     with (
         patch("homeassistant.helpers.script.Script", successful_script),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
     ):
         result = await async_run_for(manager, data, attribution={"source": "service"})
@@ -190,7 +206,7 @@ async def test_run_for_does_not_start_after_unload_begins(manager) -> None:
     with (
         patch.object(manager, "async_prepare_create", side_effect=pause_after_prepare),
         patch("homeassistant.helpers.script.Script", script),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
     ):
         service_call = asyncio.create_task(
@@ -198,8 +214,12 @@ async def test_run_for_does_not_start_after_unload_begins(manager) -> None:
                 manager,
                 {
                     "duration": {"minutes": 5},
-                    "start_sequence": [{"action": "light.turn_on"}],
-                    "end_sequence": [{"action": "light.turn_off"}],
+                    "start_sequence": [
+                        {"action": "light.turn_on", "target": {"entity_id": ["light.probe"]}}
+                    ],
+                    "end_sequence": [
+                        {"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}
+                    ],
                     "job_key": "run-for-race",
                 },
                 attribution={"source": "service"},
@@ -215,12 +235,12 @@ async def test_run_for_does_not_start_after_unload_begins(manager) -> None:
     assert not manager.jobs
 
 
-async def test_run_for_commit_failure_is_surfaced_without_corrupting_other_jobs(manager) -> None:
+async def test_run_for_intent_failure_prevents_start_without_corrupting_other_jobs(manager) -> None:
     validators = AsyncMock(side_effect=lambda _hass, value: value)
     with patch("custom_components.deferred_actions.manager.async_validate_sequence", validators):
         unrelated = await manager.async_create(
             name="Unrelated",
-            sequence=[{"action": "light.turn_off"}],
+            sequence=[{"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}],
             delay={"minutes": 20},
             job_key="shared-storage-failure",
         )
@@ -228,7 +248,7 @@ async def test_run_for_commit_failure_is_surfaced_without_corrupting_other_jobs(
     script.return_value.async_run = AsyncMock()
     with (
         patch("homeassistant.helpers.script.Script", script),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
         patch.object(
             manager._storage,
@@ -241,18 +261,20 @@ async def test_run_for_commit_failure_is_surfaced_without_corrupting_other_jobs(
             manager,
             {
                 "duration": {"minutes": 5},
-                "start_sequence": [{"action": "light.turn_on"}],
-                "end_sequence": [{"action": "light.turn_off"}],
+                "start_sequence": [
+                    {"action": "light.turn_on", "target": {"entity_id": ["light.probe"]}}
+                ],
+                "end_sequence": [
+                    {"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}
+                ],
                 "job_key": "shared-storage-failure",
                 "conflict_mode": "replace_same_key",
             },
             attribution={"source": "service"},
         )
 
-    assert script.call_count == 2
-    assert script.call_args_list[0].args[1] == [{"action": "light.turn_on"}]
-    assert script.call_args_list[1].args[1] == [{"action": "light.turn_off"}]
-    assert script.return_value.async_run.await_count == 2
+    script.return_value.async_run.assert_not_awaited()
+    assert not manager._start_intents
     assert list(manager.jobs) == [unrelated["id"]]
     assert manager.jobs[unrelated["id"]].name == "Unrelated"
     assert manager.jobs[unrelated["id"]].revision == unrelated["revision"]

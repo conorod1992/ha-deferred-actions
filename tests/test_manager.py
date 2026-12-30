@@ -25,6 +25,7 @@ from custom_components.deferred_actions.models import (
 async def manager(hass, mock_storage):
     item = DeferredActionsManager(hass, {})
     await item.async_initialize()
+    item.async_activate(hass)
     yield item
     await item.async_unload()
 
@@ -118,9 +119,9 @@ async def test_due_execution_is_durable_before_action_starts(manager) -> None:
     job = await create(manager)
     manager.jobs[job["id"]].execute_at = utc_now() - timedelta(seconds=1)
     manager._storage.async_save.reset_mock()
-    manager._storage.async_delay_save.reset_mock()
 
-    async def assert_claim_saved(_hass, stored_job) -> None:
+    async def assert_claim_saved(_hass, stored_job, *, before_run) -> None:
+        await before_run()
         assert manager._storage.async_save.await_count == 1
         assert stored_job.status == JobStatus.EXECUTING
 
@@ -131,15 +132,12 @@ async def test_due_execution_is_durable_before_action_starts(manager) -> None:
         await manager._async_due_callback(utc_now())
 
     assert manager._storage.async_save.await_count == 2
-    manager._storage.async_delay_save.assert_not_awaited()
 
 
 async def test_create_is_durably_saved_before_return(manager) -> None:
     manager._storage.async_save.reset_mock()
-    manager._storage.async_delay_save.reset_mock()
     await create(manager)
     manager._storage.async_save.assert_awaited_once()
-    manager._storage.async_delay_save.assert_not_awaited()
 
 
 async def test_unload_cancels_owned_in_flight_execution(manager) -> None:
@@ -147,7 +145,8 @@ async def test_unload_cancels_owned_in_flight_execution(manager) -> None:
     started = asyncio.Event()
     cancelled = asyncio.Event()
 
-    async def wait_forever(_hass, _job) -> None:
+    async def wait_forever(_hass, _job, *, before_run) -> None:
+        await before_run()
         started.set()
         try:
             await asyncio.Event().wait()
@@ -167,7 +166,8 @@ async def test_unload_cancels_owned_in_flight_execution(manager) -> None:
 
     assert cancelled.is_set()
     assert not manager.available
-    assert manager.jobs[job["id"]].status == JobStatus.EXECUTING
+    assert manager.jobs[job["id"]].status == JobStatus.FAILED
+    assert "interrupted" in manager.jobs[job["id"]].last_error
 
 
 async def test_owned_work_cannot_register_after_unload(manager) -> None:
@@ -333,7 +333,7 @@ async def test_overdue_restart_execution_rechecks_conditions(manager) -> None:
         ),
         patch("custom_components.deferred_actions.manager.async_execute_job", execute),
     ):
-        await manager._async_recover_overdue()
+        await manager._async_due_callback(utc_now())
     assert manager.jobs[job["id"]].status == JobStatus.SKIPPED
     execute.assert_not_awaited()
 
@@ -355,7 +355,7 @@ async def test_job_overdue_policy_overrides_global(
         ),
         patch("custom_components.deferred_actions.manager.async_execute_job", AsyncMock()),
     ):
-        await manager._async_recover_overdue()
+        await manager._async_due_callback(utc_now())
     assert manager.jobs[job["id"]].status == expected
 
 
@@ -374,7 +374,7 @@ async def test_job_and_inherited_overdue_grace(manager) -> None:
         ),
         patch("custom_components.deferred_actions.manager.async_execute_job", AsyncMock()),
     ):
-        await manager._async_recover_overdue()
+        await manager._async_due_callback(utc_now())
     assert manager.jobs[inherited["id"]].status == JobStatus.COMPLETED
     assert manager.jobs[custom["id"]].status == JobStatus.MISSED
 
@@ -409,7 +409,7 @@ async def test_expiry_wins_over_due_and_overdue_execution(manager) -> None:
     stored.valid_until = utc_now() - timedelta(minutes=1)
     execute = AsyncMock()
     with patch("custom_components.deferred_actions.manager.async_execute_job", execute):
-        await manager._async_recover_overdue()
+        await manager._async_due_callback(utc_now())
     assert stored.status == JobStatus.EXPIRED
     assert stored.last_error is None
     assert stored.terminal_reason == "Validity cutoff passed before execution began"

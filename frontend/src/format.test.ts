@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildJobPreview, effectiveOverdueLabel, groupActiveJobs, historyOutcome, isHistoryStatus, matchesJobSearch, relativeTime, resolutionHints, sequenceSummary, snoozePresets } from "./format";
+import { compareJobs, buildJobPreview, effectiveOverdueLabel, groupActiveJobs, historyOutcome, isHistoryStatus, matchesJobSearch, relativeTime, resolutionHints, sequenceSummary, snoozePresets } from "./format";
 import type { DeferredJob } from "./types";
 
 describe("relativeTime", () => {
@@ -27,7 +27,7 @@ describe("job presentation", () => {
       effective_overdue_policy: "execute_within_grace",
       effective_overdue_grace_minutes: 5,
     } as DeferredJob;
-    expect(effectiveOverdueLabel(job)).toBe("Run only if less than 5 minutes late (inherited)");
+    expect(effectiveOverdueLabel(job)).toBe("Run only if at most 5 minutes late (inherited)");
     job.overdue_policy = "skip";
     job.effective_overdue_policy = "skip";
     expect(effectiveOverdueLabel(job)).toBe("Don’t run (job override)");
@@ -95,6 +95,45 @@ describe("whole-job preview", () => {
   });
 
   it("describes Run For as start then end", () => {
-    expect(buildJobPreview({ sequence: [], when: "Now", runFor: { start: "light.turn_on", end: "light.turn_off", duration: "15 minutes" } })).toBe("Now: Run light.turn_on, then light.turn_off after 15 minutes.");
+    expect(buildJobPreview({ sequence: [], when: "Now", runFor: { startLabel: "Turn on Lamp", endLabel: "Turn off Lamp", duration: "15 minutes" } })).toBe("Now: Turn on Lamp, then turn off Lamp after 15 minutes.");
   });
+});
+
+it("orders finished jobs by completion, modification and stable id", () => {
+  const job = {status:"completed", execute_at:"2025-01-01", modified_at:"2026-03-01"} as DeferredJob;
+  const rows = [
+    { ...job, id: "c", completed_at:"2026-01-01" },
+    { ...job, id: "b" },
+    { ...job, id: "a" },
+    { ...job, id: "d", completed_at:"2026-11-02" },
+  ];
+  expect(rows.sort(compareJobs).map(item => item.id)).toEqual(["d","a","b","c"]);
+});
+
+it("retains warnings and distinguishes Stop from a cancelled timer", () => {
+  expect(historyOutcome({status:"cancelled",terminal_reason:"Stopped by request"} as DeferredJob)).toBe("Stopped by request");
+  expect(historyOutcome({status:"completed",terminal_reason:"Partial targets"} as DeferredJob)).toBe("Partial targets");
+});
+
+it("separates running jobs and compares actual instants including microseconds", () => {
+  const job = (id: string, execute_at: string, status = "pending") => ({ id, execute_at, status } as DeferredJob);
+  const groups = groupActiveJobs([
+    job("finished starting", "2026-03-16T08:01:00Z", "executing"),
+    job("early run", "2026-03-16T09:00:00Z", "executing"),
+    job("a", "2026-03-16T10:00:00.001200Z"),
+    job("b", "2026-03-16T10:00:00.001100Z"),
+    job("c", "2026-03-16T10:00:00Z"),
+    job("next", "2026-03-16T13:30:00+04:00"),
+  ], new Date("2026-03-16T08:30:00Z"));
+  expect(groups.map(({ label, jobs }) => [label, jobs.map(item => item.id)])).toEqual([
+    ["Running", ["finished starting", "early run"]], ["Next", ["next"]], ["Later today", ["c", "b", "a"]],
+  ]);
+});
+
+it("orders completions inside the same millisecond before breaking ties by id", () => {
+  const jobs = [
+    { id: "a", status: "completed", completed_at: "2026-01-01T10:10:00.100009Z" },
+    { id: "z", status: "completed", completed_at: "2026-01-01T10:10:00.100010Z" },
+  ] as DeferredJob[];
+  expect(jobs.sort(compareJobs).map(item => item.id)).toEqual(["z", "a"]);
 });

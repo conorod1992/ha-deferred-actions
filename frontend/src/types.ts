@@ -1,13 +1,43 @@
 export interface HomeAssistant {
+  user?: { id: string; is_admin: boolean };
+  loadFragmentTranslation?(fragment: string): Promise<unknown>;
+  loadBackendTranslation?(category: string): Promise<unknown>;
+  services?: Record<string, Record<string, unknown>>;
+  states?: Record<string, { attributes: { friendly_name?: string } }>;
+  devices?: Record<string, { name?: string; name_by_user?: string }>;
+  areas?: Record<string, { name: string }>;
   config?: { time_zone?: string };
   callWS<T>(message: Record<string, unknown>): Promise<T>;
-  callService<T = unknown>(domain: string, service: string, serviceData?: Record<string, unknown>, target?: Record<string, unknown>, notifyOnError?: boolean, returnResponse?: boolean): Promise<T>;
+  callService<T = unknown>(
+    domain: string,
+    service: string,
+    serviceData?: Record<string, unknown>,
+    target?: Record<string, unknown>,
+    notifyOnError?: boolean,
+    returnResponse?: boolean,
+  ): Promise<T>;
   connection: {
-    subscribeMessage<T>(callback: (event: T) => void, message: Record<string, unknown>): Promise<() => void>;
+    connected?: boolean;
+    addEventListener?(event: "ready" | "disconnected", callback: () => void): void;
+    removeEventListener?(event: "ready" | "disconnected", callback: () => void): void;
+    subscribeMessage<T>(
+      callback: (event: T) => void,
+      message: Record<string, unknown>,
+      options?: { resubscribe: boolean },
+    ): Promise<() => void>;
   };
 }
 
-export type JobStatus = "pending" | "paused" | "executing" | "completed" | "cancelled" | "failed" | "missed" | "skipped" | "expired";
+export type JobStatus =
+  | "pending"
+  | "paused"
+  | "executing"
+  | "completed"
+  | "cancelled"
+  | "failed"
+  | "missed"
+  | "skipped"
+  | "expired";
 
 export interface DeferredJob {
   id: string;
@@ -37,6 +67,8 @@ export interface DeferredJob {
   effective_overdue_grace_minutes: number;
   valid_until?: string;
   valid_until_local?: string;
+  needs_review?: boolean;
+  waiting_for_targets?: boolean;
   attribution: Record<string, unknown>;
   linkage: Record<string, unknown>;
   last_error?: string;
@@ -52,5 +84,19 @@ export interface QueueSummary {
   next_execution_local?: string;
 }
 
-export interface ListResponse { count: number; jobs: DeferredJob[]; more: boolean }
-export interface PushEvent { event: string; job?: DeferredJob; job_id?: string; summary?: QueueSummary }
+export interface ListResponse {
+  snapshot_id?: string;
+  default_conflict_mode?: string;
+  quarantined?: number;
+  storage_healthy?: boolean;
+  count: number;
+  jobs: DeferredJob[];
+  more: boolean;
+}
+export interface PushEvent {
+  event: string;
+  storage_healthy?: boolean;
+  job?: DeferredJob;
+  job_id?: string;
+  summary?: QueueSummary;
+}

@@ -1,12 +1,17 @@
 [project]
 name = "ha-deferred-actions"
-version = "1.8.1"
+version = "1.9.0"
 description = "Persistent one-off action scheduler for Home Assistant"
 requires-python = ">=3.12"
 license = "MIT"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = [
+    "error:coroutine .* was never awaited:RuntimeWarning",
+    "error::pytest.PytestUnraisableExceptionWarning",
+]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"

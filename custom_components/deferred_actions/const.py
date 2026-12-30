@@ -11,11 +11,13 @@ PLATFORMS: Final = ["sensor"]
 
 STORAGE_KEY: Final = f"{DOMAIN}.jobs"
 STORAGE_VERSION: Final = 1
-STORAGE_MINOR_VERSION: Final = 3
+STORAGE_MINOR_VERSION: Final = 4
 
+CONF_READY_TIMEOUT: Final = "target_ready_timeout"
 CONF_OVERDUE_POLICY: Final = "overdue_policy"
 CONF_OVERDUE_GRACE_MINUTES: Final = "overdue_grace_minutes"
 CONF_HISTORY_ENABLED: Final = "history_enabled"
+CONF_LOGBOOK_NAMES: Final = "logbook_names"
 CONF_HISTORY_RETENTION_DAYS: Final = "history_retention_days"
 CONF_MAX_HISTORY_RECORDS: Final = "maximum_history_records"
 CONF_DEFAULT_CONFLICT_MODE: Final = "default_conflict_mode"
@@ -60,9 +62,11 @@ CONFLICT_MODES: Final = (
 )
 
 DEFAULT_OPTIONS: Final = {
+    CONF_READY_TIMEOUT: 60,
     CONF_OVERDUE_POLICY: OVERDUE_GRACE,
     CONF_OVERDUE_GRACE_MINUTES: 15,
     CONF_HISTORY_ENABLED: True,
+    CONF_LOGBOOK_NAMES: False,
     CONF_HISTORY_RETENTION_DAYS: 7,
     CONF_MAX_HISTORY_RECORDS: 500,
     CONF_DEFAULT_CONFLICT_MODE: CONFLICT_KEEP_ALL,
@@ -78,6 +82,7 @@ MUTABLE_STATUSES: Final = {"pending", "paused"}
 EXECUTABLE_STATUSES: Final = {"pending", "paused", "failed", "missed"}
 
 SIGNAL_UPDATE: Final = f"{DOMAIN}_updated"
+SIGNAL_PANEL: Final = f"{DOMAIN}_panel"
 PANEL_URL: Final = "deferred-actions"
 PANEL_COMPONENT: Final = "deferred-actions-panel"
 PANEL_JS_URL: Final = "/deferred_actions_frontend/deferred-actions-panel.js"

@@ -11,7 +11,9 @@
         "data": {
           "overdue_policy": "Overdue policy",
           "overdue_grace_minutes": "Overdue grace period (minutes)",
+          "target_ready_timeout": "Wait for scheduled targets to become available (seconds, 0 to disable)",
           "history_enabled": "Retain history",
+          "logbook_names": "Show job names in new Logbook entries (visible to Logbook readers)",
           "history_retention_days": "History retention (days)",
           "maximum_history_records": "Maximum history records",
           "default_conflict_mode": "Default job-key conflict mode",
@@ -22,8 +24,58 @@
       }
     }
   },
+  "selector": {
+    "overdue_policy": {
+      "options": {
+        "execute": "Run when ready",
+        "skip": "Skip overdue jobs",
+        "execute_within_grace": "Run only within the grace period"
+      }
+    },
+    "conflict_mode": {
+      "options": {
+        "keep_all": "Keep both jobs",
+        "replace_same_key": "Replace the existing job",
+        "cancel_same_key": "Cancel the existing job",
+        "reject_same_key": "Reject the new job"
+      }
+    },
+    "safe_domains": {
+      "options": {
+        "light": "Lights",
+        "switch": "Switches",
+        "fan": "Fans",
+        "media_player": "Media players"
+      }
+    },
+    "condition_failure": {
+      "options": {
+        "skip": "Skip this run",
+        "cancel": "Cancel the job",
+        "fail": "Mark the job as failed"
+      }
+    }
+  },
   "entity": {"sensor": {"deferred_actions": {"name": "Deferred Actions"}}},
+  "issues": {
+    "invalid_records": {
+      "title": "Deferred Actions could not load {count} saved records",
+      "description": "These records are preserved but cannot run. Back up the queue and review the original storage file before attempting recovery."
+    },
+    "review_legacy": {
+      "title": "Review older Deferred Actions panel jobs",
+      "description": "Older panel jobs have no recorded creator and still run as Home Assistant. Review their actions and conditions, then save them as an administrator or cancel any unexpected schedules."
+    },
+    "storage_unavailable": {
+      "title": "Deferred Actions has paused scheduling",
+      "description": "Home Assistant could not verify the saved queue. Check free disk space and file permissions. Scheduling will resume automatically after a successful write."
+    }
+  },
   "exceptions": {
+    "not_loaded": {"message": "Deferred Actions is reloading. Wait for setup to finish and try again."},
+    "job_key_conflict": {"message": "Another active job uses this key."},
+    "execution_failed": {"message": "The deferred action could not finish."},
+    "storage_unavailable": {"message": "The queue could not be saved. Check storage and try again."},
     "not_found": {"message": "The deferred action was not found."},
     "ambiguous": {"message": "Several deferred actions match."},
     "invalid_action": {"message": "The action sequence is invalid."},

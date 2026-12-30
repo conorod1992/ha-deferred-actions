@@ -10,3 +10,5 @@ frontend/dist/
 *.log
 .idea/
 .vscode/
+frontend/test-results/
+frontend/playwright-report/

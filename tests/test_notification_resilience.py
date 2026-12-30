@@ -4,14 +4,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from custom_components.deferred_actions.runtime_manager import DeferredActionsManager
+from custom_components.deferred_actions.manager import DeferredActionsManager
 from custom_components.deferred_actions.services import async_run_for
 
 
 @pytest.fixture
 async def manager(hass, mock_storage):
+    hass.states.async_set("light.probe", "off")
+    hass.services.async_register("light", "turn_off", AsyncMock())
     item = DeferredActionsManager(hass, {})
     await item.async_initialize()
+    item.async_activate(hass)
     yield item
     await item.async_unload()
 
@@ -32,15 +35,19 @@ async def test_run_for_listener_failure_does_not_trigger_compensation(manager) -
 
     with (
         patch("homeassistant.helpers.script.Script", script_factory),
-        patch("custom_components.deferred_actions.executor.async_validate_sequence", validators),
+        patch("custom_components.deferred_actions.executor.async_compile_sequence", validators),
         patch("custom_components.deferred_actions.manager.async_validate_sequence", validators),
     ):
         result = await async_run_for(
             manager,
             {
                 "duration": {"minutes": 5},
-                "start_sequence": [{"action": "light.turn_on"}],
-                "end_sequence": [{"action": "light.turn_off"}],
+                "start_sequence": [
+                    {"action": "light.turn_on", "target": {"entity_id": ["light.probe"]}}
+                ],
+                "end_sequence": [
+                    {"action": "light.turn_off", "target": {"entity_id": ["light.probe"]}}
+                ],
                 "job_key": "notification-failure",
             },
             attribution={"source": "service"},
