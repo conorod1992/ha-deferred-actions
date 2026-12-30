@@ -18,6 +18,7 @@ from .access import async_authorize, attribution
 from .const import DOMAIN
 from .models import DeferredActionsError, InvalidActionError, JobSelector
 from .run_for import (
+    RECOVERY_DISPATCH_SECONDS,
     async_confirm_off,
     build_sequences,
     panel_options,
@@ -398,7 +399,7 @@ async def async_run_for(
                     else:
                         await correction
                 try:
-                    async with asyncio.timeout(10):
+                    async with asyncio.timeout(RECOVERY_DISPATCH_SECONDS):
                         await async_run_recovery(manager.hass, recovery_runtime, context)
                     compensated = not incomplete and await async_confirm_off(manager.hass, recovery)
                 except (Exception, asyncio.CancelledError):

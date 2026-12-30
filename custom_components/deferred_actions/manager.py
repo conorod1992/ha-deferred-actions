@@ -91,7 +91,7 @@ from .models import (
     utc_now,
     validate_json,
 )
-from .run_for import async_confirm_off
+from .run_for import OFF_CONFIRMATION_SECONDS, RECOVERY_DISPATCH_SECONDS, async_confirm_off
 from .storage import DeferredActionsStorage
 from .targets import async_watch_targets, inspect_targets
 from .tasks import async_wait_for_task, execution_ancestors, mark_execution
@@ -252,6 +252,13 @@ class DeferredActionsManager:
                         finishing.add(task)
                 ancestors.clear()
             tasks = self._execution_tasks - ancestors
+            # Cancelling a start may initiate a shielded turn-off, followed
+            # by state confirmation and a final journal write.
+            drain_seconds = (
+                RECOVERY_DISPATCH_SECONDS + OFF_CONFIRMATION_SECONDS + 2
+                if self._start_intents
+                else 10
+            )
         for task in tasks - finishing:
             if not task.cancelling():
                 task.cancel()
@@ -261,7 +268,7 @@ class DeferredActionsManager:
                 if not task.cancelling():
                     task.cancel()
         if tasks:
-            _, pending = await asyncio.wait(tasks, timeout=10)
+            _, pending = await asyncio.wait(tasks, timeout=drain_seconds)
             if pending:
                 _LOGGER.warning(
                     "%s deferred action execution task(s) did not stop during unload",

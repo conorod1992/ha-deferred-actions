@@ -26,6 +26,47 @@ async def run(hass):
     )
 
 
+async def test_reload_allows_both_compensation_and_confirmation(hass, entry, monkeypatch):
+    """Reload must allow dispatch, a late report and the final durable write."""
+    manager = entry.runtime_data.manager
+    hass.states.async_set("switch.heater", "off")
+    started = asyncio.Event()
+    effects = []
+
+    async def turn_on(call):
+        hass.states.async_set("switch.heater", "on")
+        started.set()
+        await asyncio.Event().wait()
+
+    async def turn_off(call):
+        effects.append("off")
+        hass.loop.call_later(0.05, hass.states.async_set, "switch.heater", "off")
+
+    hass.services.async_register("switch", "turn_on", turn_on)
+    hass.services.async_register("switch", "turn_off", turn_off)
+    pending = asyncio.create_task(run(hass))
+    async with asyncio.timeout(5):
+        await started.wait()
+        wait = asyncio.wait
+
+        deadlines = []
+
+        async def observe(tasks, **kwargs):
+            if tasks == manager._execution_tasks:
+                deadlines.append(kwargs["timeout"])
+            return await wait(tasks, **kwargs)
+
+        monkeypatch.setattr(asyncio, "wait", observe)
+        unloaded = await manager.async_unload()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+    assert unloaded
+    assert deadlines and deadlines[0] > 10 + 5
+    assert effects == ["off"]
+    assert not manager._start_intents
+    assert await DeferredActionsStorage(hass).async_load() == ({}, [])
+
+
 @pytest.mark.parametrize("stage", ["recovery", "record", "release"])
 async def test_late_cancellation_cannot_interrupt_start_cleanup(hass, entry, monkeypatch, stage):
     manager = entry.runtime_data.manager

@@ -283,7 +283,7 @@ async def test_recovery_waits_for_every_state_report_once(
             hass.loop.call_later(delay, hass.states.async_set, "switch.pump", "off")
 
     if delay is None:
-        monkeypatch.setattr(run_for, "_OFF_CONFIRMATION_SECONDS", 0.05)
+        monkeypatch.setattr(run_for, "OFF_CONFIRMATION_SECONDS", 0.05)
     hass.services.async_register("probe", "fail", fail)
     hass.services.async_register("switch", "turn_off", delayed_off)
     hass.states.async_set("switch.pump", "off")

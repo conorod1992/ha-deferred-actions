@@ -28,7 +28,8 @@ from .targets import (
 )
 
 _PAIRED = set(INVERSE_ACTIONS) | set(INVERSE_ACTIONS.values())
-_OFF_CONFIRMATION_SECONDS = 5
+RECOVERY_DISPATCH_SECONDS = 10
+OFF_CONFIRMATION_SECONDS = 5
 
 # These are suggestions for the panel's two parameter-free actions. They
 # never authorize an additional automatic recovery action.
@@ -433,7 +434,7 @@ async def async_confirm_off(hass: HomeAssistant, sequence: list[dict]) -> bool:
 
     unsubscribe = async_track_state_change_event(hass, list(entities), wake)
     try:
-        async with asyncio.timeout(_OFF_CONFIRMATION_SECONDS):
+        async with asyncio.timeout(OFF_CONFIRMATION_SECONDS):
             while not all_off():
                 await changed.wait()
                 changed.clear()
