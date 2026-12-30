@@ -479,6 +479,75 @@ async def test_incomplete_compensation_keeps_review_record(hass, entry, switches
     assert not invalid and jobs[failed.id].status == "failed"
 
 
+@pytest.mark.parametrize("offline_at_start", [False, True])
+async def test_partial_run_for_end_with_skip_never_strands_available_lights(
+    hass, entry, offline_at_start
+):
+    manager = entry.runtime_data.manager
+    bulbs = ["light.one", "light.two", "light.dead"]
+    calls = []
+
+    @callback
+    def change(call):
+        calls.append(call.service)
+        for entity in call.data["entity_id"]:
+            if not hass.states.is_state(entity, "unavailable"):
+                hass.states.async_set(entity, "on" if call.service == "turn_on" else "off")
+
+    for service in ("turn_on", "turn_off"):
+        hass.services.async_register("light", service, change)
+    for bulb in bulbs:
+        hass.states.async_set(bulb, "off")
+    if offline_at_start:
+        hass.states.async_set("light.dead", "unavailable")
+    result = await run(
+        hass,
+        {"duration": 120, "start_action": "light.turn_on", "overdue_policy": "skip"},
+        {"entity_id": bulbs},
+    )
+    assert all(hass.states.is_state(bulb, "on") for bulb in bulbs[:2])
+    hass.states.async_set("light.dead", "unavailable")
+    job = manager.jobs[result["job"]["id"]]
+    job.execute_at = utc_now()
+    await manager._async_due_callback(utc_now())
+    assert all(hass.states.is_state(bulb, "off") for bulb in bulbs[:2])
+    assert job.status == "completed" and "light.dead" in job.terminal_reason
+    hass.states.async_set("light.dead", "on")
+    await manager._async_due_callback(utc_now())
+    assert calls == ["turn_on", "turn_off"]
+
+
+async def test_recovery_dispatches_available_domain_despite_first_offline(hass, entry, switches):
+    manager = entry.runtime_data.manager
+    hass.states.async_set("light.dead", "unavailable")
+    hass.states.async_set("switch.heater", "on")
+    end = [
+        {"action": "light.turn_off", "target": {"entity_id": ["light.dead"]}},
+        {"action": "switch.turn_off", "target": {"entity_id": ["switch.heater"]}},
+    ]
+    prepared = await manager.async_prepare_create(
+        name="Interrupted", delay={"minutes": 5}, sequence=end, linkage={"operation": "run_for"}
+    )
+    await manager.async_record_start(prepared, end)
+    failed = asyncio.Event()
+
+    @callback
+    def on_failed(event):
+        if event.data["job_id"] == prepared.job.id:
+            failed.set()
+
+    hass.bus.async_listen(f"{DOMAIN}_job_failed", on_failed)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    async with asyncio.timeout(5):
+        await failed.wait()
+    assert hass.states.is_state("switch.heater", "off")
+    saved, invalid = await DeferredActionsStorage(hass).async_load()
+    assert not invalid and saved[prepared.job.id].status == "failed"
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert switches == ["turn_off"]
+
+
 async def test_partial_recovery_after_restart_requires_review(hass, entry, switches):
     manager = entry.runtime_data.manager
     hass.states.async_set("switch.pump", "unknown")
