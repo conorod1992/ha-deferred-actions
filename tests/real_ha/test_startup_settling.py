@@ -1,0 +1,103 @@
+"""Exercise the brief HA startup window separately from ordinary scheduling."""
+
+import asyncio
+from datetime import timedelta
+
+import pytest
+from homeassistant.core import callback
+
+from custom_components.deferred_actions.const import CONF_READY_TIMEOUT
+from custom_components.deferred_actions.models import utc_now
+
+
+@pytest.fixture
+def cold(entry, freezer):
+    manager = entry.runtime_data.manager
+    manager._cold_start = True
+    manager._activated_at = utc_now()
+    return manager
+
+
+async def due(manager, sequence, **kwargs):
+    result = await manager.async_create(
+        name="Startup", delay={"minutes": 5}, sequence=sequence, **kwargs
+    )
+    job = manager.jobs[result["id"]]
+    job.execute_at = utc_now()
+    return job
+
+
+def step(*ids):
+    return {"action": "probe.record", "target": {"entity_id": list(ids)}}
+
+
+@pytest.mark.parametrize("kind", ["pair", "notice", "overdue", "late_service"])
+async def test_staggered_startup(hass, cold, recorded, freezer, kind):
+    freezer.tick(2)
+    sequence = [step("switch.probe", "switch.late")]
+    if kind == "notice":
+        sequence = [{"action": "probe.record", "data": {"event": "notice"}}, step("switch.late")]
+    if kind == "late_service":
+        sequence = [
+            step("switch.probe"),
+            {"action": "late.run", "target": {"entity_id": "switch.probe"}},
+        ]
+    job = await due(cold, sequence)
+    if kind == "overdue":
+        job.execute_at -= timedelta(seconds=10)
+        cold._startup_pending[job.id] = job.revision
+    await cold._async_due_callback(utc_now())
+    assert not recorded and job.id in cold._readiness
+    done = asyncio.Event()
+    cold.async_subscribe(lambda ev: done.set() if ev["event"] == "job_completed" else None)
+    freezer.tick(4)
+    if kind == "late_service":
+
+        @callback
+        def late(call):
+            recorded.append(call)
+
+        hass.services.async_register("late", "run", late)
+    else:
+        hass.states.async_set("switch.late", "on")
+    async with asyncio.timeout(3):
+        await done.wait()
+    await cold._async_due_callback(utc_now())
+    assert len(recorded) == len(sequence)
+    assert job.status == "completed" and not job.terminal_reason
+    assert not cold._readiness
+
+
+@pytest.mark.parametrize("kind", ["skip", "short", "expiry", "zero", "after", "ready", "reload"])
+async def test_startup_does_not_consume_short_windows(hass, cold, recorded, freezer, kind):
+    if kind == "reload":
+        (entry,) = hass.config_entries.async_entries("deferred_actions")
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        cold = entry.runtime_data.manager
+    if kind == "after":
+        freezer.tick(60)
+    if kind == "zero":
+        cold.options[CONF_READY_TIMEOUT] = 0
+    if kind == "ready":
+        hass.states.async_set("switch.late", "on")
+    job = await due(
+        cold,
+        [step("switch.probe", "switch.late")],
+        overdue_policy="skip" if kind == "skip" else "execute_within_grace",
+        overdue_grace={"seconds": 5} if kind == "short" else None,
+    )
+    if kind == "expiry":
+        job.valid_until = job.execute_at + timedelta(seconds=20)
+    await cold._async_due_callback(utc_now())
+    assert len(recorded) == 1 and not cold._readiness
+
+
+async def test_wait_ends_at_startup_boundary(hass, cold, freezer, recorded):
+    freezer.tick(59)
+    job = await due(cold, [step("switch.probe", "switch.dead")])
+    await cold._async_due_callback(utc_now())
+    assert not recorded
+    assert cold._readiness[job.id].deadline == cold._activated_at + timedelta(seconds=60)
+    freezer.tick(1)
+    await cold._async_due_callback(utc_now())
+    assert len(recorded) == 1 and not cold._readiness
