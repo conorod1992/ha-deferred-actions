@@ -93,7 +93,7 @@ from .models import (
 )
 from .run_for import OFF_CONFIRMATION_SECONDS, RECOVERY_DISPATCH_SECONDS, async_confirm_off
 from .storage import DeferredActionsStorage
-from .targets import async_watch_targets, inspect_targets
+from .targets import async_watch_targets, blocking_targets
 from .tasks import async_wait_for_task, execution_ancestors, mark_execution
 
 _LOGGER = logging.getLogger(__name__)
@@ -639,12 +639,13 @@ class DeferredActionsManager:
         if existing and not existing.recheck:
             return True
         try:
-            targets = inspect_targets(self.hass, job.sequence)
+            targets = blocking_targets(
+                self.hass, job.sequence, recovering=job.linkage.get("phase") == "recovering"
+            )
         except (ValueError, KeyError, TypeError):
             # Invalid legacy input will be reported by the normal executor.
             return False
-        # A fixed domain mismatch cannot improve as devices come online.
-        if not (targets.missing or targets.unresolved or targets.missing_services):
+        if targets is None:
             return False
 
         @callback

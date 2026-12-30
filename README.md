@@ -237,6 +237,8 @@ This behaviour can also be overridden for an individual deferred action.
 
 Recovery runs after Home Assistant has started. Each eligible scheduled job can wait up to 60 seconds for its directly addressed targets and services. For overdue jobs the wait starts at startup. For live timers it starts when the scheduler first finds the job due. Registry changes such as moving a device into an area also wake the wait. Other jobs can proceed, and you can edit, cancel or reschedule the waiting job. **Run now** checks availability immediately.
 
+For an ordinary script, only the first enabled step can hold up the start. If its service is registered and some targets are available, the scheduler starts the original script immediately. Home Assistant controls the order of subsequent steps and how they handle errors. Check the job details for unavailable targets. The scheduler does not replay the script when a missing device returns. During recovery of an interrupted run-for start, independent turn-offs can begin as soon as one is ready. Incomplete recovery is reported as failed.
+
 Set `target_ready_timeout` to a value from 0 to 600 seconds. Zero disables waiting. The overdue policy, grace period and **Don't run after** deadline still apply. The wait never extends them.
 
 The scheduler checks the actual time again when a timer fires, including after sleep. It allows up to two seconds of live timer jitter for the overdue policy. A `valid_until` cutoff always wins.

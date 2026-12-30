@@ -198,6 +198,31 @@ async def test_wait_only_for_leading_action(hass, entry, recorded, blocked_first
     assert [call.data["entity_id"] for call in recorded] == [[key] for key in ids]
 
 
+async def test_first_available_entity_releases_wait_once(hass, entry, recorded):
+    manager = entry.runtime_data.manager
+    result = await manager.async_create(
+        name="Partial wake",
+        delay={"minutes": 5},
+        sequence=[
+            {"action": "probe.record", "enabled": False},
+            {"action": "probe.record", "target": {"entity_id": ["switch.one", "switch.two"]}},
+        ],
+    )
+    job = manager.jobs[result["id"]]
+    job.execute_at = utc_now()
+    await manager._async_due_callback(utc_now())
+    assert job.id in manager._readiness and not recorded
+    done = asyncio.Event()
+    manager.async_subscribe(lambda ev: done.set() if ev["event"] == "job_completed" else None)
+    hass.states.async_set("switch.two", "on")
+    async with asyncio.timeout(3):
+        await done.wait()
+    assert not manager._readiness and "switch.one" in job.terminal_reason
+    hass.states.async_set("switch.one", "on")
+    await manager._async_due_callback(utc_now())
+    assert len(recorded) == 1
+
+
 async def test_partial_wakeup_requires_a_registered_service(hass, entry, recorded):
     manager = entry.runtime_data.manager
     target = {"entity_id": ["switch.one", "switch.two"]}

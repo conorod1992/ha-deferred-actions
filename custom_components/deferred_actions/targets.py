@@ -302,6 +302,33 @@ class TargetStatus:
         return ("Unavailable targets: " + ", ".join(parts))[:500] if parts else None
 
 
+def blocking_targets(
+    hass: HomeAssistant, sequence: list[dict], *, recovering: bool
+) -> TargetStatus | None:
+    """Wait only when dispatch cannot begin. Never rewrite a user's script."""
+    for step in sequence:
+        if static_enabled(step) is False:
+            continue
+        status = inspect_targets(hass, [step])
+        # A visible state alone does not mean its service has loaded.
+        if status.ready and not status.missing_services:
+            return None
+        if not recovering:
+            # HA controls ordering, conditions, delays and dynamic steps.
+            # No later target should delay the first enabled step.
+            if status.missing_services or status.missing or status.unresolved:
+                return status
+            return None
+
+    if recovering:
+        # Only journalled turn-offs dispatch independently. With none
+        # dispatchable, wake when any domain or entity becomes available.
+        status = inspect_targets(hass, sequence)
+        if status.missing_services or status.missing or status.unresolved:
+            return status
+    return None
+
+
 def inspect_targets(hass: HomeAssistant, sequence: list[dict]) -> TargetStatus:
     """Inspect unconditional service steps only, ignoring metadata and conditions."""
     status = TargetStatus()
