@@ -392,6 +392,11 @@ async def async_run_for(
             try:
                 if flag_update is not None:
                     await flag_update
+            except asyncio.CancelledError:
+                # Cancellation of the warning update alone must not replace
+                # the original start error with a caller cancellation.
+                if asyncio.current_task().cancelling():
+                    raise
             finally:
                 # The queued flag task can be cancelled before it takes the
                 # lock. Always settle the intent after the turn-off attempt.

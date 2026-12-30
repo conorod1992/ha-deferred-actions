@@ -663,7 +663,8 @@ def two_switches():
 
 
 @pytest.mark.parametrize(
-    ("cancel_writes", "cancel_queued"), [(0, False), (1, False), (2, False), (0, True)]
+    ("cancel_writes", "cancel_queued"),
+    [(0, None), (1, None), (2, None), (0, "caller"), (0, "preflight")],
 )
 async def test_flag_only_repair_does_not_block_turn_off_on_busy_queue(
     hass, entry, switches, monkeypatch, cancel_writes, cancel_queued
@@ -672,6 +673,7 @@ async def test_flag_only_repair_does_not_block_turn_off_on_busy_queue(
     hass.states.async_set("switch.pump", "on")
     checking = asyncio.Event()
     turned_off = asyncio.Event()
+    reject = asyncio.Event()
     authorize = services.async_authorize
     store = manager._storage._store
     save = store.async_save
@@ -700,7 +702,8 @@ async def test_flag_only_repair_does_not_block_turn_off_on_busy_queue(
     async def hold_second_check(*args, **kwargs):
         if hass.states.is_state("switch.heater", "on"):
             checking.set()
-            await asyncio.Event().wait()
+            await reject.wait()
+            raise HomeAssistantError("second check failed")
         return await authorize(*args, **kwargs)
 
     async def turn_off(call):
@@ -715,15 +718,22 @@ async def test_flag_only_repair_does_not_block_turn_off_on_busy_queue(
         async with asyncio.timeout(5):
             await checking.wait()
             async with manager._lock:
-                pending.cancel()
+                if cancel_queued == "preflight":
+                    reject.set()
+                else:
+                    pending.cancel()
                 await turned_off.wait()
                 if cancel_queued:
                     await queued.wait()
                     assert update is not None and update.cancel()
+            if cancel_queued == "preflight":
+                with pytest.raises(HomeAssistantError, match="second check failed"):
+                    await pending
     finally:
-        pending.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await pending
+        if cancel_queued != "preflight" or not pending.done():
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
     assert switches == ["turn_on"]
     assert hass.states.is_state("switch.pump", "on")
     assert interrupted == cancel_writes
