@@ -172,6 +172,41 @@ async def test_panel_choices_follow_registry_features_and_exclusions(
     await client.close()
 
 
+@pytest.mark.parametrize("start,end", run_for._EXPLICIT_PAIRS.items())
+async def test_panel_requires_both_features_and_revalidates_preview(hass, entry, start, end):
+    domain, _, service = start.partition(".")
+    entity = f"{domain}.test"
+    target = {"entity_id": entity}
+    flags = int(run_for._PAIR_FEATURES[domain])
+    effects = []
+
+    @callback
+    def change(call):
+        effects.append(call.service)
+
+    hass.services.async_register(domain, service, change)
+    hass.states.async_set(entity, "off", {"supported_features": flags})
+    assert not run_for.panel_options(hass, target)
+    hass.services.async_register(domain, end.split(".")[1], change)
+    assert run_for.panel_options(hass, target) == [
+        {"start": start, "end": end, "entities": [entity], "explicit": True}
+    ]
+    data = {"start_action": start, "end_action": end, "duration": 120, "panel_entities": [entity]}
+    for unsupported in (None, flags & (flags - 1)):
+        hass.states.async_set(entity, "off", {"supported_features": unsupported})
+        assert not run_for.panel_options(hass, target)
+        with pytest.raises(ServiceValidationError):
+            await run(hass, {**data, "target": target})
+    hass.states.async_set(entity, "off", {"supported_features": flags})
+    with pytest.raises(ServiceValidationError):
+        await run(hass, {**data, "target": target, "panel_entities": ["switch.other"]})
+    assert not effects
+    job = (await run(hass, {**data, "target": target}))["job"]
+    assert start not in run_for.INVERSE_ACTIONS
+    assert (await entry.runtime_data.manager.async_execute_now(job["id"]))["status"] == "completed"
+    assert effects == [service, end.split(".")[1]]
+
+
 async def test_refuse_empty_or_unsafe_target(hass, entry, switches):
     for target in (
         {},

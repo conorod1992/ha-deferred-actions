@@ -7,8 +7,13 @@ from copy import deepcopy
 from itertools import pairwise
 from typing import Any
 
+from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.components.cover import CoverEntityFeature
 from homeassistant.components.media_player import MediaPlayerEntityFeature
+from homeassistant.components.siren import SirenEntityFeature
+from homeassistant.components.vacuum import VacuumEntityFeature
+from homeassistant.components.valve import ValveEntityFeature
+from homeassistant.components.water_heater import WaterHeaterEntityFeature
 from homeassistant.const import ATTR_SUPPORTED_FEATURES
 from homeassistant.core import HomeAssistant, SupportsResponse, callback
 from homeassistant.exceptions import TemplateError
@@ -33,13 +38,26 @@ OFF_CONFIRMATION_SECONDS = 5
 
 # These are suggestions for the panel's two parameter-free actions. They
 # never authorize an additional automatic recovery action.
+_EXPLICIT_PAIRS = {
+    "climate.turn_on": "climate.turn_off",
+    "water_heater.turn_on": "water_heater.turn_off",
+    "valve.open_valve": "valve.close_valve",
+    "siren.turn_on": "siren.turn_off",
+    "vacuum.start": "vacuum.stop",
+}
 _PANEL_PAIRS = {
     **INVERSE_ACTIONS,
+    **_EXPLICIT_PAIRS,
     "cover.open_cover": "cover.close_cover",
     "lock.unlock": "lock.lock",
     "humidifier.turn_on": "humidifier.turn_off",
 }
 _PAIR_FEATURES = {
+    "climate": ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF,
+    "water_heater": WaterHeaterEntityFeature.ON_OFF,
+    "valve": ValveEntityFeature.OPEN | ValveEntityFeature.CLOSE,
+    "siren": SirenEntityFeature.TURN_ON | SirenEntityFeature.TURN_OFF,
+    "vacuum": VacuumEntityFeature.START | VacuumEntityFeature.STOP,
     "cover": CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE,
     "media_player": MediaPlayerEntityFeature.PLAY | MediaPlayerEntityFeature.PAUSE,
 }
@@ -83,6 +101,19 @@ def normalize_target(raw: Any) -> dict[str, Any]:
     return target
 
 
+def _supports_pair(hass: HomeAssistant, entity: str, required: int) -> bool:
+    state = hass.states.get(entity)
+    if state is None:
+        return False
+    flags = state.attributes.get(ATTR_SUPPORTED_FEATURES, 0)
+    return not required or (
+        type(flags) is not bool
+        and isinstance(flags, int)
+        and flags >= 0
+        and flags & required == required
+    )
+
+
 def panel_options(hass: HomeAssistant, raw: Any) -> list[dict[str, Any]]:
     """Offer pairs for the selected entities using the same rules as dispatch."""
     target = normalize_target(raw)
@@ -97,14 +128,28 @@ def panel_options(hass: HomeAssistant, raw: Any) -> list[dict[str, Any]]:
         if not entities or any(not entity.startswith(f"{domain}.") for entity in entities):
             continue
         required = _PAIR_FEATURES.get(domain, 0)
-        if any(
-            (state := hass.states.get(entity)) is None
-            or (state.attributes.get(ATTR_SUPPORTED_FEATURES, 0) & required) != required
-            for entity in entities
-        ):
+        if not all(_supports_pair(hass, entity, required) for entity in entities):
             continue
-        options.append({"start": start, "end": end, "entities": entities})
+        option = {"start": start, "end": end, "entities": entities}
+        if start in _EXPLICIT_PAIRS:
+            option["explicit"] = True
+        options.append(option)
     return options
+
+
+def panel_plan(hass: HomeAssistant, data: dict) -> dict:
+    """Revalidate a panel preview, then freeze only the displayed entities."""
+    if any(key in data for key in ("start_sequence", "end_sequence", *TARGET_FIELDS)):
+        raise InvalidActionError("Use only the previewed panel target")
+    for pair in panel_options(hass, data.get("target")):
+        if (
+            pair["entities"] == data["panel_entities"]
+            and pair["start"] == data.get("start_action")
+            and pair["end"] == data.get("end_action")
+            and pair.get("explicit")
+        ):
+            return {**data, "target": {"entity_id": pair["entities"]}}
+    raise InvalidActionError("Targets or capabilities changed. Select the target again")
 
 
 def _freeze(hass: HomeAssistant, sequence: list[dict], *, starting: bool = False) -> list[dict]:

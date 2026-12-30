@@ -22,6 +22,7 @@ from .run_for import (
     async_confirm_off,
     build_sequences,
     panel_options,
+    panel_plan,
     recovery_sequence,
     start_segments,
     validate_end_services,
@@ -179,6 +180,7 @@ SERVICE_SCHEMAS = {
             vol.Optional("name"): _NONEMPTY_STRING,
             vol.Required("duration"): _DURATION_SCHEMA,
             vol.Optional("start_action"): str,
+            vol.Optional("panel_entities"): [str],
             vol.Optional("end_action"): str,
             vol.Optional("start_sequence"): _SEQUENCE,
             vol.Optional("end_sequence"): _SEQUENCE,
@@ -348,6 +350,9 @@ async def async_run_for(
     duration = data.get("duration")
     if not duration:
         raise ServiceValidationError("duration is required")
+    preview = data if "panel_entities" in data else None
+    if preview is not None:
+        data = panel_plan(manager.hass, preview)
     start_sequence, end_sequence = build_sequences(manager.hass, data)
     start_runtime = await async_compile_sequence(manager.hass, start_sequence)
     start_targets = inspect_targets(manager.hass, start_sequence)
@@ -431,6 +436,8 @@ async def async_run_for(
                 if context is not None:
                     await async_authorize(manager.hass, context)
                 validate_end_services(manager.hass, end_sequence)
+                if preview is not None:
+                    panel_plan(manager.hass, preview)
                 if recovery_sequence(manager.hass, steps, end_sequence, recovery) != (
                     planned,
                     partial,

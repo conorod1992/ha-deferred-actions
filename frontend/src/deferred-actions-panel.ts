@@ -1263,7 +1263,7 @@ export class DeferredActionsPanel extends LitElement {
       if (request !== this.targetRequest) return;
       this.runForPairs = pairs;
       const chosen = this.chosenPair;
-      if (chosen && this.actionsFor(chosen.start).includes(chosen.end)) {
+      if (chosen && !pairs.some((p) => p.explicit && p.start === chosen.start) && this.actionsFor(chosen.start).includes(chosen.end)) {
         this.runForStart = chosen.start;
         this.runForEnd = chosen.end;
         return;
@@ -1271,7 +1271,7 @@ export class DeferredActionsPanel extends LitElement {
       this.chosenPair = undefined;
       const pair = pairs.length === 1 ? pairs[0] : undefined;
       // Never choose a physical access action or a domain in a mixed area on the user's behalf.
-      if (pair && !/^(?:cover|lock)\./.test(pair.start)) {
+      if (pair && !pair.explicit && !/^(?:cover|lock)\./.test(pair.start)) {
         this.runForStart = pair.start;
         this.runForEnd = pair.end;
       }
@@ -1288,11 +1288,11 @@ export class DeferredActionsPanel extends LitElement {
 
   private actionsFor(start: string): string[] {
     const pair = this.runForPairs.find((p) => p.start === start || p.end === start);
-    return pair ? [pair.start, pair.end] : [];
+    return pair ? (pair.explicit ? [pair.end] : [pair.start, pair.end]) : [];
   }
 
   private renderRunForFields() {
-    const actions = this.runForPairs.flatMap((pair) => [pair.start, pair.end]);
+    const actions = this.runForPairs.flatMap((pair) => pair.explicit ? [pair.start] : [pair.start, pair.end]);
     const selected = this.runForPairs.find((p) => p.start === this.runForStart || p.end === this.runForStart);
     const preview = selected && ((this.runForTarget.exclude && hasSelection(this.runForTarget.exclude)) || this.runForPairs.length > 1)
       ? { entity_id: selected.entities } : this.runForTarget;
@@ -1327,6 +1327,8 @@ export class DeferredActionsPanel extends LitElement {
           ? html`<small role="status">Choose which type of device to control.</small>` : nothing}
         ${selected ? html`<small>Applies to ${selected.entities.map((id) =>
           this.hass.states?.[id]?.attributes.friendly_name ?? id).join(", ")}.</small>` : nothing}
+        ${selected?.explicit ? html`<small role="status">The end action does not restore previous settings.
+          If the start fails or is interrupted, check the device manually. Automatic recovery is unavailable.</small>` : nothing}
       </div>
       <div class="two">
         ${this.renderService("Start action", this.runForStart, actions, (action) => {
@@ -1573,7 +1575,9 @@ export class DeferredActionsPanel extends LitElement {
         )
           throw new UserFacingError("Choose a target, start action, and end action");
         this.saving = true;
+        const selected = this.runForPairs.find((pair) => pair.start === this.runForStart);
         await runFor(this.hass, {
+          ...(selected?.explicit ? { panel_entities: selected.entities } : {}),
           name: String(form.get("name")),
           description: String(form.get("description") ?? "") || undefined,
           duration: { [unit]: value },

@@ -93,6 +93,15 @@ describe("run_for suggestions", () => {
     expect(callWS).toHaveBeenCalledTimes(2);
   });
 
+  it("requires a fresh explicit choice for consequential pairs and only offers the planned end", async () => {
+    const valve = { start: "valve.open_valve", end: "valve.close_valve", entities: ["valve.tap"], explicit: true };
+    const panel = picker(vi.fn().mockResolvedValue([valve]));
+    panel.chosenPair = { start: valve.start, end: valve.end };
+    await panel.selectRunForTarget({ entity_id: "valve.tap" });
+    expect(panel.runForStart).toBe("");
+    expect(panel.runForEnd).toBe("");
+  });
+
   it("keeps compatible explicit choices and leaves ambiguous or access actions unselected", async () => {
     const panel = picker(vi.fn().mockResolvedValueOnce([heater, lamp])
       .mockResolvedValueOnce([heater, lamp]).mockResolvedValueOnce([lock]));
