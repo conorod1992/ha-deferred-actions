@@ -1072,14 +1072,20 @@ class DeferredActionsManager:
 
     async def _restore_uncertain_start_locked(self) -> None:
         """Replace a cancelled or unverified write with the prior snapshot."""
+
         # Store can finish writing before cancellation or a readback error. A restart
         # before the normal retry could recover a step we never dispatched,
         # or run a timer we already compensated. Try once under the same lock.
-        try:
-            await self._save_and_schedule_locked(retry=True)
-        except (StorageError, OSError):
-            # A real outage still uses the normal repair and bounded backoff.
-            pass
+        async def repair() -> None:
+            try:
+                await self._save_and_schedule_locked(retry=True)
+            except (StorageError, OSError):
+                # A real outage still uses the normal repair and bounded backoff.
+                pass
+
+        # Keep the lock through verification. Cancelling just the verification
+        # would pause storage and prevent cleanup after a successful turn-off.
+        await async_wait_for_task(self.hass.async_create_task(repair(), "Repair run_for start"))
 
     async def async_record_start(
         self, prepared: _PreparedCreate, recovery: list[dict], *, incomplete: bool = False

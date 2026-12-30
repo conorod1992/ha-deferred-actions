@@ -614,6 +614,49 @@ def two_switches():
     return data
 
 
+@pytest.mark.parametrize("fail_at", [2, 3], ids=["second", "arm"])
+async def test_cancel_during_start_repair_settles_disk_before_return(
+    hass, entry, switches, monkeypatch, fail_at
+):
+    """Cancellation during repair must not leave the compensated start on disk."""
+    manager = entry.runtime_data.manager
+    hass.states.async_set("switch.pump", "off")
+    store = manager._storage._store
+    save = store.async_save
+    repairing = asyncio.Event()
+    release = asyncio.Event()
+    writes = 0
+
+    async def hold_repair(data):
+        nonlocal writes
+        writes += 1
+        if writes == fail_at + 1:
+            repairing.set()
+            await release.wait()
+        await save(data)
+        if writes == fail_at:
+            raise OSError("failure after write")
+
+    monkeypatch.setattr(store, "async_save", hold_repair)
+    data = dict(two_switches(), job_key="pair", conflict_mode="reject_same_key")
+    pending = asyncio.create_task(run(hass, data))
+    async with asyncio.timeout(5):
+        try:
+            await repairing.wait()
+            pending.cancel()
+            await asyncio.sleep(0)
+            pending.cancel()
+            await asyncio.sleep(0)
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+    assert switches == ["turn_on"] * (fail_at - 1) + ["turn_off"]
+    assert not manager._create_reservations and not manager._start_intents
+    assert await DeferredActionsStorage(hass).async_load() == ({}, [])
+    assert not manager._retry_delay and not manager._storage_issue
+
+
 @pytest.mark.parametrize("fail_at", [1, 2, 3], ids=["first", "second", "arm"])
 async def test_failed_readback_repairs_written_start_before_recovery(
     hass, entry, switches, monkeypatch, fail_at
