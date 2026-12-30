@@ -17,6 +17,7 @@ CONF_READY_TIMEOUT: Final = "target_ready_timeout"
 CONF_OVERDUE_POLICY: Final = "overdue_policy"
 CONF_OVERDUE_GRACE_MINUTES: Final = "overdue_grace_minutes"
 CONF_HISTORY_ENABLED: Final = "history_enabled"
+CONF_LOGBOOK_NAMES: Final = "logbook_names"
 CONF_HISTORY_RETENTION_DAYS: Final = "history_retention_days"
 CONF_MAX_HISTORY_RECORDS: Final = "maximum_history_records"
 CONF_DEFAULT_CONFLICT_MODE: Final = "default_conflict_mode"
@@ -65,6 +66,7 @@ DEFAULT_OPTIONS: Final = {
     CONF_OVERDUE_POLICY: OVERDUE_GRACE,
     CONF_OVERDUE_GRACE_MINUTES: 15,
     CONF_HISTORY_ENABLED: True,
+    CONF_LOGBOOK_NAMES: False,
     CONF_HISTORY_RETENTION_DAYS: 7,
     CONF_MAX_HISTORY_RECORDS: 500,
     CONF_DEFAULT_CONFLICT_MODE: CONFLICT_KEEP_ALL,

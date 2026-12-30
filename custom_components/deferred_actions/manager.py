@@ -38,6 +38,7 @@ from .const import (
     CONF_DEFAULT_CONFLICT_MODE,
     CONF_HISTORY_ENABLED,
     CONF_HISTORY_RETENTION_DAYS,
+    CONF_LOGBOOK_NAMES,
     CONF_MAX_HISTORY_RECORDS,
     CONF_OVERDUE_GRACE_MINUTES,
     CONF_OVERDUE_POLICY,
@@ -387,6 +388,8 @@ class DeferredActionsManager:
             "source": job.source,
             "job_key": job.job_key,
         }
+        if self.options[CONF_LOGBOOK_NAMES]:
+            data["logbook_show_name"] = True
         if job.last_error:
             data["error"] = job.last_error
         if job.terminal_reason:

@@ -13,6 +13,7 @@ from .const import (
     CONF_DEFAULT_CONFLICT_MODE,
     CONF_HISTORY_ENABLED,
     CONF_HISTORY_RETENTION_DAYS,
+    CONF_LOGBOOK_NAMES,
     CONF_MAX_HISTORY_RECORDS,
     CONF_OVERDUE_GRACE_MINUTES,
     CONF_OVERDUE_POLICY,
@@ -70,6 +71,7 @@ class DeferredActionsOptionsFlow(config_entries.OptionsFlow):
                     int, vol.Range(min=0, max=600)
                 ),
                 vol.Required(CONF_HISTORY_ENABLED, default=values[CONF_HISTORY_ENABLED]): bool,
+                vol.Required(CONF_LOGBOOK_NAMES, default=values[CONF_LOGBOOK_NAMES]): bool,
                 vol.Required(
                     CONF_HISTORY_RETENTION_DAYS, default=values[CONF_HISTORY_RETENTION_DAYS]
                 ): vol.All(int, vol.Range(min=0, max=3650)),

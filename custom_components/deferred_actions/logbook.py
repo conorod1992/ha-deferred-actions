@@ -35,14 +35,19 @@ def async_describe_events(
         [str, str, Callable[[LazyEventPartialState], dict[str, Any]]], None
     ],
 ) -> None:
-    """Register a fixed public message for each private queue transition."""
+    """Render the visibility chosen at the time of each transition."""
     for suffix, message in _MESSAGES.items():
         async_describe_event(DOMAIN, EVENT_PREFIX + suffix, _description(message))
 
 
 def _description(message: str) -> Callable[[LazyEventPartialState], dict[str, Any]]:
     @callback
-    def describe(_event: LazyEventPartialState) -> dict[str, Any]:
-        return {LOGBOOK_ENTRY_NAME: "Deferred Actions", LOGBOOK_ENTRY_MESSAGE: message}
+    def describe(event: LazyEventPartialState) -> dict[str, Any]:
+        data = event.data or {}
+        name = data.get("name")
+        text = message
+        if data.get("logbook_show_name") is True and isinstance(name, str) and name.strip():
+            text = f"{message} · {' '.join(name.split())[:120]}"
+        return {LOGBOOK_ENTRY_NAME: "Deferred Actions", LOGBOOK_ENTRY_MESSAGE: text}
 
     return describe

@@ -208,3 +208,33 @@ async def test_logbook_only_exposes_fixed_lifecycle_text(hass):
         )
         assert set(entry) == {"name", "message"}
         assert "secret" not in repr(entry)
+
+
+async def test_logbook_opt_in_does_not_publish_older_names_or_other_job_data(hass, entry):
+    manager = entry.runtime_data.manager
+    handlers = {}
+    async_describe_events(hass, lambda _, event, describe: handlers.update({event: describe}))
+    events = []
+    created = EVENT_PREFIX + "created"
+    remove = hass.bus.async_listen(created, callback(lambda event: events.append(event)))
+    try:
+        for enabled in (False, True, False):
+            if events:
+                manager.update_options({"logbook_names": enabled})
+            await manager.async_create(
+                name="Office\nheater",
+                delay={"minutes": 5},
+                sequence=[{"action": "probe.record", "data": {"private": "secret"}}],
+                description="secret",
+                job_key="secret",
+            )
+            await hass.async_block_till_done()
+    finally:
+        remove()
+    entries = [handlers[created](event) for event in events]
+    assert [item["message"] for item in entries] == [
+        "scheduled an action",
+        "scheduled an action · Office heater",
+        "scheduled an action",
+    ]
+    assert "secret" not in repr(entries)

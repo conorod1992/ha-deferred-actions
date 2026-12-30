@@ -13,6 +13,7 @@
           "overdue_grace_minutes": "Overdue grace period (minutes)",
           "target_ready_timeout": "Wait for scheduled targets to become available (seconds, 0 to disable)",
           "history_enabled": "Retain history",
+          "logbook_names": "Show job names in new Logbook entries (visible to Logbook readers)",
           "history_retention_days": "History retention (days)",
           "maximum_history_records": "Maximum history records",
           "default_conflict_mode": "Default job-key conflict mode",

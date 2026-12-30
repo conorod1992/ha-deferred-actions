@@ -54,6 +54,7 @@ async def test_options_flow(hass) -> None:
             "overdue_policy": "skip",
             "overdue_grace_minutes": 20,
             "history_enabled": True,
+            "logbook_names": True,
             "history_retention_days": 14,
             "maximum_history_records": 200,
             "default_conflict_mode": "keep_all",
@@ -64,3 +65,4 @@ async def test_options_flow(hass) -> None:
     )
     assert result["type"] == "create_entry"
     assert entry.options["overdue_policy"] == "skip"
+    assert entry.options["logbook_names"] is True

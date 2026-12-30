@@ -721,7 +721,7 @@ Home Assistant fires lifecycle events including:
 - `deferred_actions_job_paused`
 - `deferred_actions_job_resumed`
 
-Event data includes the job ID and revision for lifecycle changes. It omits the stored sequence. The Logbook adapter uses fixed event text without job names, IDs, action data or errors. The source events and summary sensor can still contain identifying metadata, including a job name. Review recorder permissions and avoid sensitive names.
+Event data includes the job ID and revision for lifecycle changes. It omits the stored sequence. By default Logbook shows a generic message. Enable **Show job names in new Logbook entries** in the integration options to identify future jobs by name. Anyone with access to those entries can see the names. The setting applies when each event occurs, so changing it leaves previous entries unchanged. The source events and summary sensor can still contain identifying metadata. Review recorder permissions and avoid sensitive names.
 
 ## Example automations
 
