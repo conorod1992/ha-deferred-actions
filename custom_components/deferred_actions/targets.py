@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -19,7 +19,7 @@ from homeassistant.helpers.label_registry import EVENT_LABEL_REGISTRY_UPDATED
 from homeassistant.helpers.template import is_template_string
 
 from .const import SAFE_ACTIONS
-from .models import literal_entities
+from .models import InvalidActionError, literal_entities
 
 try:
     from homeassistant.helpers.target import (
@@ -70,6 +70,47 @@ def uses_entity_targets(hass: HomeAssistant, action: str) -> bool:
     if domain == "script":
         return service in {"turn_on", "turn_off", "toggle"}
     return domain in _ENTITY_DOMAINS or domain in hass.data.get(DATA_INSTANCES, {})
+
+
+def enabled_steps(sequence: list | dict) -> Iterator[dict]:
+    """Visit actual script steps, never action-shaped objects in service data."""
+    for step in sequence if isinstance(sequence, list) else [sequence]:
+        if not isinstance(step, dict) or static_enabled(step) is not True:
+            continue
+        yield step
+        for key in ("then", "else", "default", "sequence", "parallel"):
+            if key in step:
+                yield from enabled_steps(step[key])
+        if isinstance(step.get("repeat"), dict):
+            yield from enabled_steps(step["repeat"].get("sequence", []))
+        choices = step.get("choose", [])
+        for choice in choices if isinstance(choices, list) else [choices]:
+            if isinstance(choice, dict):
+                yield from enabled_steps(choice.get("sequence", []))
+
+
+def validate_required_targets(hass: HomeAssistant, sequence: list[dict]) -> None:
+    """Catch missing entity selectors without evaluating a job's templates."""
+    for step in enabled_steps(sequence):
+        action = step.get("action") or step.get("service") or step.get("service_template")
+        if not isinstance(action, str) or is_template_string(action):
+            continue
+        domain, _, service = action.lower().partition(".")
+        handler = hass.services.async_services_for_domain(domain).get(service)
+        if service not in _DOMAIN_ACTIONS.get(domain, ()) and not (
+            handler and handler.schema and cv.is_entity_service_schema(handler.schema)
+        ):
+            continue
+        parts = [step.get(field, {}) for field in ("data", "data_template", "target")]
+        if any(not isinstance(part, dict) for part in parts):
+            continue  # A template can supply the entire mapping.
+        if any(is_template_string(str(key)) for part in parts for key in part):
+            continue
+        selectors = {k: v for part in parts for k, v in part.items() if k in TARGET_KEYS}
+        if "entity_id" in step:
+            selectors["entity_id"] = step["entity_id"]
+        if not any(value and value != "none" for value in selectors.values()):
+            raise InvalidActionError(f"Choose a target for {action}.")
 
 
 def _select(hass: HomeAssistant, action: str, target: dict[str, Any]) -> SelectedEntities | None:

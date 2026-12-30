@@ -30,7 +30,7 @@ from .models import (
     normalize_conditions,
     validate_json,
 )
-from .targets import inspect_targets
+from .targets import inspect_targets, validate_required_targets
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,6 +54,7 @@ async def async_validate_sequence(
 ) -> list[ConfigType]:
     """Validate at ingress and return only the original, persistable data."""
     await async_compile_sequence(hass, sequence)
+    validate_required_targets(hass, sequence)
     return deepcopy(sequence)
 
 

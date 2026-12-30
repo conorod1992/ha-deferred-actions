@@ -242,15 +242,14 @@ async def test_empty_optional_lists_leave_selected_area_intact(hass, helper, pai
 
 async def test_empty_explicit_lists_cannot_report_success_or_start_a_pair(hass, helper):
     target = {"entity_id": [], "device_id": []}
-    job = await service(
-        hass,
-        "create",
-        name="No selection",
-        delay="00:05:00",
-        sequence={"action": "input_boolean.turn_on", "target": target},
-    )
-    result = await service(hass, "execute_now", job_id=job["id"])
-    assert result["status"] == "failed"
+    with pytest.raises(ServiceValidationError, match="Choose a target"):
+        await service(
+            hass,
+            "create",
+            name="No selection",
+            delay="00:05:00",
+            sequence={"action": "input_boolean.turn_on", "target": target},
+        )
     with pytest.raises(ServiceValidationError):
         await service(
             hass,
@@ -477,7 +476,49 @@ async def test_templated_non_selector_value_still_checks_static_targets(hass, en
     assert result["status"] == "failed" and "input_number.absent" in result["last_error"]
 
 
-@pytest.mark.parametrize("kind", ["none", "area", "missing_area", "all"])
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"action": "switch.turn_off"},
+        {"service": "input_boolean.turn_on", "target": {}},
+        {"action": "input_boolean.turn_on", "target": {"entity_id": []}},
+        {"action": "input_boolean.turn_on", "target": {"entity_id": "none"}},
+        {"action": "input_boolean.turn_on", "data": {"entity_id": []}},
+        {"repeat": {"count": 1, "sequence": [{"action": "input_boolean.turn_on"}]}},
+    ],
+)
+async def test_missing_target_rejected_on_create_and_edit(hass, entry, helper, step):
+    with pytest.raises(ServiceValidationError, match="Choose a target"):
+        await service(hass, "create", name="Empty", delay="00:05:00", sequence=step)
+    assert not entry.runtime_data.manager.jobs
+    job = await service(hass, "create", name="Valid", delay="00:05:00", sequence={"event": "ok"})
+    with pytest.raises(ServiceValidationError, match="Choose a target"):
+        await service(hass, "update", job_id=job["id"], sequence=step)
+    assert entry.runtime_data.manager.jobs[job["id"]].sequence == [{"event": "ok"}]
+
+
+async def test_target_validation_respects_registered_schema_templates_and_payloads(
+    hass, entry, helper, recorded
+):
+    from homeassistant.helpers import config_validation as cv
+
+    hass.services.async_register("probe", "apply", lambda call: None, cv.BASE_ENTITY_SCHEMA)
+    with pytest.raises(ServiceValidationError, match=r"Choose a target for probe\.apply"):
+        await service(
+            hass, "create", name="Schema", delay="00:05:00", sequence={"action": "probe.apply"}
+        )
+    steps = [
+        {"action": "switch.turn_off", "enabled": False},
+        {"action": "probe.record", "data": {"nested": {"action": "switch.turn_off"}}},
+        {"action": "input_boolean.turn_on", "data": {"entity_id": "{{ 'input_boolean.review' }}"}},
+        {"action": "input_boolean.turn_off", "target": {"entity_id": helper.entity_id}},
+    ]
+    job = await service(hass, "create", name="Dynamic", delay="00:05:00", sequence=steps)
+    assert (await service(hass, "execute_now", job_id=job["id"]))["status"] == "completed"
+    assert len(recorded) == 1
+
+
+@pytest.mark.parametrize("kind", ["area", "missing_area", "all"])
 async def test_match_none_does_not_hide_other_target_selectors(hass, helper, kind):
     area = ar.async_get(hass).async_create("Office")
     er.async_get(hass).async_update_entity(helper.entity_id, area_id=area.id)
