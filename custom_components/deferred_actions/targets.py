@@ -41,6 +41,27 @@ else:
 TARGET_KEYS = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
 TARGET_FIELDS = (*TARGET_KEYS, "exclude")
 _ENTITY_DOMAINS = frozenset(Platform) | {"homeassistant", "input_boolean"}
+# Core domains whose actions can still be loading when HA starts. A registered
+# service always takes precedence, including integrations outside this fallback.
+_TURN_DOMAINS = {
+    "alert",
+    "automation",
+    "climate",
+    "fan",
+    "humidifier",
+    "input_boolean",
+    "light",
+    "media_player",
+    "remote",
+    "script",
+    "siren",
+    "switch",
+}
+_EXPECTED_TURN = {
+    "turn_on": _TURN_DOMAINS | {"camera", "scene", "water_heater"},
+    "turn_off": _TURN_DOMAINS | {"camera", "water_heater"},
+    "toggle": _TURN_DOMAINS | {"cover", "valve"},
+}
 # Only infer a domain mismatch for known entity actions. Cross-domain
 # helpers such as homeassistant.turn_off and custom services stay unrestricted.
 _DOMAIN_ACTIONS = {
@@ -96,7 +117,7 @@ def known_entity_action(hass: HomeAssistant, action: str) -> bool:
     domain, _, service = action.lower().partition(".")
     handler = hass.services.async_services_for_domain(domain).get(service)
     return (
-        (domain == "homeassistant" and service in {"turn_on", "turn_off", "toggle"})
+        (domain == "homeassistant" and service in _EXPECTED_TURN)
         or service in _DOMAIN_ACTIONS.get(domain, ())
         or bool(handler and handler.schema and cv.is_entity_service_schema(handler.schema))
     )
@@ -214,15 +235,23 @@ def _entities(hass: HomeAssistant, action: str, selected: SelectedEntities) -> s
     if not selected.indirectly_referenced:
         return selected.referenced
     registry = er.async_get(hass)
-    domain = action.partition(".")[0].lower()
+    domain, _, service = action.lower().partition(".")
+    expected = _EXPECTED_TURN.get(service) if domain == "homeassistant" else None
     # HA can include disabled entries assigned directly to an area or label.
     # Missing registry entries and unavailable states are not evidence of disabling.
-    return selected.referenced | {
-        entity
-        for entity in selected.indirectly_referenced
-        if (domain == "homeassistant" or entity.startswith(f"{domain}."))
-        and ((entry := registry.async_get(entity)) is None or not entry.disabled)
-    }
+    entities = set(selected.referenced)
+    for entity in selected.indirectly_referenced:
+        member = entity.partition(".")[0]
+        if domain != "homeassistant" and member != domain:
+            continue
+        if expected is not None and (
+            member == "homeassistant"
+            or (member not in expected and not hass.services.has_service(member, service))
+        ):
+            continue
+        if (entry := registry.async_get(entity)) is None or not entry.disabled:
+            entities.add(entity)
+    return entities
 
 
 def _missing_selection(selected: SelectedEntities) -> bool:
@@ -421,7 +450,27 @@ def inspect_targets(
             status.ready.update(direct)
         if (not entities and not direct) or _missing_selection(selected):
             status.unresolved = True
+        expected = _EXPECTED_TURN.get(service) if domain == "homeassistant" else None
+        pending_domains: set[tuple[str, str]] = set()
+        if expected is not None and not entities:
+            # An empty selection already waits for registry changes. Wake on
+            # registration too, in case a custom domain becomes routable.
+            pending_domains.update(
+                (entity.partition(".")[0], service) for entity in selected.indirectly_referenced
+            )
         for entity in entities:
+            # The generic service can be registered before its destination.
+            # A restored state alone must not count as a dispatchable command.
+            member = entity.partition(".")[0]
+            unroutable = (
+                expected is not None
+                and member != "group"
+                and (member == "homeassistant" or not hass.services.has_service(member, service))
+            )
+            if unroutable and (member in expected or member not in _ENTITY_DOMAINS):
+                pending_domains.add((member, service))
+                status.missing.add(entity)
+                continue
             if service in _DOMAIN_ACTIONS.get(domain, ()) and not entity.startswith(
                 (f"{domain}.", "group.")
             ):
@@ -430,8 +479,16 @@ def inspect_targets(
             state = hass.states.get(entity)
             if state is None or state.state == STATE_UNAVAILABLE:
                 status.missing.add(entity)
+            elif unroutable:
+                # Preserve explicit IDs in diagnostics. An online sensor
+                # cannot by itself make a generic command executable.
+                status.incompatible.add(f"{entity} (no {service} action)")
             else:
                 status.ready.add(entity)
+        # In normal operation a missing downstream service must not hold up
+        # other ready domains. During startup listen for every late service.
+        if startup or not status.ready:
+            status.missing_services.update(pending_domains)
     return status
 
 
