@@ -1079,8 +1079,9 @@ class DeferredActionsManager:
         async def repair() -> None:
             try:
                 await self._save_and_schedule_locked(retry=True)
-            except (StorageError, OSError):
-                # A real outage still uses the normal repair and bounded backoff.
+            except (StorageError, OSError, asyncio.CancelledError):
+                # The store task itself can be cancelled. Leave the bounded
+                # retry armed and let the owner continue compensation.
                 pass
 
         # Keep the lock through verification. Cancelling just the verification
@@ -1132,6 +1133,10 @@ class DeferredActionsManager:
             intent.linkage.update(recovery=recovery, incomplete=incomplete)
             try:
                 await self._save_and_schedule_locked()
+            except asyncio.CancelledError:
+                # This correction runs inside shielded cleanup. A cancelled
+                # Store write must not skip the turn-off or strand the intent.
+                await self._restore_uncertain_start_locked()
             except (StorageError, OSError):
                 # The normal retry will use the corrected in-memory snapshot.
                 # Still attempt the eligible turn-offs during an outage.

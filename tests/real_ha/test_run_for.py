@@ -614,14 +614,27 @@ def two_switches():
     return data
 
 
+@pytest.mark.parametrize("cancel_writes", [0, 1, 2])
 async def test_flag_only_repair_does_not_block_turn_off_on_busy_queue(
-    hass, entry, switches, monkeypatch
+    hass, entry, switches, monkeypatch, cancel_writes
 ):
     manager = entry.runtime_data.manager
     hass.states.async_set("switch.pump", "on")
     checking = asyncio.Event()
     turned_off = asyncio.Event()
     authorize = services.async_authorize
+    store = manager._storage._store
+    save = store.async_save
+    interrupted = 0
+
+    async def cancel_correction(data):
+        nonlocal interrupted
+        if turned_off.is_set() and data["jobs"] and interrupted < cancel_writes:
+            interrupted += 1
+            raise asyncio.CancelledError
+        await save(data)
+
+    monkeypatch.setattr(store, "async_save", cancel_correction)
 
     async def hold_second_check(*args, **kwargs):
         if hass.states.is_state("switch.heater", "on"):
@@ -649,6 +662,12 @@ async def test_flag_only_repair_does_not_block_turn_off_on_busy_queue(
             await pending
     assert switches == ["turn_on"]
     assert hass.states.is_state("switch.pump", "on")
+    assert interrupted == cancel_writes
+    assert not manager._start_intents
+    if cancel_writes == 2:
+        assert manager._retry_delay
+        await manager._async_retry_storage(utc_now())
+    assert not manager._retry_delay
     assert await DeferredActionsStorage(hass).async_load() == ({}, [])
 
 
@@ -787,7 +806,8 @@ async def test_progressive_journal_preserves_service_responses_and_context(hass,
 
 
 @pytest.mark.parametrize(
-    "change", ["write_error", "new_state", "cancel_after_save", "repair_error", "already_on"]
+    "change",
+    ["write_error", "new_state", "cancel_after_save", "repair_error", "already_on", "cancel_write"],
 )
 async def test_second_journal_failure_compensates_only_the_first_call(
     hass, entry, switches, monkeypatch, change
@@ -800,6 +820,7 @@ async def test_second_journal_failure_compensates_only_the_first_call(
         hass.states.async_set("switch.pump", "on")
     checking = asyncio.Event()
     authorize = services.async_authorize
+    interrupted = False
 
     async def after_save(*args, **kwargs):
         if change == "cancel_after_save" and hass.states.is_state("switch.pump", "on"):
@@ -808,6 +829,7 @@ async def test_second_journal_failure_compensates_only_the_first_call(
         return await authorize(*args, **kwargs)
 
     async def during_second_save(data):
+        nonlocal interrupted
         if data["jobs"] and manager._start_intents:
             recovery = data["jobs"][0]["linkage"]["recovery"]
             if len(recovery[0]["target"]["entity_id"]) == 2:
@@ -820,6 +842,10 @@ async def test_second_journal_failure_compensates_only_the_first_call(
                 hass.states.async_set("switch.pump", "off")
             elif change == "repair_error" and hass.states.is_state("switch.pump", "on"):
                 raise OSError("rollback journal is read-only")
+            elif change == "cancel_write" and hass.states.is_state("switch.pump", "on"):
+                if not interrupted:
+                    interrupted = True
+                    raise asyncio.CancelledError
         await save(data)
 
     disk_targets = []
@@ -850,6 +876,7 @@ async def test_second_journal_failure_compensates_only_the_first_call(
     else:
         with pytest.raises(HomeAssistantError):
             await run(hass, two_switches())
+    assert interrupted == (change == "cancel_write")
     if change != "repair_error":
         assert disk_targets == ["switch.heater"]
     else:
